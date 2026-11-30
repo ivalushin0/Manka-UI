@@ -22,6 +22,17 @@ pub struct KitDto {
     pub version: String,
 }
 
+/// A winws/tg-ws-proxy process that is not managed by this Manka instance:
+/// leftovers of a crash or of an exit without cleanup. While it lives, it
+/// keeps altering traffic with a stale config and the UI shows "bypass off" —
+/// the most confusing state possible, so it is surfaced as a banner.
+#[derive(Serialize)]
+pub struct OrphanDto {
+    pub pid: u32,
+    pub name: String,
+    pub path: String,
+}
+
 #[derive(Serialize)]
 pub struct AppDto {
     pub version: String,
@@ -35,6 +46,32 @@ pub struct AppDto {
     pub target_groups: Vec<TargetGroupDto>,
     pub kits: Vec<KitDto>,
     pub history: Vec<manka_core::history::HistoryRun>,
+    pub orphans: Vec<OrphanDto>,
+}
+
+fn detect_orphans(
+    state: &CoreState,
+    engine: &ProcessStatus,
+    proxy: &ProcessStatus,
+) -> Vec<OrphanDto> {
+    const NAMES: &[&str] = &["winws.exe", "winws2.exe", "tg-ws-proxy.exe"];
+    let root = state.paths.components().to_string_lossy().to_lowercase();
+    let mut out = Vec::new();
+    for (pid, name, path) in manka_core::util::find_processes(NAMES) {
+        // our own children are managed, everything else is an orphan
+        if Some(pid) == engine.pid || Some(pid) == proxy.pid {
+            continue;
+        }
+        let lower = path.to_lowercase();
+        let ours = !lower.is_empty() && lower.starts_with(&root);
+        // An elevated orphan's path is invisible to a non-elevated query —
+        // exactly the case we must surface (Manka not elevated, winws running).
+        let hidden = lower.is_empty();
+        if ours || hidden {
+            out.push(OrphanDto { pid, name, path });
+        }
+    }
+    out
 }
 
 #[tauri::command]
@@ -63,6 +100,7 @@ pub async fn get_state(state: State<'_, CoreState>) -> Result<AppDto, String> {
         .collect();
     let strategies = repository::all(&state.paths);
     let history = manka_core::history::load(&state.paths);
+    let orphans = detect_orphans(&state, &engine, &proxy);
     Ok(AppDto {
         version: manka_core::VERSION.to_string(),
         data_dir: state.paths.root().to_string_lossy().to_string(),
@@ -75,6 +113,7 @@ pub async fn get_state(state: State<'_, CoreState>) -> Result<AppDto, String> {
         target_groups,
         kits,
         history,
+        orphans,
     })
 }
 

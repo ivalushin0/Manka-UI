@@ -171,6 +171,8 @@ pub fn run() {
             clear_log,
             is_elevated,
             relaunch_elevated,
+            kill_orphans,
+            emergency_stop,
             open_url,
             app_update_check,
             app_update_install,

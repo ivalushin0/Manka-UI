@@ -36,6 +36,12 @@ pub async fn app_update_install(
         .await
         .map_err(|e| e.to_string())?
         .ok_or("Обновлений не найдено")?;
+    // The installer terminates this process; stop the children first so no
+    // orphaned winws keeps intercepting traffic afterwards. Settings keep
+    // enabled=true, so the updated app starts the engine again on launch.
+    let engine_log = state.paths.logs().join("engine.log");
+    let proxy_log = state.paths.logs().join("tgws.log");
+    state.processes.stop_all(&engine_log, &proxy_log).await;
     let handle = app.clone();
     let mut downloaded: u64 = 0;
     let _ = app.emit("app-update-started", ());

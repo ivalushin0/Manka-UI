@@ -192,6 +192,13 @@ export interface KitInfo {
   version: string;
 }
 
+/** Процесс обхода, не управляемый этой копией Manka (сирота после краша/выхода) */
+export interface OrphanProcess {
+  pid: number;
+  name: string;
+  path: string;
+}
+
 export interface AppData {
   version: string;
   data_dir: string;
@@ -204,6 +211,7 @@ export interface AppData {
   target_groups: TargetGroup[];
   kits: KitInfo[];
   history: HistoryRun[];
+  orphans: OrphanProcess[];
 }
 
 export interface StoreItem {

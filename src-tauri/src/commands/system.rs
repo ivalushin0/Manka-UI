@@ -60,9 +60,15 @@ pub fn is_elevated() -> bool {
 }
 
 #[tauri::command]
-pub fn relaunch_elevated() -> Result<(), String> {
+pub async fn relaunch_elevated(state: State<'_, CoreState>) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = exe.to_string_lossy().replace('\'', "''");
+    // Stop our children first: the process used to exit immediately, leaving
+    // an orphaned winws intercepting traffic with no manager around. Settings
+    // stay untouched, so the elevated instance starts the engine again.
+    let engine_log = state.paths.logs().join("engine.log");
+    let proxy_log = state.paths.logs().join("tgws.log");
+    state.processes.stop_all(&engine_log, &proxy_log).await;
     // The single-instance lock is held by this process, so the elevated copy
     // must start after we exit. PowerShell waits 2s, shows the UAC prompt and
     // launches the app; this process then terminates to release the lock.
@@ -158,6 +164,44 @@ pub fn set_autostart(state: State<'_, CoreState>, enabled: bool) -> Result<(), S
     settings.autostart = enabled;
     persist_settings(&state, &settings)?;
     Ok(())
+}
+
+/// Kill winws/tg-ws-proxy processes left over from a previous run (crashes,
+/// exits without cleanup). Requires elevation: the orphans are elevated too.
+#[tauri::command]
+pub fn kill_orphans(state: State<'_, CoreState>) -> Result<usize, String> {
+    if !manka_core::util::is_elevated() {
+        return Err("Нужны права администратора, чтобы завершить процессы".into());
+    }
+    let killed = manka_core::util::kill_stale_components(&state.paths.components());
+    app_log(&state, &format!("killed {killed} orphan process(es)"));
+    Ok(killed)
+}
+
+/// One-click "give me back a clean network": stop the engine and the proxy,
+/// then kill any leftover processes. Settings are preserved (enabled flags
+/// are reset by stop_everything, so nothing restarts behind the user's back).
+#[tauri::command]
+pub async fn emergency_stop(
+    app: tauri::AppHandle,
+    state: State<'_, CoreState>,
+) -> Result<String, String> {
+    crate::engine::stop_everything(&state).await;
+    let mut killed = 0usize;
+    if manka_core::util::is_elevated() {
+        killed = manka_core::util::kill_stale_components(&state.paths.components());
+    }
+    app_log(
+        &state,
+        &format!("emergency stop (killed {killed} leftover process(es))"),
+    );
+    crate::tray::refresh_tray(&app).await;
+    let _ = app.emit("status-changed", ());
+    Ok(if killed > 0 {
+        format!("Всё остановлено, завершено оставшихся процессов: {killed}")
+    } else {
+        "Всё остановлено".to_string()
+    })
 }
 
 // ---------------------------------------------------------------- P2: lists / doctor / watchdog

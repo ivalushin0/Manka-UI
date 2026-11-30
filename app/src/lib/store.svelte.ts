@@ -141,6 +141,22 @@ class Store {
     }
   }
 
+  async killOrphans() {
+    await this.guard(async () => {
+      const n = await api.killOrphans();
+      await this.refresh();
+      this.notify(t("store.orphansKilled", { count: n }));
+    });
+  }
+
+  async emergencyStop() {
+    await this.guard(async () => {
+      const msg = await api.emergencyStop();
+      await this.refresh();
+      this.notify(msg);
+    });
+  }
+
   async togglePower() {
     const s = this.settings;
     if (!s) return;

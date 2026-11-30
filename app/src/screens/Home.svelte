@@ -92,6 +92,26 @@
     </div>
   {/if}
 
+  {#if store.data?.orphans?.length}
+    <div class="banner bad">
+      <Icon name="bolt" size={20} />
+      <span class="grow">
+        {t("home.orphansTitle")}
+        <span class="dim">
+          — {store.data.orphans.map((o) => `${o.name} (PID ${o.pid})`).join(", ")}
+        </span>
+        <div class="small" style="margin-top:4px;opacity:0.85">
+          {store.elevated ? t("home.orphansBody") : t("home.orphansRelaunchHint")}
+        </div>
+      </span>
+      {#if store.elevated}
+        <button class="btn small danger" onclick={() => store.killOrphans()} disabled={store.busy}>
+          {t("home.orphansKill")}
+        </button>
+      {/if}
+    </div>
+  {/if}
+
   {#if !zapret?.installed}
     <div class="banner">
       <Icon name="package" size={20} />
@@ -156,6 +176,14 @@
         <button class="btn" onclick={() => store.runDiagnostics()} disabled={store.diagnosticsBusy}>
           <Icon name="bolt" size={16} />
           {store.diagnosticsBusy ? t("common.checking") : t("nav.doctor")}
+        </button>
+        <button
+          class="btn ghost"
+          onclick={() => store.emergencyStop()}
+          disabled={store.busy}
+          title={t("home.emergencyStopHint")}
+        >
+          <Icon name="stop" size={16} /> {t("home.emergencyStop")}
         </button>
       </div>
     </div>
