@@ -90,6 +90,7 @@
         await listen<import("./lib/types").WatchdogReport>("watchdog", (e) => store.onWatchdog(e.payload)),
         await listen<{ name: string; percent: number }>("watchdog-fixed", (e) => store.onWatchdogFixed(e.payload)),
         await listen("watchdog-failed", () => store.onWatchdogFailed()),
+        await listen<{ name: string }>("watchdog-rollback", (e) => store.onWatchdogRolledBack(e.payload)),
         await listen<import("./lib/types").ListsReport>("lists-updated", (e) => store.onListsUpdated(e.payload)),
       );
     })();

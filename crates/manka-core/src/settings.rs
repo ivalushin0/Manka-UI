@@ -109,6 +109,20 @@ pub struct Settings {
     /// стратегию; false — только уведомлять.
     pub watchdog_auto_fix: bool,
     pub last_watchdog_check: i64,
+    /// Сколько проверок подряд показали деградацию. Авто-починка запускается
+    /// только после нескольких подряд — одиночный сетевой флап не должен
+    /// перекраивать конфигурацию.
+    pub watchdog_fail_streak: u32,
+    /// Когда в последний раз запускалась авто-починка (cooldown).
+    pub last_watchdog_fix: i64,
+    /// Момент контрольной проверки после применения новой стратегии (0 — нет).
+    pub watchdog_recheck_at: i64,
+    /// Стратегия, на которую откатываемся, если новая не пройдёт проверку.
+    pub watchdog_prev_strategy: String,
+    /// Стратегия, применённая авто-починкой (откат только если активна она).
+    pub watchdog_applied_strategy: String,
+    /// Последняя стратегия, подтверждённая успешной проверкой сторожа.
+    pub last_known_good: String,
 
     // ---- external domain lists
     pub lists_auto_update: bool,
@@ -169,6 +183,12 @@ impl Default for Settings {
             watchdog_interval_min: default_watchdog_interval(),
             watchdog_auto_fix: true,
             last_watchdog_check: 0,
+            watchdog_fail_streak: 0,
+            last_watchdog_fix: 0,
+            watchdog_recheck_at: 0,
+            watchdog_prev_strategy: String::new(),
+            watchdog_applied_strategy: String::new(),
+            last_known_good: String::new(),
 
             lists_auto_update: false,
             lists_update_interval_hours: 24,
@@ -262,9 +282,9 @@ impl Settings {
             .insert(format!("{strategy_id}::{key}"), value);
     }
 
-    /// Selected targets plus the user's own URLs.
-    pub fn all_targets(&self) -> Vec<String> {
-        let mut out = crate::group_urls(&self.targets);
+    /// The user's own URLs (one per line, `#` comments allowed).
+    pub fn custom_target_urls(&self) -> Vec<String> {
+        let mut out = Vec::new();
         for line in self.custom_targets.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -277,6 +297,13 @@ impl Settings {
             };
             out.push(url);
         }
+        out
+    }
+
+    /// Selected targets plus the user's own URLs.
+    pub fn all_targets(&self) -> Vec<String> {
+        let mut out = crate::group_urls(&self.targets);
+        out.extend(self.custom_target_urls());
         out.sort();
         out.dedup();
         out

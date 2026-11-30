@@ -108,6 +108,7 @@ const ru = {
   "store.watchdogDegraded": "Сторож: стратегия деградировала ({percent}%) — запускаю переподбор",
   "store.watchdogFixed": "Сторож применил новую стратегию «{name}» ({percent}%)",
   "store.watchdogFailed": "Сторож: переподбор не нашёл стратегию лучше — оставил прежнюю",
+  "store.watchdogRolledBack": "Сторож: новая стратегия не прошла проверку — возвращена «{name}»",
 
   // ---- home
   "home.subtitle": "Обход DPI для Windows: Zapret 2, Telegram-прокси и автоподбор стратегий",
@@ -522,6 +523,7 @@ const en: Record<Key, string> = {
   "store.watchdogDegraded": "Watchdog: strategy degraded ({percent}%) — re-selecting",
   "store.watchdogFixed": "Watchdog applied a new strategy “{name}” ({percent}%)",
   "store.watchdogFailed": "Watchdog: re-selection found nothing better — kept the previous strategy",
+  "store.watchdogRolledBack": "Watchdog: the new strategy failed verification — rolled back to “{name}”",
 
   "home.subtitle": "DPI bypass for Windows: Zapret 2, Telegram proxy and strategy auto-select",
   "home.zapretNotInstalled": "The Zapret engine is not installed yet — download the official bundle to enable the bypass.",
@@ -925,6 +927,7 @@ const uk: Record<Key, string> = {
   "store.watchdogDegraded": "Сторож: стратегія деградувала ({percent}%) — запускаю перепідбір",
   "store.watchdogFixed": "Сторож застосував нову стратегію «{name}» ({percent}%)",
   "store.watchdogFailed": "Сторож: перепідбір не знайшов кращої стратегії — залишив попередню",
+  "store.watchdogRolledBack": "Сторож: нова стратегія не пройшла перевірку — повернуто «{name}»",
 
   "home.subtitle": "Обхід DPI для Windows: Zapret 2, Telegram-проксі та автодобір стратегій",
   "home.zapretNotInstalled": "Рушій Zapret ще не встановлено — завантажте офіційний бандл, щоб увімкнути обхід.",

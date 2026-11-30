@@ -68,6 +68,18 @@ export interface Settings {
   watchdog_interval_min: number;
   watchdog_auto_fix: boolean;
   last_watchdog_check: number;
+  /** Сколько проверок подряд показали деградацию */
+  watchdog_fail_streak: number;
+  /** Когда последний раз запускалась авто-починка */
+  last_watchdog_fix: number;
+  /** Момент контрольной проверки после авто-починки (0 — нет) */
+  watchdog_recheck_at: number;
+  /** Стратегия для отката, если новая не пройдёт проверку */
+  watchdog_prev_strategy: string;
+  /** Стратегия, применённая авто-починкой */
+  watchdog_applied_strategy: string;
+  /** Последняя стратегия, подтверждённая проверкой сторожа */
+  last_known_good: string;
 
   lists_auto_update: boolean;
   lists_update_interval_hours: number;

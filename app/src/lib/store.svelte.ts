@@ -640,6 +640,11 @@ class Store {
     void this.refresh();
   }
 
+  onWatchdogRolledBack(payload: { name: string }) {
+    this.notify(t("store.watchdogRolledBack", { name: payload.name }));
+    void this.refresh();
+  }
+
   onListsUpdated(report: ListsReport) {
     this.notify(t("store.listsUpdated", { count: report.domains }));
     void this.refresh();

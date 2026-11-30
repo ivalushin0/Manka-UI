@@ -3,17 +3,26 @@ use std::time::Duration;
 
 use manka_core::autoselect::{self, AutoRequest, AutoState};
 use manka_core::repository;
+use manka_core::watchdog;
 use tauri::{Emitter, Manager};
 
-use crate::engine::bring_engine_up;
+use crate::engine::{bring_engine_up, start_proxy_impl};
 use crate::state::{app_log, persist_settings, settings_of, CoreState};
 use crate::tray::refresh_tray;
 
-/// Background loop: scheduled list refresh + the self-healing watchdog that
-/// re-runs autoselection when the active strategy degrades.
+/// Background loop: scheduled list refresh, process supervision (restart of
+/// dead engine/proxy) and the conservative self-healing watchdog.
 pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut last_cf_refresh = manka_core::util::now_ms();
+        // Supervisor backoff state. Kept in memory on purpose: an app restart
+        // is a natural reset, and persistence would only survive crashes into
+        // a state that no longer matches reality.
+        let mut engine_failures = 0u32;
+        let mut engine_retry_at = 0i64;
+        let mut proxy_failures = 0u32;
+        let mut proxy_retry_at = 0i64;
+
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
             let state = app.state::<CoreState>();
@@ -57,7 +66,42 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                 }
             }
 
-            // ---- watchdog
+            // Never race with a user-driven autoselection: while it holds the
+            // lock the engine is intentionally stopped and restarted, and any
+            // supervision would fight it.
+            let Ok(_guard) = state.auto_lock.try_lock() else {
+                continue;
+            };
+
+            // ---- supervisor: an enabled engine/proxy must actually run.
+            // Previously a dead winws (antivirus, crash) stayed dead until the
+            // user noticed — now it is restarted with exponential backoff.
+            supervise_engine(
+                &app,
+                &state,
+                &settings,
+                now,
+                &mut engine_failures,
+                &mut engine_retry_at,
+            )
+            .await;
+            supervise_proxy(
+                &app,
+                &state,
+                &settings,
+                now,
+                &mut proxy_failures,
+                &mut proxy_retry_at,
+            )
+            .await;
+
+            // ---- post-fix verification: an applied auto-fix is only trusted
+            // after it survives a re-check; otherwise roll back.
+            if settings.watchdog_recheck_at > 0 {
+                run_post_fix_recheck(&app, &state, &settings, now).await;
+            }
+
+            // ---- watchdog schedule
             if !settings.watchdog_enabled || !settings.enabled {
                 continue;
             }
@@ -66,33 +110,61 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             {
                 continue;
             }
-            // never race with a user-driven autoselection
-            let Ok(_guard) = state.auto_lock.try_lock() else {
-                continue;
-            };
             if !state.processes.engine_running().await {
-                continue;
+                continue; // the supervisor is already trying to bring it back
             }
-            let report = manka_core::watchdog::check(&settings).await;
-            {
-                let mut s = settings_of(&state);
-                s.last_watchdog_check = report.checked_at;
-                let _ = persist_settings(&state, &s);
+            let report = watchdog::check(&settings).await;
+
+            // Streak + known-good bookkeeping. A healthy check confirms the
+            // active strategy; a degraded one counts towards the auto-fix
+            // threshold (a single network flap must not trigger a re-pick).
+            let mut s = settings_of(&state);
+            s.last_watchdog_check = report.checked_at;
+            if report.checked {
+                if report.healthy {
+                    s.watchdog_fail_streak = 0;
+                    if let Some(active) = s.active_strategy(s.engine).cloned() {
+                        if s.last_known_good != active {
+                            s.last_known_good = active;
+                        }
+                    }
+                } else {
+                    s.watchdog_fail_streak = s.watchdog_fail_streak.saturating_add(1);
+                }
             }
+            let streak = s.watchdog_fail_streak;
+            let _ = persist_settings(&state, &s);
+
             app_log(
                 &state,
                 &format!(
-                    "watchdog: healthy={} percent={} — {}",
-                    report.healthy, report.percent, report.detail
+                    "watchdog: healthy={} percent={} streak={} — {}",
+                    report.healthy, report.percent, streak, report.detail
                 ),
             );
             let _ = app.emit("watchdog", &report);
+
             if report.healthy || !settings.watchdog_auto_fix || !manka_core::util::is_elevated() {
                 continue;
             }
+            if !watchdog::autofix_allowed(streak, settings.last_watchdog_fix, now) {
+                app_log(
+                    &state,
+                    "watchdog: degraded but auto-fix not allowed yet (streak/cooldown)",
+                );
+                continue;
+            }
+
+            // Mark the attempt before the long run so a crash mid-fix does not
+            // restart it on the next tick.
+            let mut s = settings_of(&state);
+            s.last_watchdog_fix = now;
+            s.watchdog_fail_streak = 0;
+            let _ = persist_settings(&state, &s);
 
             app_log(&state, "watchdog: starting auto-fix (autoselect)");
             state.cancel.store(false, Ordering::Relaxed);
+            let prev_active = repository::active(&state.paths, &settings, settings.engine);
             let request = AutoRequest {
                 engines: vec![settings.engine],
                 targets: settings.all_targets(),
@@ -117,7 +189,22 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                 progress,
             )
             .await;
-            let applied = result.best().filter(|b| b.percent > 0).cloned();
+
+            // The active strategy is always a candidate: compare the winner
+            // against it and switch only on a clear improvement. Otherwise a
+            // noisy run would replace a working strategy with a random one.
+            let current_percent = prev_active.as_ref().and_then(|a| {
+                result
+                    .results
+                    .iter()
+                    .find(|r| r.template == a.template && r.start_error.is_none())
+                    .map(|r| r.percent)
+            });
+            let applied = result
+                .best()
+                .filter(|b| watchdog::is_worth_applying(b.percent, current_percent))
+                .cloned();
+
             match applied {
                 Some(best) => {
                     if let Ok(saved) = repository::save_auto(
@@ -127,21 +214,50 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                         &best.template,
                         best.percent,
                     ) {
+                        // Roll back to the last *verified* strategy when we
+                        // have one; otherwise to whatever was active before.
+                        let rollback_id = {
+                            let kg = &settings.last_known_good;
+                            if !kg.is_empty() && repository::by_id(&state.paths, kg).is_some() {
+                                kg.clone()
+                            } else {
+                                prev_active
+                                    .as_ref()
+                                    .map(|a| a.id.clone())
+                                    .unwrap_or_default()
+                            }
+                        };
                         let mut s = settings_of(&state);
                         s.set_active(saved.engine, &saved.id);
                         s.engine = saved.engine;
                         s.last_check = manka_core::util::now_ms();
                         s.last_check_rate = best.percent as i64;
+                        s.watchdog_prev_strategy = rollback_id;
+                        s.watchdog_applied_strategy = saved.id.clone();
+                        s.watchdog_recheck_at = now + watchdog::RECHECK_DELAY_MS;
                         let _ = persist_settings(&state, &s);
-                        let _ = bring_engine_up(&state).await;
-                        app_log(
-                            &state,
-                            &format!("watchdog: applied «{}» ({}%)", saved.name, best.percent),
-                        );
-                        let _ = app.emit(
-                            "watchdog-fixed",
-                            serde_json::json!({ "name": saved.name, "percent": best.percent }),
-                        );
+                        match bring_engine_up(&state).await {
+                            Ok(_) => {
+                                app_log(
+                                    &state,
+                                    &format!(
+                                        "watchdog: applied «{}» ({}%), recheck scheduled",
+                                        saved.name, best.percent
+                                    ),
+                                );
+                                let _ = app.emit(
+                                    "watchdog-fixed",
+                                    serde_json::json!({ "name": saved.name, "percent": best.percent }),
+                                );
+                            }
+                            Err(e) => {
+                                app_log(
+                                    &state,
+                                    &format!("watchdog: applied strategy failed to start: {e}"),
+                                );
+                                rollback_strategy(&app, &state).await;
+                            }
+                        }
                     }
                 }
                 None => {
@@ -155,4 +271,176 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             let _ = app.emit("status-changed", ());
         }
     });
+}
+
+/// Restart the engine when it is enabled but dead. Backoff doubles on every
+/// consecutive failure (1m → 2m → … → 30m cap) so a permanently broken setup
+/// does not spin.
+async fn supervise_engine(
+    app: &tauri::AppHandle,
+    state: &CoreState,
+    settings: &manka_core::Settings,
+    now: i64,
+    failures: &mut u32,
+    retry_at: &mut i64,
+) {
+    if !settings.enabled || !manka_core::util::is_elevated() {
+        *failures = 0;
+        return;
+    }
+    if state.processes.engine_running().await {
+        *failures = 0;
+        return;
+    }
+    if now < *retry_at {
+        return;
+    }
+    app_log(
+        state,
+        "supervisor: engine is enabled but not running — restarting",
+    );
+    match bring_engine_up(state).await {
+        Ok(_) => {
+            *failures = 0;
+            app_log(state, "supervisor: engine restarted");
+        }
+        Err(e) => {
+            *failures = failures.saturating_add(1);
+            let backoff_sec = (60i64 * 2i64.pow((*failures).min(5))).min(1800);
+            *retry_at = now + backoff_sec * 1000;
+            app_log(
+                state,
+                &format!("supervisor: engine restart failed: {e}; retry in {backoff_sec}s"),
+            );
+        }
+    }
+    refresh_tray(app).await;
+    let _ = app.emit("status-changed", ());
+}
+
+/// Same supervision for the Telegram proxy.
+async fn supervise_proxy(
+    app: &tauri::AppHandle,
+    state: &CoreState,
+    settings: &manka_core::Settings,
+    now: i64,
+    failures: &mut u32,
+    retry_at: &mut i64,
+) {
+    if !settings.tgws_enabled {
+        *failures = 0;
+        return;
+    }
+    let log = state.paths.logs().join("tgws.log");
+    if state.processes.proxy_status(&log).await.running {
+        *failures = 0;
+        return;
+    }
+    if now < *retry_at {
+        return;
+    }
+    app_log(
+        state,
+        "supervisor: telegram proxy is enabled but not running — restarting",
+    );
+    match start_proxy_impl(state).await {
+        Ok(_) => {
+            *failures = 0;
+            app_log(state, "supervisor: telegram proxy restarted");
+        }
+        Err(e) => {
+            *failures = failures.saturating_add(1);
+            let backoff_sec = (60i64 * 2i64.pow((*failures).min(5))).min(1800);
+            *retry_at = now + backoff_sec * 1000;
+            app_log(
+                state,
+                &format!("supervisor: proxy restart failed: {e}; retry in {backoff_sec}s"),
+            );
+        }
+    }
+    refresh_tray(app).await;
+    let _ = app.emit("status-changed", ());
+}
+
+/// Re-check the strategy applied by the auto-fix. Healthy → it becomes the
+/// new known-good. Degraded (or engine down) → roll back to the snapshot.
+async fn run_post_fix_recheck(
+    app: &tauri::AppHandle,
+    state: &CoreState,
+    settings: &manka_core::Settings,
+    now: i64,
+) {
+    if now < settings.watchdog_recheck_at {
+        return;
+    }
+    let applied = settings.watchdog_applied_strategy.clone();
+    let current = settings
+        .active_strategy(settings.engine)
+        .cloned()
+        .unwrap_or_default();
+    // The user changed the strategy (or stopped the bypass) after the fix:
+    // their choice wins, there is nothing to verify or roll back.
+    if applied.is_empty() || current != applied || !settings.enabled {
+        let mut s = settings_of(state);
+        s.watchdog_recheck_at = 0;
+        s.watchdog_prev_strategy.clear();
+        s.watchdog_applied_strategy.clear();
+        let _ = persist_settings(state, &s);
+        return;
+    }
+    // Clear the timer first so a crash cannot loop the recheck forever.
+    {
+        let mut s = settings_of(state);
+        s.watchdog_recheck_at = 0;
+        let _ = persist_settings(state, &s);
+    }
+    let healthy = if state.processes.engine_running().await {
+        let report = watchdog::check(settings).await;
+        let _ = app.emit("watchdog", &report);
+        app_log(
+            state,
+            &format!(
+                "watchdog: post-fix recheck healthy={} percent={}",
+                report.healthy, report.percent
+            ),
+        );
+        report.healthy
+    } else {
+        app_log(state, "watchdog: post-fix recheck — engine is down");
+        false
+    };
+    if healthy {
+        let mut s = settings_of(state);
+        s.last_known_good = applied;
+        s.watchdog_prev_strategy.clear();
+        s.watchdog_applied_strategy.clear();
+        let _ = persist_settings(state, &s);
+        app_log(state, "watchdog: new strategy verified and kept");
+    } else {
+        rollback_strategy(app, state).await;
+    }
+}
+
+/// Restore the strategy snapshot taken before the auto-fix and restart the
+/// engine with it.
+async fn rollback_strategy(app: &tauri::AppHandle, state: &CoreState) {
+    let mut s = settings_of(state);
+    let prev = s.watchdog_prev_strategy.clone();
+    if !prev.is_empty() {
+        s.set_active(s.engine, &prev);
+    }
+    s.watchdog_prev_strategy.clear();
+    s.watchdog_applied_strategy.clear();
+    s.watchdog_recheck_at = 0;
+    let _ = persist_settings(state, &s);
+    let name = repository::by_id(&state.paths, &prev)
+        .map(|x| x.name)
+        .unwrap_or_else(|| prev.clone());
+    if let Err(e) = bring_engine_up(state).await {
+        app_log(state, &format!("watchdog: rollback start failed: {e}"));
+    }
+    app_log(state, &format!("watchdog: rolled back to «{name}»"));
+    let _ = app.emit("watchdog-rollback", serde_json::json!({ "name": name }));
+    refresh_tray(app).await;
+    let _ = app.emit("status-changed", ());
 }
