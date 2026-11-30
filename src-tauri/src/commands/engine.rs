@@ -389,3 +389,31 @@ pub async fn rollback_component(
 pub fn delete_strategy(state: State<'_, CoreState>, id: String) -> Result<(), String> {
     repository::delete_user(&state.paths, &id)
 }
+
+/// Restore the strategy the watchdog last verified as working ("вчера всё
+/// работало" as an actual recoverable state, not a memory).
+#[tauri::command]
+pub async fn restore_known_good(
+    app: tauri::AppHandle,
+    state: State<'_, CoreState>,
+) -> Result<Settings, String> {
+    let mut settings = settings_of(&state);
+    let id = settings.last_known_good.clone();
+    if id.is_empty() {
+        return Err("Пока нет подтверждённой рабочей стратегии".into());
+    }
+    let strategy = repository::by_id(&state.paths, &id)
+        .ok_or("Сохранённая стратегия больше недоступна (удалена)")?;
+    settings.set_active(strategy.engine, &id);
+    settings.engine = strategy.engine;
+    persist_settings(&state, &settings)?;
+    if settings.enabled {
+        bring_engine_up(&state).await?;
+    }
+    app_log(
+        &state,
+        &format!("restored known-good strategy «{}»", strategy.name),
+    );
+    refresh_tray(&app).await;
+    Ok(settings)
+}

@@ -157,6 +157,15 @@ class Store {
     });
   }
 
+  async restoreKnownGood() {
+    await this.guard(async () => {
+      const saved = await api.restoreKnownGood();
+      if (this.data) this.data.settings = saved;
+      await this.refresh();
+      this.notify(t("store.knownGoodRestored"));
+    });
+  }
+
   async togglePower() {
     const s = this.settings;
     if (!s) return;

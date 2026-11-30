@@ -70,6 +70,7 @@ export const api = {
   openLogsDir: () => invoke("open_logs_dir"),
   setAutostart: (enabled: boolean) => invoke("set_autostart", { enabled }),
   deleteStrategy: (id: string) => invoke("delete_strategy", { id }),
+  restoreKnownGood: () => invoke<Settings>("restore_known_good"),
   listsUpdateNow: () => invoke<ListsReport>("lists_update_now"),
   doctorRun: () => invoke<DoctorReport>("doctor_run"),
   doctorExport: () => invoke<string>("doctor_export"),

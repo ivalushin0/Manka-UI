@@ -128,7 +128,9 @@ const ru = {
   "home.orphansKill": "Завершить",
   "home.emergencyStop": "Аварийный стоп",
   "home.emergencyStopHint": "Остановить обход и прокси, завершить все процессы обхода",
+  "home.restoreKnownGood": "Вернуть рабочую стратегию",
   "store.orphansKilled": "Завершено процессов: {count}",
+  "store.knownGoodRestored": "Возвращена последняя рабочая стратегия",
   "home.pickStrategy": "Подобрать стратегию",
   "home.dpiEngine": "движок DPI",
   "home.singleEngineNote":
@@ -550,7 +552,9 @@ const en: Record<Key, string> = {
   "home.orphansKill": "Kill",
   "home.emergencyStop": "Emergency stop",
   "home.emergencyStopHint": "Stop the bypass and the proxy, kill all bypass processes",
+  "home.restoreKnownGood": "Restore working strategy",
   "store.orphansKilled": "Processes killed: {count}",
+  "store.knownGoodRestored": "Restored the last known-good strategy",
   "home.pickStrategy": "Pick a strategy",
   "home.dpiEngine": "DPI engine",
   "home.singleEngineNote":
@@ -962,7 +966,9 @@ const uk: Record<Key, string> = {
   "home.orphansKill": "Завершити",
   "home.emergencyStop": "Аварійний стоп",
   "home.emergencyStopHint": "Зупинити обхід і проксі, завершити всі процеси обходу",
+  "home.restoreKnownGood": "Повернути робочу стратегію",
   "store.orphansKilled": "Завершено процесів: {count}",
+  "store.knownGoodRestored": "Повернуто останню робочу стратегію",
   "home.pickStrategy": "Підібрати стратегію",
   "home.dpiEngine": "рушій DPI",
   "home.singleEngineNote":

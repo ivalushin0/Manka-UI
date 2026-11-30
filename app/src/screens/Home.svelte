@@ -248,6 +248,11 @@
     </div>
     <div class="row" style="margin-top:14px">
       <button class="btn small" onclick={() => (store.screen = "strategies")}>{t("home.changeStrategy")}</button>
+      {#if settings?.last_known_good && settings.last_known_good !== active?.id}
+        <button class="btn small ghost" onclick={() => store.restoreKnownGood()} disabled={store.busy}>
+          {t("home.restoreKnownGood")}
+        </button>
+      {/if}
       <button class="btn small ghost" onclick={() => (store.screen = "logs")}>{t("nav.logs")}</button>
     </div>
     {#if settings?.last_check}

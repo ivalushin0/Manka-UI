@@ -180,6 +180,7 @@ pub fn run() {
             open_logs_dir,
             set_autostart,
             delete_strategy,
+            restore_known_good,
             lists_update_now,
             doctor_run,
             doctor_export,
