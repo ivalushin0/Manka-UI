@@ -28,6 +28,16 @@ pub(crate) fn active_command_line(
 }
 
 pub(crate) async fn bring_engine_up(state: &CoreState) -> Result<ProcessStatus, String> {
+    let result = bring_engine_up_inner(state).await;
+    // Remember the failure reason so the UI can show it instead of a bare
+    // "engine stopped"; clear it on success.
+    if let Ok(mut slot) = state.last_engine_error.lock() {
+        *slot = result.as_ref().err().cloned();
+    }
+    result
+}
+
+async fn bring_engine_up_inner(state: &CoreState) -> Result<ProcessStatus, String> {
     let mut settings = settings_of(state);
     let strategy = repository::active(&state.paths, &settings, settings.engine)
         .ok_or("Нет активной стратегии для этого движка")?;

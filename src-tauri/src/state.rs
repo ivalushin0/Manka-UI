@@ -14,6 +14,9 @@ pub struct CoreState {
     /// Last picture painted into the tray, so the polling watcher only redraws
     /// the icon/menu when something actually changed.
     pub(crate) tray: Mutex<Option<TraySnapshot>>,
+    /// Why the engine failed to start last time (autostart, supervisor, UI).
+    /// Surfaced on the Home screen: "остановлен" without a reason is useless.
+    pub last_engine_error: Mutex<Option<String>>,
 }
 
 #[derive(Clone, PartialEq)]

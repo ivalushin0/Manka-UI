@@ -47,6 +47,9 @@ pub struct AppDto {
     pub kits: Vec<KitDto>,
     pub history: Vec<manka_core::history::HistoryRun>,
     pub orphans: Vec<OrphanDto>,
+    /// Why the engine failed to start last time (None when it runs or was
+    /// never started). Shown on the Home screen next to "движок остановлен".
+    pub engine_error: Option<String>,
 }
 
 fn detect_orphans(
@@ -101,6 +104,15 @@ pub async fn get_state(state: State<'_, CoreState>) -> Result<AppDto, String> {
     let strategies = repository::all(&state.paths);
     let history = manka_core::history::load(&state.paths);
     let orphans = detect_orphans(&state, &engine, &proxy);
+    let engine_error = if engine.running {
+        None
+    } else {
+        state
+            .last_engine_error
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+    };
     Ok(AppDto {
         version: manka_core::VERSION.to_string(),
         data_dir: state.paths.root().to_string_lossy().to_string(),
@@ -114,6 +126,7 @@ pub async fn get_state(state: State<'_, CoreState>) -> Result<AppDto, String> {
         kits,
         history,
         orphans,
+        engine_error,
     })
 }
 

@@ -43,6 +43,7 @@ pub fn run() {
         cancel: AtomicBool::new(false),
         auto_lock: tokio::sync::Mutex::new(()),
         tray: Mutex::new(None),
+        last_engine_error: Mutex::new(None),
     };
 
     tauri::Builder::default()

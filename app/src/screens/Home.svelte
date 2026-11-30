@@ -156,6 +156,12 @@
         {/if}
       </p>
 
+      {#if settings?.enabled && !engine?.running && store.data?.engine_error}
+        <div class="small" style="margin-top:8px;color:var(--bad)">
+          {store.data.engine_error}
+        </div>
+      {/if}
+
       {#if engine?.running}
         <div class="row small muted" style="margin-top:10px">
           <span><Icon name="clock" size={14} /> {fmtUptime(engine.uptime_sec)}</span>

@@ -212,6 +212,8 @@ export interface AppData {
   kits: KitInfo[];
   history: HistoryRun[];
   orphans: OrphanProcess[];
+  /** Причина последней неудачной попытки запуска движка (null — всё ок) */
+  engine_error: string | null;
 }
 
 export interface StoreItem {
