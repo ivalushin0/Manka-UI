@@ -29,6 +29,9 @@ pub fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .timeout(std::time::Duration::from_secs(300))
+        // downloads stay on rustls explicitly: only probes need the
+        // Windows-native fingerprint (see probe.rs)
+        .use_rustls_tls()
         .build()
         .expect("http client")
 }

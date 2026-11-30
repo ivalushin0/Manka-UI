@@ -23,6 +23,11 @@ pub fn client(timeout_sec: u32) -> Client {
         .redirect(Policy::none())
         .pool_max_idle_per_host(0)
         .danger_accept_invalid_certs(false)
+        // Schannel, not rustls: DPI filters key on the TLS client fingerprint,
+        // and a rustls handshake is not what the user's browser sends. Probing
+        // with the wrong fingerprint made the watchdog "see" dead strategies
+        // on a working connection (and vice versa).
+        .use_native_tls()
         .build()
         .expect("probe client")
 }

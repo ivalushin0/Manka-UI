@@ -13,7 +13,10 @@ hex = "0.4"
 rand = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 tokio = { version = "1", features = ["process", "io-util", "sync", "time", "rt", "rt-multi-thread", "macros"] }
-reqwest = { version = "0.13", features = ["json", "stream", "charset", "http2"] }
+# native-tls (Schannel on Windows) is used for probes: their TLS fingerprint
+# must look like a regular Windows app, not like rustls, or the watchdog
+# measures a different reality than the browser does.
+reqwest = { version = "0.13", features = ["json", "stream", "charset", "http2", "native-tls"] }
 futures-util = "0.3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
