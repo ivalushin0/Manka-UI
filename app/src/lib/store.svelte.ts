@@ -159,9 +159,8 @@ class Store {
   async saveSettings(patch: Partial<Settings>) {
     const s = this.settings;
     if (!s) return;
-    const prev = s;
     const next = { ...s, ...patch };
-    // optimistic update with rollback: the UI must never drift from the backend
+    // optimistic update; on failure we resync from the backend (see catch)
     if (this.data) this.data.settings = next;
     if (patch.language !== undefined) setLanguage(patch.language);
     try {
@@ -169,8 +168,11 @@ class Store {
       if (this.data) this.data.settings = saved;
       setLanguage(saved.language || "ru");
     } catch (e) {
-      if (this.data) this.data.settings = prev;
-      if (patch.language !== undefined) setLanguage(prev.language || "ru");
+      // The backend may have persisted the settings before failing on the
+      // engine restart — resync from it instead of rolling back to a state
+      // that no longer exists.
+      await this.refresh();
+      if (this.data) setLanguage(this.data.settings.language || "ru");
       this.fail(e);
     }
   }

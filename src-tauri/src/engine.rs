@@ -5,6 +5,28 @@ use manka_core::{args, repository};
 
 use crate::state::{app_log, persist_settings, settings_of, CoreState};
 
+/// The command line the engine would run with these settings, or None when
+/// there is no usable strategy. Comparing two renderings is the reliable way
+/// to know whether a settings change requires an engine restart: it catches
+/// bypass_scope/block_quic/fake_sni and strategy option changes alike.
+pub(crate) fn active_command_line(
+    state: &CoreState,
+    settings: &manka_core::Settings,
+) -> Option<String> {
+    let strategy = repository::active(&state.paths, settings, settings.engine)?;
+    let kit = strategy.kit_id.as_ref().map(|id| state.paths.kit(id));
+    let engine_dir = state.paths.engine_dir();
+    args::render(
+        &strategy,
+        settings,
+        &state.paths,
+        engine_dir.as_deref(),
+        kit.as_deref(),
+    )
+    .ok()
+    .map(|r| r.command_line)
+}
+
 pub(crate) async fn bring_engine_up(state: &CoreState) -> Result<ProcessStatus, String> {
     let mut settings = settings_of(state);
     let strategy = repository::active(&state.paths, &settings, settings.engine)

@@ -125,7 +125,14 @@ pub async fn save_settings(
     }
     settings.tgws_port = settings.tgws_port.clamp(1024, 65535);
     let old = settings_of(&state);
-    let engine_changed = old.engine != settings.engine;
+    // Restart the engine when the *rendered command line* changes, not just
+    // on engine switch: bypass_scope, block_quic, fake_sni and strategy
+    // options all alter the winws arguments, and previously they silently
+    // applied only at the next unrelated restart ("вчера нажал — сегодня
+    // сломалось").
+    let engine_changed = old.engine != settings.engine
+        || crate::engine::active_command_line(&state, &old)
+            != crate::engine::active_command_line(&state, &settings);
     let proxy_changed = old.tgws_port != settings.tgws_port
         || old.tgws_secret != settings.tgws_secret
         || old.tgws_pool_size != settings.tgws_pool_size
