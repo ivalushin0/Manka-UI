@@ -64,6 +64,16 @@
     </div>
   {/if}
 
+  {#if !store.engineRunning && (running || settings?.tgws_enabled)}
+    <div class="banner">
+      <Icon name="bolt" size={20} />
+      <span class="grow">{t("telegram.engineRequired")}</span>
+      <button class="btn small primary" onclick={() => store.togglePower()} disabled={store.busy || !store.elevated}>
+        <Icon name="power" size={14} /> {t("common.start")}
+      </button>
+    </div>
+  {/if}
+
   {#if store.portOwner && !running}
     <div class="banner bad">
       <Icon name="bolt" size={20} />

@@ -124,34 +124,15 @@ pub fn rebuild_effective(paths: &Paths) -> std::io::Result<u32> {
     Ok(domains.len() as u32)
 }
 
-/// Create/update the managed Telegram proxy domain list and rebuild the
-/// effective hostlist. Called on every start, so new builds ship new domains
-/// without touching the user's editable `manka-hostlist.txt`.
+/// Create the managed Telegram proxy domain list from the built-in snapshot
+/// when it does not exist yet, and rebuild the effective hostlist. Called on
+/// every start. After the first successful upstream refresh the file is owned
+/// by `refresh_tgws_domains` and replaced wholesale — merging the snapshot
+/// into it here would resurrect domains that already died upstream.
 pub fn ensure_defaults(paths: &Paths) -> std::io::Result<u32> {
     let file = tgws_domains_file(paths);
-    let mut lines: Vec<String> = fs::read_to_string(&file)
-        .unwrap_or_default()
-        .lines()
-        .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty())
-        .collect();
-    let mut changed = !file.exists();
-    for domain in TGWS_DOMAINS_ASSET
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-    {
-        if !lines
-            .iter()
-            .any(|existing| existing.eq_ignore_ascii_case(domain))
-        {
-            lines.push(domain.to_string());
-            changed = true;
-        }
-    }
-    if changed {
-        let body = format!("{}\n", lines.join("\n"));
-        crate::util::atomic_write(&file, body.as_bytes())?;
+    if !file.exists() {
+        crate::util::atomic_write(&file, TGWS_DOMAINS_ASSET.as_bytes())?;
     }
     rebuild_effective(paths)
 }
@@ -183,7 +164,11 @@ pub fn deobfuscate_cf_domain(encoded: &str) -> Option<String> {
 }
 
 /// Fetch the current Telegram proxy domain list, deobfuscate and store it.
-/// Returns true when the effective hostlist changed.
+/// The upstream file is the source of truth: the local copy is REPLACED, so
+/// domains that died upstream disappear instead of accumulating forever (the
+/// old merge-only behaviour slowly filled the proxy with dead hosts, each
+/// costing a connect timeout). Returns true when the effective hostlist
+/// changed.
 pub async fn refresh_tgws_domains(paths: &Paths) -> bool {
     let Ok(text) = http::get_text(TGWS_DOMAINS_URL, TGWS_DOMAINS_MAX_BYTES).await else {
         return false;
@@ -196,19 +181,14 @@ pub async fn refresh_tgws_domains(paths: &Paths) -> bool {
     if domains.is_empty() {
         return false;
     }
+    let body = format!("{}\n", domains.into_iter().collect::<Vec<_>>().join("\n"));
     let file = tgws_domains_file(paths);
-    let mut merged: BTreeSet<String> = fs::read_to_string(&file)
-        .unwrap_or_default()
-        .lines()
-        .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty())
-        .collect();
-    let before = merged.clone();
-    merged.extend(domains);
-    if merged == before {
+    if fs::read_to_string(&file)
+        .map(|old| old == body)
+        .unwrap_or(false)
+    {
         return false;
     }
-    let body = format!("{}\n", merged.into_iter().collect::<Vec<_>>().join("\n"));
     if crate::util::atomic_write(&file, body.as_bytes()).is_err() {
         return false;
     }
@@ -315,7 +295,7 @@ mod tests {
     }
 
     #[test]
-    fn ensure_defaults_merges_tgws_domains() {
+    fn ensure_defaults_creates_tgws_file_once() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path());
         fs::create_dir_all(paths.lists()).unwrap();
@@ -327,6 +307,15 @@ mod tests {
         assert!(effective.contains("youtube.com"));
         assert!(effective.contains("pclead.co.uk"));
         assert!(effective.contains("nothingthere.co.uk"));
+        // an existing file is left untouched: after the first upstream
+        // refresh it is owned by refresh_tgws_domains (wholesale replace)
+        fs::write(tgws_domains_file(&paths), "custom.co.uk\n").unwrap();
+        ensure_defaults(&paths).unwrap();
+        let text = fs::read_to_string(tgws_domains_file(&paths)).unwrap();
+        assert_eq!(text, "custom.co.uk\n");
+        let effective = fs::read_to_string(effective_hostlist_file(&paths)).unwrap();
+        assert!(effective.contains("custom.co.uk"));
+        assert!(!effective.contains("pclead.co.uk"));
     }
 
     #[test]
