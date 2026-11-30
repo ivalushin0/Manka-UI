@@ -337,6 +337,24 @@ pub fn render(
         }
     }
 
+    // In "list" scope an empty/missing hostlist must fail loudly. Otherwise
+    // inject_hostlist silently degrades to desyncing ALL traffic except the
+    // exclude list, which the user experiences as "the whole internet broke".
+    // Templates with their own --hostlist (CDPI kits) carry their own lists
+    // and are unaffected.
+    if settings.bypass_scope != "all" && !strategy.template.contains("--hostlist") {
+        let usable = crate::lists::effective_hostlist(paths)
+            .metadata()
+            .map(|m| m.len() > 0)
+            .unwrap_or(false);
+        if !usable {
+            return Err(
+                "Список доменов пуст. Обновите списки (Настройки → Списки) или переключите режим обхода на «весь трафик»."
+                    .into(),
+            );
+        }
+    }
+
     // drop empty profiles and stray --new; bypass scope "all" applies desync
     // to the whole TLS/HTTP traffic without a hostlist
     let hostlist = if settings.bypass_scope == "all" {
@@ -643,6 +661,39 @@ mod tests {
         let r = render(&s, &settings, &paths, None, None).unwrap();
         assert!(!r.args.iter().any(|a| a.starts_with("--ssid-filter")));
         assert!(!r.args.iter().any(|a| a.starts_with("--nlm-filter")));
+    }
+
+    #[test]
+    fn render_fails_loudly_on_empty_hostlist_in_list_scope() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        std::fs::create_dir_all(paths.lists()).unwrap();
+        // no hostlist file at all → hard error instead of silent scope=all
+        let s = Strategy::new(
+            "t10",
+            Engine::Zapret,
+            "t",
+            "--wf-tcp=443 --filter-tcp=443 --payload=tls_client_hello --dpi-desync=fake",
+        );
+        let settings = Settings::default();
+        assert!(render(&s, &settings, &paths, None, None).is_err());
+        // scope=all is fine without a hostlist
+        let settings_all = Settings {
+            bypass_scope: "all".into(),
+            ..Default::default()
+        };
+        assert!(render(&s, &settings_all, &paths, None, None).is_ok());
+        // a template carrying its own hostlist is fine too
+        let s_own = Strategy::new(
+            "t11",
+            Engine::Zapret,
+            "t",
+            "--wf-tcp=443 --filter-tcp=443 --hostlist=own.txt --dpi-desync=fake",
+        );
+        assert!(render(&s_own, &settings, &paths, None, None).is_ok());
+        // an empty hostlist file (0 bytes) is an error as well
+        std::fs::write(paths.hostlist_file(), "").unwrap();
+        assert!(render(&s, &settings, &paths, None, None).is_err());
     }
 
     #[test]
