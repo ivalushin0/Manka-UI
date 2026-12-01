@@ -156,7 +156,7 @@ cargo run -p manka-core --example setup
 Если папка проекта синхронизируется облаком (OneDrive, pCloud и т.п.), задайте каталог сборки вне синхронизации:
 
 ```powershell
-$env:CARGO_TARGET_DIR="$env:LOCALAPPDATA\Temp\manka-target"
+$env:CARGO_TARGET_DIR="$env:LOCALAPPDATA\manka-target"
 ```
 
 Сборка установщика:

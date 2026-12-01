@@ -2,6 +2,33 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+/// Spawn a console helper (PowerShell, `netstat`, `schtasks`, `tasklist`,
+/// `taskkill`, …) without a console window. Manka itself is a GUI process, so
+/// a plain child console program would flash a black CMD window, steal focus
+/// and reset the Windows idle timer — the popups users see during normal work.
+pub fn hidden_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// Async counterpart of [`hidden_command`].
+pub fn hidden_tokio_command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.as_std_mut().creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// Milliseconds since the Unix epoch.
 pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -173,7 +200,7 @@ pub fn kill_stale_components(components: &Path) -> usize {
     let script = format!(
         "$root='{root}'; Get-CimInstance Win32_Process -Filter \"Name='winws.exe' OR Name='winws2.exe' OR Name='tg-ws-proxy.exe'\" | Where-Object {{ $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, 'OrdinalIgnoreCase') }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $_.ProcessId }}"
     );
-    let out = std::process::Command::new("powershell")
+    let out = hidden_command("powershell")
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
         .output();
     match out {
@@ -205,7 +232,7 @@ pub fn find_processes(names: &[&str]) -> Vec<(u32, String, String)> {
     let script = format!(
         "Get-CimInstance Win32_Process -Filter \"{filter}\" | ForEach-Object {{ \"$($_.ProcessId)|$($_.Name)|$($_.ExecutablePath)\" }}"
     );
-    let out = std::process::Command::new("powershell")
+    let out = hidden_command("powershell")
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
         .output();
     let Ok(out) = out else { return Vec::new() };
@@ -229,10 +256,7 @@ pub fn find_processes(_names: &[&str]) -> Vec<(u32, String, String)> {
 /// State of a Windows service (`sc query`), e.g. the WinDivert driver.
 #[cfg(windows)]
 pub fn service_state(name: &str) -> Option<String> {
-    let out = std::process::Command::new("sc")
-        .args(["query", name])
-        .output()
-        .ok()?;
+    let out = hidden_command("sc").args(["query", name]).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
     for line in text.lines() {
         let line = line.trim();
@@ -251,7 +275,7 @@ pub fn service_state(_name: &str) -> Option<String> {
 /// (pid, process name) of the process listening on `port`, if any.
 #[cfg(windows)]
 pub fn port_owner(port: u16) -> Option<(u32, String)> {
-    let out = std::process::Command::new("netstat")
+    let out = hidden_command("netstat")
         .args(["-ano", "-p", "tcp"])
         .output()
         .ok()?;
@@ -279,7 +303,7 @@ pub fn port_owner(_port: u16) -> Option<(u32, String)> {
 
 #[cfg(windows)]
 fn process_name(pid: u32) -> Option<String> {
-    let out = std::process::Command::new("tasklist")
+    let out = hidden_command("tasklist")
         .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
         .output()
         .ok()?;
@@ -308,7 +332,7 @@ pub fn stop_port_owner(port: u16) -> Result<String, String> {
             "Порт {port} занят программой {name} (PID {pid}). Закройте её вручную или смените порт."
         ));
     }
-    let status = std::process::Command::new("taskkill")
+    let status = hidden_command("taskkill")
         .args(["/PID", &pid.to_string(), "/F", "/T"])
         .status()
         .map_err(|e| e.to_string())?;

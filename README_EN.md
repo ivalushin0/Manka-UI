@@ -137,7 +137,7 @@ cargo run -p manka-core --example setup
 Build the installer:
 
 ```powershell
-$env:CARGO_TARGET_DIR="$env:LOCALAPPDATA\Temp\manka-target"   # if the repo lives in cloud sync
+$env:CARGO_TARGET_DIR="$env:LOCALAPPDATA\manka-target"   # if the repo lives in cloud sync
 .\node_modules\.bin\tauri.cmd build
 # target\release\bundle\nsis\Manka_<version>_x64-setup.exe
 ```

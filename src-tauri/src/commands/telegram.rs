@@ -50,7 +50,7 @@ pub async fn tgws_check(state: State<'_, CoreState>) -> Result<TgwsCheck, String
     args.push("--check".into());
     let output = tokio::time::timeout(
         Duration::from_secs(60),
-        tokio::process::Command::new(&exe)
+        manka_core::util::hidden_tokio_command(&exe)
             .args(&args)
             .current_dir(exe.parent().unwrap_or(std::path::Path::new(".")))
             .output(),

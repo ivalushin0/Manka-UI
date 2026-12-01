@@ -273,12 +273,12 @@ pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
 
     // 8. автозапуск
     if settings.autostart {
-        let task = std::process::Command::new("schtasks")
+        let task = crate::util::hidden_command("schtasks")
             .args(["/Query", "/TN", "Manka"])
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false);
-        let reg = std::process::Command::new("reg")
+        let reg = crate::util::hidden_command("reg")
             .args([
                 "query",
                 r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",

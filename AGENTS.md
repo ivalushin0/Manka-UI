@@ -36,7 +36,7 @@
    ```
 3. Собрать установщик:
    ```powershell
-   $env:CARGO_TARGET_DIR="$env:LOCALAPPDATA\Temp\manka-build-target"
+   $env:CARGO_TARGET_DIR="$env:LOCALAPPDATA\manka-target"
    $env:TAURI_SIGNING_PRIVATE_KEY="$env:USERPROFILE\.manka\updater.key"
    $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD=''
    npm run tauri build -- --bundles nsis
@@ -85,3 +85,17 @@
   `tg://`-ссылки.
 - Скачиваемые компоненты проверяются по SHA256; не ослабляйте проверки.
 - Команды бэкенда валидируют вход; не добавляйте команды без валидации.
+
+## 6. Никаких консольных окон
+
+Manka — GUI-приложение. Любой дочерний консольный процесс без `CREATE_NO_WINDOW`
+показывает чёрное окно CMD, забирает фокус и сбрасывает таймер простоя Windows.
+
+- Запускать `powershell`, `netstat`, `tasklist`, `taskkill`, `schtasks`, `reg`,
+  `sc`, `tg-ws-proxy --check` и любые другие консольные утилиты **только** через
+  `manka_core::util::hidden_command` или `manka_core::util::hidden_tokio_command`.
+- Не использовать `std::process::Command::new` / `tokio::process::Command::new`
+  для консольных программ напрямую.
+- GUI-программы (`explorer`, браузер) можно запускать обычным способом.
+- Проверка перед релизом: при старте, открытии Telegram, проверке прокси и работе
+  с портом не должно появляться ни одного окна CMD.

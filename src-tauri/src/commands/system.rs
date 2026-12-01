@@ -73,7 +73,7 @@ pub async fn relaunch_elevated(state: State<'_, CoreState>) -> Result<(), String
     // must start after we exit. PowerShell waits 2s, shows the UAC prompt and
     // launches the app; this process then terminates to release the lock.
     let script = format!("Start-Sleep -Seconds 2; Start-Process -FilePath '{exe}' -Verb RunAs");
-    std::process::Command::new("powershell")
+    manka_core::util::hidden_command("powershell")
         .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -121,7 +121,7 @@ pub fn set_autostart(state: State<'_, CoreState>, enabled: bool) -> Result<(), S
     if enabled {
         // A scheduled task with the highest run level starts Manka elevated at
         // logon without a UAC prompt (the task is created by the elevated app).
-        let task = std::process::Command::new("schtasks")
+        let task = manka_core::util::hidden_command("schtasks")
             .args([
                 "/Create",
                 "/SC",
@@ -138,7 +138,7 @@ pub fn set_autostart(state: State<'_, CoreState>, enabled: bool) -> Result<(), S
         let task_ok = task.map(|s| s.success()).unwrap_or(false);
         if !task_ok {
             let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-            let reg = std::process::Command::new("reg")
+            let reg = manka_core::util::hidden_command("reg")
                 .args(["add", key, "/v", "Manka", "/t", "REG_SZ", "/d", &exe, "/f"])
                 .status()
                 .map_err(|e| e.to_string())?;
@@ -147,10 +147,10 @@ pub fn set_autostart(state: State<'_, CoreState>, enabled: bool) -> Result<(), S
             }
         }
     } else {
-        let _ = std::process::Command::new("schtasks")
+        let _ = manka_core::util::hidden_command("schtasks")
             .args(["/Delete", "/TN", "Manka", "/F"])
             .status();
-        let _ = std::process::Command::new("reg")
+        let _ = manka_core::util::hidden_command("reg")
             .args([
                 "delete",
                 r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
