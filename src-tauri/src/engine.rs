@@ -1,9 +1,74 @@
 use std::time::Duration;
 
-use manka_core::model::ProcessStatus;
-use manka_core::{args, repository};
+use manka_core::model::{Engine, ProcessStatus};
+use manka_core::{args, network, repository, watchdog};
 
 use crate::state::{app_log, persist_settings, settings_of, CoreState};
+
+/// Apply the strategy remembered for the current network (if any) and store
+/// the network key. Called at startup and when the loop notices a network
+/// switch, so a home strategy is not carried to a different ISP.
+pub(crate) fn apply_saved_network_profile(state: &CoreState) -> Option<String> {
+    let key = network::current_key();
+    if !network::is_usable(&key) {
+        return None;
+    }
+    let mut settings = settings_of(state);
+    let mut changed = settings.network_key != key;
+    if changed {
+        settings.network_key = key.clone();
+        // A network switch is strong evidence that the old strategy is stale:
+        // check on the next background tick and let one degraded probe start
+        // an immediate re-pick instead of waiting for the 2-hour cooldown.
+        settings.last_watchdog_check = 0;
+        settings.watchdog_fail_streak = manka_core::watchdog::AUTOFIX_STREAK.saturating_sub(1);
+        settings.last_watchdog_fix = 0;
+    }
+
+    let mut applied = None;
+    if let Some(profile) = settings.profile_for(&key).cloned() {
+        if let Some(engine) = Engine::from_id(&profile.engine) {
+            if repository::by_id(&state.paths, &profile.strategy_id).is_some() {
+                settings.engine = engine;
+                settings.set_active(engine, &profile.strategy_id);
+                applied = Some(format!(
+                    "{} ({})",
+                    profile.strategy_name,
+                    network::label(&key)
+                ));
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        let _ = persist_settings(state, &settings);
+    }
+    if let Some(label) = &applied {
+        app_log(state, &format!("network profile applied: {label}"));
+    } else if changed {
+        app_log(
+            state,
+            &format!(
+                "network detected: {} — no saved strategy yet",
+                network::label(&key)
+            ),
+        );
+    }
+    applied
+}
+
+/// A fresh app start gets one immediate health check. Without this, a stale
+/// strategy from yesterday was only re-picked after two 15-minute watchdog
+/// ticks — the user spent the first half hour every morning without YouTube.
+pub(crate) fn prepare_startup_check(state: &CoreState) {
+    let mut settings = settings_of(state);
+    if !settings.enabled {
+        return;
+    }
+    settings.last_watchdog_check = 0;
+    settings.watchdog_fail_streak = watchdog::AUTOFIX_STREAK.saturating_sub(1);
+    let _ = persist_settings(state, &settings);
+}
 
 /// The command line the engine would run with these settings, or None when
 /// there is no usable strategy. Comparing two renderings is the reliable way
@@ -54,6 +119,9 @@ async fn bring_engine_up_inner(state: &CoreState) -> Result<ProcessStatus, Strin
         "Zapret не установлен. Откройте «Компоненты» и установите Zapret 2.".to_string()
     })?;
     let log = state.paths.logs().join("engine.log");
+    // A stale engine from a crashed/non-elevated run would attach WinDivert
+    // alongside the new one and break the whole network. One engine only.
+    let _ = manka_core::util::kill_orphan_engines(&state.paths.components());
     state
         .processes
         .start_engine(&exe, &rendered.args, rendered.working_dir.as_deref(), &log)
@@ -83,6 +151,7 @@ async fn bring_engine_up_inner(state: &CoreState) -> Result<ProcessStatus, Strin
 pub(crate) async fn bring_engine_down(state: &CoreState) -> Result<ProcessStatus, String> {
     let log = state.paths.logs().join("engine.log");
     state.processes.stop_engine(&log).await;
+    let _ = manka_core::util::kill_orphan_engines(&state.paths.components());
     let mut settings = settings_of(state);
     settings.enabled = false;
     persist_settings(state, &settings)?;
@@ -94,10 +163,13 @@ pub(crate) async fn stop_everything(state: &CoreState) {
     let engine_log = state.paths.logs().join("engine.log");
     let proxy_log = state.paths.logs().join("tgws.log");
     state.processes.stop_all(&engine_log, &proxy_log).await;
+    let _ = manka_core::util::kill_orphan_engines(&state.paths.components());
+    let _ = manka_core::util::kill_orphan_proxies(&state.paths.components());
     let mut settings = settings_of(state);
     settings.enabled = false;
     settings.tgws_enabled = false;
     let _ = persist_settings(state, &settings);
+    crate::whatsapp_media::stop(state);
 }
 
 pub(crate) async fn start_proxy_impl(state: &CoreState) -> Result<ProcessStatus, String> {
@@ -109,6 +181,7 @@ pub(crate) async fn start_proxy_impl(state: &CoreState) -> Result<ProcessStatus,
     let log = state.paths.logs().join("tgws.log");
     // our own proxy may be running on the same port: stop it before the check
     state.processes.stop_proxy(&log).await;
+    let _ = manka_core::util::kill_orphan_proxies(&state.paths.components());
     if let Some((pid, name)) = manka_core::util::port_owner(settings.tgws_port) {
         return Err(format!(
             "Порт {} занят: {name} (PID {pid}). Остановите его на экране Telegram или смените порт.",
@@ -135,6 +208,7 @@ pub(crate) async fn start_proxy_impl(state: &CoreState) -> Result<ProcessStatus,
 pub(crate) async fn stop_proxy_impl(state: &CoreState) -> Result<ProcessStatus, String> {
     let log = state.paths.logs().join("tgws.log");
     state.processes.stop_proxy(&log).await;
+    let _ = manka_core::util::kill_orphan_proxies(&state.paths.components());
     let mut settings = settings_of(state);
     settings.tgws_enabled = false;
     persist_settings(state, &settings)?;

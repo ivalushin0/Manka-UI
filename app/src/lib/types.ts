@@ -33,6 +33,15 @@ export interface Strategy {
   created_at: number;
 }
 
+export interface NetworkProfile {
+  label: string;
+  engine: string;
+  strategy_id: string;
+  strategy_name: string;
+  percent: number;
+  updated_at: number;
+}
+
 export interface Settings {
   enabled: boolean;
   engine: Engine;
@@ -63,6 +72,11 @@ export interface Settings {
   autoselect_targets: string[];
   last_check: number;
   last_check_rate: number;
+
+  /** Key of the current network (adapter|gateway|mac). */
+  network_key: string;
+  /** Strategy verified on each network, so home/office do not share one. */
+  network_profiles: Record<string, NetworkProfile>;
 
   watchdog_enabled: boolean;
   watchdog_interval_min: number;

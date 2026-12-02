@@ -2,6 +2,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use manka_core::autoselect::{self, AutoRequest, AutoState};
+use manka_core::network::{self, NetworkProfile};
 use manka_core::repository;
 use manka_core::watchdog;
 use tauri::{Emitter, Manager};
@@ -22,12 +23,42 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
         let mut engine_retry_at = 0i64;
         let mut proxy_failures = 0u32;
         let mut proxy_retry_at = 0i64;
+        let mut last_net_check = 0i64;
 
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
             let state = app.state::<CoreState>();
-            let settings = settings_of(&state);
+            let mut settings = settings_of(&state);
             let now = manka_core::util::now_ms();
+
+            // ---- network identity (every 5 minutes): strategies are not
+            // portable between ISPs, so a switch must load that network's
+            // verified strategy instead of silently reusing the home one.
+            if now - last_net_check >= 5 * 60_000 || last_net_check == 0 {
+                last_net_check = now;
+                let detected = network::current_key();
+                if network::is_usable(&detected) && detected != settings.network_key {
+                    let label = network::label(&detected);
+                    app_log(
+                        &state,
+                        &format!(
+                            "network changed: {} → {}",
+                            network::label(&settings.network_key),
+                            label
+                        ),
+                    );
+                    settings.network_key = detected.clone();
+                    settings.last_watchdog_check = 0;
+                    settings.watchdog_fail_streak = watchdog::AUTOFIX_STREAK.saturating_sub(1);
+                    settings.last_watchdog_fix = 0;
+                    let _ = persist_settings(&state, &settings);
+                    let applied = crate::engine::apply_saved_network_profile(&state).is_some();
+                    if applied && settings.enabled && manka_core::util::is_elevated() {
+                        let _ = bring_engine_up(&state).await;
+                    }
+                    settings = settings_of(&state);
+                }
+            }
 
             // ---- Cloudflare proxy domains rotate upstream; refresh them twice
             // a day so the Telegram proxy keeps a desynced route.
@@ -113,7 +144,48 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             if !state.processes.engine_running().await {
                 continue; // the supervisor is already trying to bring it back
             }
-            let report = watchdog::check(&settings).await;
+            let mut report = watchdog::check(&settings).await;
+
+            // Control sites failed too: either the provider link is down or
+            // the bypass is intercepting and breaking otherwise working
+            // traffic. Stop the engine once and ask the line directly.
+            if !report.healthy && !report.control_ok {
+                app_log(
+                    &state,
+                    "watchdog: control sites unreachable — stopping the engine to test the line",
+                );
+                let engine_log = state.paths.logs().join("engine.log");
+                let _ = state.processes.stop_engine(&engine_log).await;
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                let line_ok = watchdog::control_reachable().await;
+                if !line_ok {
+                    report.healthy = true;
+                    // Not a verified strategy check: do not record it as
+                    // known-good or as the network's profile during an outage.
+                    report.checked = false;
+                    report.detail =
+                        "интернет недоступен даже без обхода — похоже, пропала сеть".into();
+                    app_log(
+                        &state,
+                        "watchdog: the line itself is down, not the strategy",
+                    );
+                } else {
+                    report.detail =
+                        "обход сломал обычный интернет: без него контрольные сайты отвечают".into();
+                    app_log(
+                        &state,
+                        "watchdog: bypass broke normal traffic, re-picking strategy",
+                    );
+                    // A bypass that kills the whole line must be replaced now,
+                    // not after the cooldown meant for noisy re-picks.
+                    let mut s = settings_of(&state);
+                    s.last_watchdog_fix = 0;
+                    s.watchdog_fail_streak = watchdog::AUTOFIX_STREAK.saturating_sub(1);
+                    let _ = persist_settings(&state, &s);
+                }
+                // Restore the engine; autoselect stops it again if needed.
+                let _ = bring_engine_up(&state).await;
+            }
 
             // Streak + known-good bookkeeping. A healthy check confirms the
             // active strategy; a degraded one counts towards the auto-fix
@@ -125,7 +197,24 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                     s.watchdog_fail_streak = 0;
                     if let Some(active) = s.active_strategy(s.engine).cloned() {
                         if s.last_known_good != active {
-                            s.last_known_good = active;
+                            s.last_known_good = active.clone();
+                        }
+                        // Remember this strategy as verified for this network.
+                        if network::is_usable(&s.network_key) {
+                            let name = repository::by_id(&state.paths, &active)
+                                .map(|x| x.name)
+                                .unwrap_or_else(|| active.clone());
+                            s.network_profiles.insert(
+                                s.network_key.clone(),
+                                NetworkProfile {
+                                    label: network::label(&s.network_key),
+                                    engine: s.engine.id().to_string(),
+                                    strategy_id: active,
+                                    strategy_name: name,
+                                    percent: report.percent,
+                                    updated_at: now,
+                                },
+                            );
                         }
                     }
                 } else {
@@ -193,16 +282,26 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             // The active strategy is always a candidate: compare the winner
             // against it and switch only on a clear improvement. Otherwise a
             // noisy run would replace a working strategy with a random one.
-            let current_percent = prev_active.as_ref().and_then(|a| {
+            let current = prev_active.as_ref().and_then(|a| {
                 result
                     .results
                     .iter()
                     .find(|r| r.template == a.template && r.start_error.is_none())
-                    .map(|r| r.percent)
             });
+            let current_percent = current.map(|r| r.percent);
+            let current_critical = current.map(|r| r.critical_ok).unwrap_or(true);
             let applied = result
                 .best()
-                .filter(|b| watchdog::is_worth_applying(b.percent, current_percent))
+                // A strategy that breaks ordinary sites is never a fix.
+                .filter(|b| b.control_ok)
+                .filter(|b| {
+                    watchdog::is_worth_applying_ranked(
+                        b.percent,
+                        b.critical_ok,
+                        current_percent,
+                        current_critical,
+                    )
+                })
                 .cloned();
 
             match applied {
@@ -235,6 +334,19 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                         s.watchdog_prev_strategy = rollback_id;
                         s.watchdog_applied_strategy = saved.id.clone();
                         s.watchdog_recheck_at = now + watchdog::RECHECK_DELAY_MS;
+                        if network::is_usable(&s.network_key) {
+                            s.network_profiles.insert(
+                                s.network_key.clone(),
+                                NetworkProfile {
+                                    label: network::label(&s.network_key),
+                                    engine: saved.engine.id().to_string(),
+                                    strategy_id: saved.id.clone(),
+                                    strategy_name: saved.name.clone(),
+                                    percent: best.percent,
+                                    updated_at: now,
+                                },
+                            );
+                        }
                         let _ = persist_settings(&state, &s);
                         match bring_engine_up(&state).await {
                             Ok(_) => {
@@ -411,7 +523,24 @@ async fn run_post_fix_recheck(
     };
     if healthy {
         let mut s = settings_of(state);
-        s.last_known_good = applied;
+        s.last_known_good = applied.clone();
+        if !s.network_key.is_empty() && s.network_key != network::UNKNOWN {
+            let name = repository::by_id(&state.paths, &applied)
+                .map(|x| x.name)
+                .unwrap_or_else(|| applied.clone());
+            let percent = s.last_check_rate.max(0) as u32;
+            s.network_profiles.insert(
+                s.network_key.clone(),
+                NetworkProfile {
+                    label: network::label(&s.network_key),
+                    engine: s.engine.id().to_string(),
+                    strategy_id: applied,
+                    strategy_name: name,
+                    percent,
+                    updated_at: now,
+                },
+            );
+        }
         s.watchdog_prev_strategy.clear();
         s.watchdog_applied_strategy.clear();
         let _ = persist_settings(state, &s);

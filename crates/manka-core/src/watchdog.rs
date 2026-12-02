@@ -15,12 +15,14 @@ use crate::settings::Settings;
 /// URLs that are never blocked and therefore must answer even when the
 /// strategy is broken. If they fail too, the problem is the network itself
 /// and re-picking a strategy would not help.
-const CONTROL_URLS: &[&str] = &["https://www.gstatic.com/generate_204", "https://ya.ru/"];
+pub const CONTROL_URLS: &[&str] = &["https://www.gstatic.com/generate_204", "https://ya.ru/"];
 
 /// Success rate at or above which the strategy is considered healthy.
 /// Probing goes through the same DPI filters as the browser, so demanding
-/// 100% would flap on every single lost packet.
-pub const HEALTHY_PERCENT: u32 = 80;
+/// 100% would flap on every single lost packet. The real gate is per-group
+/// below: a strategy that keeps YouTube alive must not be re-picked just
+/// because Discord or Instagram are blocked at the IP level on this ISP.
+pub const HEALTHY_PERCENT: u32 = 50;
 /// Consecutive degraded checks required before auto-fix may run.
 pub const AUTOFIX_STREAK: u32 = 2;
 /// Minimum pause between auto-fix runs. A full autoselect keeps the engine
@@ -37,7 +39,15 @@ pub const RECHECK_DELAY_MS: i64 = 5 * 60_000;
 /// URLs per group are enough to notice a dead strategy without hammering the
 /// network every interval.
 const URLS_PER_GROUP: usize = 2;
-const MAX_TARGETS: usize = 8;
+const MAX_TARGETS: usize = 10;
+
+/// Subresources without which YouTube does not actually play. A strategy can
+/// score 85% overall while `youtubei.googleapis.com` is dead — the site opens,
+/// the video never starts. Such a strategy must never count as healthy.
+const CRITICAL_URLS: &[&str] = &[
+    "https://www.youtube.com/",
+    "https://youtubei.googleapis.com/",
+];
 
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct WatchdogReport {
@@ -45,6 +55,10 @@ pub struct WatchdogReport {
     pub healthy: bool,
     /// 0..=100 — success rate over the probe targets.
     pub percent: u32,
+    /// false when even the never-blocked control sites failed. The shell then
+    /// stops the engine once and re-checks, to tell "no internet" apart from
+    /// "the bypass broke the internet".
+    pub control_ok: bool,
     pub detail: String,
     pub checked_at: i64,
 }
@@ -69,13 +83,44 @@ pub fn is_worth_applying(best_percent: u32, current_percent: Option<u32>) -> boo
     }
 }
 
+/// Ranked variant: a strategy that fixes YouTube's critical resources wins
+/// even when its aggregate score is lower. The 85%-but-broken-YouTube strategy
+/// used to block this switch because 85 + 20 > 100.
+pub fn is_worth_applying_ranked(
+    best_percent: u32,
+    best_critical_ok: bool,
+    current_percent: Option<u32>,
+    current_critical_ok: bool,
+) -> bool {
+    if best_critical_ok && !current_critical_ok && best_percent >= MIN_FIX_PERCENT {
+        return true;
+    }
+    is_worth_applying(best_percent, current_percent)
+}
+
 /// Probe targets: a couple of URLs per selected group plus up to two custom
 /// ones. Never the alphabetical first-N of the merged list, which used to
 /// bias the check towards whichever group sorted first.
 pub fn targets(settings: &Settings) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for (id, _, urls) in crate::TARGET_GROUPS {
-        if settings.targets.iter().any(|t| t == id) {
+        if !settings.targets.iter().any(|t| t == id) {
+            continue;
+        }
+        // Telegram web/API are blocked at the IP level and are restored by the
+        // MTProto proxy, not by a DPI desync. Including them here would mark
+        // every strategy as degraded forever.
+        if *id == "telegram" && settings.tgws_enabled {
+            continue;
+        }
+        if *id == "youtube" {
+            // main page + API + thumbnail: the full playback path
+            for idx in [0usize, 1, 4] {
+                if let Some(url) = urls.get(idx) {
+                    out.push((*url).to_string());
+                }
+            }
+        } else {
             out.extend(urls.iter().take(URLS_PER_GROUP).map(|u| u.to_string()));
         }
     }
@@ -104,18 +149,87 @@ pub async fn check(settings: &Settings) -> WatchdogReport {
     let (percent, _) = probe::score(&sites);
     let ok: u32 = sites.iter().map(|s| s.ok).sum();
     let total: u32 = sites.iter().map(|s| s.total).sum();
+    let critical_ok = CRITICAL_URLS.iter().all(|url| {
+        sites
+            .iter()
+            .find(|s| s.url == *url)
+            .map(|s| s.ok > 0)
+            .unwrap_or(true)
+    });
 
-    if percent >= HEALTHY_PERCENT {
+    // A group is "alive" when at least one of its probed URLs answers. A
+    // provider may block Discord/Instagram at the IP level while YouTube works
+    // fine; that is not a reason to tear down a working YouTube strategy.
+    let mut failed_groups: Vec<&str> = Vec::new();
+    for (id, title, urls) in crate::TARGET_GROUPS {
+        if !settings.targets.iter().any(|t| t == id) {
+            continue;
+        }
+        if *id == "telegram" && settings.tgws_enabled {
+            continue;
+        }
+        let probed: Vec<&&str> = urls
+            .iter()
+            .filter(|u| sites.iter().any(|s| s.url == **u))
+            .collect();
+        if probed.is_empty() {
+            continue;
+        }
+        let any_ok = probed.iter().any(|u| {
+            sites
+                .iter()
+                .find(|s| s.url == ***u)
+                .map(|s| s.ok > 0)
+                .unwrap_or(false)
+        });
+        if !any_ok {
+            failed_groups.push(title);
+        }
+    }
+    let groups_ok = failed_groups.is_empty();
+    // Control sites are never blocked, so they also catch a strategy that
+    // keeps YouTube alive but breaks ordinary Google traffic.
+    let control_ok = control_reachable().await;
+
+    if percent >= HEALTHY_PERCENT && critical_ok && groups_ok && control_ok {
         return WatchdogReport {
             checked: true,
             healthy: true,
             percent,
+            control_ok: true,
             detail: format!("{ok}/{total} запросов успешно"),
             checked_at: crate::util::now_ms(),
         };
     }
+    let critical_note = if critical_ok {
+        String::new()
+    } else {
+        " Ключевые ресурсы YouTube не отвечают — видео не запустится.".to_string()
+    };
+    let group_note = if groups_ok {
+        String::new()
+    } else {
+        format!(" Полностью недоступны: {}.", failed_groups.join(", "))
+    };
+    WatchdogReport {
+        checked: true,
+        healthy: false,
+        percent,
+        control_ok,
+        detail: if control_ok {
+            format!(
+                "доступность {percent}% ({ok}/{total}) — стратегия, похоже, перестала работать.{critical_note}{group_note}"
+            )
+        } else {
+            "контрольные сайты не отвечают — проверяю, не сломал ли обход сеть".into()
+        },
+        checked_at: crate::util::now_ms(),
+    }
+}
 
-    // Targets fail — is it the strategy or the whole network?
+/// Whether the never-blocked control sites answer. Used to separate a dead
+/// ISP link from a bypass that intercepts and breaks otherwise working traffic.
+pub async fn control_reachable() -> bool {
     let control = probe::check_sites(
         &CONTROL_URLS
             .iter()
@@ -126,27 +240,7 @@ pub async fn check(settings: &Settings) -> WatchdogReport {
         2,
     )
     .await;
-    let control_ok: u32 = control.iter().map(|s| s.ok).sum();
-    if control_ok == 0 {
-        return WatchdogReport {
-            checked: true,
-            healthy: true, // не виновата стратегия — сети нет вовсе
-            percent,
-            detail: "цели недоступны, но и контрольные сайты не отвечают — похоже, пропал интернет"
-                .into(),
-            checked_at: crate::util::now_ms(),
-        };
-    }
-
-    WatchdogReport {
-        checked: true,
-        healthy: false,
-        percent,
-        detail: format!(
-            "доступность {percent}% ({ok}/{total}) — стратегия, похоже, перестала работать"
-        ),
-        checked_at: crate::util::now_ms(),
-    }
+    control.iter().any(|s| s.ok > 0)
 }
 
 #[cfg(test)]
@@ -165,17 +259,31 @@ mod tests {
     }
 
     #[test]
-    fn targets_take_two_urls_per_group() {
+    fn targets_cover_each_group_and_youtube_api() {
         let s = Settings::default(); // youtube + discord + general
         let t = targets(&s);
-        // 2 URLs per selected group: 3 groups → 6 targets
-        assert_eq!(t.len(), 6);
-        // every selected group contributes, not just the alphabetically first
-        assert!(t.iter().any(|u| u.contains("youtube")));
+        // YouTube contributes main page, thumbnail and API; the other groups 2.
+        assert_eq!(t.len(), 7);
+        assert!(t.iter().any(|u| u == "https://www.youtube.com/"));
+        assert!(t.iter().any(|u| u.contains("youtubei.googleapis.com")));
         assert!(t.iter().any(|u| u.contains("discord")));
         assert!(t
             .iter()
             .any(|u| u.contains("rutracker") || u.contains("instagram")));
+    }
+
+    #[test]
+    fn telegram_is_skipped_while_proxy_is_enabled() {
+        let mut s = Settings {
+            targets: vec!["youtube".into(), "telegram".into()],
+            tgws_enabled: true,
+            ..Default::default()
+        };
+        let t = targets(&s);
+        assert!(!t.iter().any(|u| u.contains("telegram")));
+        s.tgws_enabled = false;
+        let t = targets(&s);
+        assert!(t.iter().any(|u| u.contains("telegram")));
     }
 
     #[test]

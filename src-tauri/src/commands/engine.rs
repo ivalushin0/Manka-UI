@@ -258,6 +258,7 @@ pub async fn set_active_strategy(
     }
     settings.set_active(strategy.engine, &id);
     settings.engine = strategy.engine;
+    settings.remember_network_strategy(&id, &strategy.name, strategy.engine, 0);
     persist_settings(&state, &settings)?;
     if settings.enabled {
         let _ = bring_engine_up(&state).await;
@@ -419,6 +420,7 @@ pub async fn restore_known_good(
         .ok_or("Сохранённая стратегия больше недоступна (удалена)")?;
     settings.set_active(strategy.engine, &id);
     settings.engine = strategy.engine;
+    settings.remember_network_strategy(&id, &strategy.name, strategy.engine, 0);
     persist_settings(&state, &settings)?;
     if settings.enabled {
         bring_engine_up(&state).await?;

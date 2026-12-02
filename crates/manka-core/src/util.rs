@@ -212,6 +212,52 @@ pub fn kill_stale_components(components: &Path) -> usize {
     }
 }
 
+/// Kill Manka's own component processes of the given image names, even when
+/// they are not tracked by the current app instance (a crash left them behind,
+/// or an earlier non-elevated start could not clean them up). Two live
+/// `winws` instances both attach WinDivert and make the network unusable, so
+/// this runs before every engine/proxy start.
+#[cfg(windows)]
+pub fn kill_orphan_components(components: &Path, names: &[&str]) -> usize {
+    if names.is_empty() {
+        return 0;
+    }
+    let root = components.to_string_lossy().replace('\'', "''");
+    let filter = names
+        .iter()
+        .map(|n| format!("Name='{n}'"))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+    let script = format!(
+        "$root='{root}'; Get-CimInstance Win32_Process -Filter \"{filter}\" | Where-Object {{ $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, 'OrdinalIgnoreCase') }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $_.ProcessId }}"
+    );
+    let out = hidden_command("powershell")
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+        .output();
+    match out {
+        Ok(o) => String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter(|l| l.trim().parse::<u32>().is_ok())
+            .count(),
+        Err(_) => 0,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn kill_orphan_components(_components: &Path, _names: &[&str]) -> usize {
+    0
+}
+
+/// Kill leftover winws/winws2 (never the proxy).
+pub fn kill_orphan_engines(components: &Path) -> usize {
+    kill_orphan_components(components, &["winws.exe", "winws2.exe"])
+}
+
+/// Kill leftover Telegram proxies (never the engine).
+pub fn kill_orphan_proxies(components: &Path) -> usize {
+    kill_orphan_components(components, &["tg-ws-proxy.exe", "TgWsProxy.exe"])
+}
+
 #[cfg(not(windows))]
 pub fn kill_stale_components(_components: &Path) -> usize {
     0

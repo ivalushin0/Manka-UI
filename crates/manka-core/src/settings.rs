@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::model::Engine;
+use crate::network::NetworkProfile;
 use crate::paths::Paths;
 
 fn default_secret() -> String {
@@ -102,6 +103,13 @@ pub struct Settings {
     pub last_check: i64,
     pub last_check_rate: i64,
 
+    // ---- per-network strategy memory
+    /// Key of the network the app is running on right now (see `network.rs`).
+    pub network_key: String,
+    /// Verified strategies per network: a home strategy must not be reused at
+    /// the office, where the DPI and block lists are different.
+    pub network_profiles: BTreeMap<String, NetworkProfile>,
+
     // ---- watchdog (self-healing)
     pub watchdog_enabled: bool,
     pub watchdog_interval_min: u32,
@@ -178,6 +186,9 @@ impl Default for Settings {
             autoselect_targets: default_targets(),
             last_check: 0,
             last_check_rate: -1,
+
+            network_key: String::new(),
+            network_profiles: BTreeMap::new(),
 
             watchdog_enabled: true,
             watchdog_interval_min: default_watchdog_interval(),
@@ -308,6 +319,39 @@ impl Settings {
         out.dedup();
         out
     }
+
+    /// Verified strategy for a network, if one was recorded before.
+    pub fn profile_for(&self, key: &str) -> Option<&NetworkProfile> {
+        if !crate::network::is_usable(key) {
+            return None;
+        }
+        self.network_profiles.get(key)
+    }
+
+    /// Remember a strategy for the network the app is running on. No-op when
+    /// the network was not identified, so a guess never overwrites a profile.
+    pub fn remember_network_strategy(
+        &mut self,
+        strategy_id: &str,
+        strategy_name: &str,
+        engine: Engine,
+        percent: u32,
+    ) {
+        if !crate::network::is_usable(&self.network_key) {
+            return;
+        }
+        self.network_profiles.insert(
+            self.network_key.clone(),
+            NetworkProfile {
+                label: crate::network::label(&self.network_key),
+                engine: engine.id().to_string(),
+                strategy_id: strategy_id.to_string(),
+                strategy_name: strategy_name.to_string(),
+                percent,
+                updated_at: crate::util::now_ms(),
+            },
+        );
+    }
 }
 
 /// Create `lists/manka-exclude.txt` once. Banks, government services, Russian
@@ -359,11 +403,34 @@ pub fn ensure_exclude_list(paths: &Paths) -> std::io::Result<()> {
         .iter()
         .map(|l| l.trim().trim_start_matches('^').to_lowercase())
         .collect();
-    let missing: Vec<&str> = REQUIRED
+    // Upgrades must actually reach existing installations. Before this merge
+    // the exclusion list was created once and never extended, so a critical
+    // fix such as "accounts.youtube.com must be bypassed" stayed missing on
+    // every machine that had already run Manka.
+    let defaults = DEFAULT_EXCLUDE.lines().filter_map(|line| {
+        let line = line.trim();
+        let key = line.trim_start_matches('^').to_lowercase();
+        if line.is_empty()
+            || line.starts_with('#')
+            || line.starts_with('!')
+            || OBSOLETE.iter().any(|o| *o == key)
+        {
+            None
+        } else {
+            Some(line)
+        }
+    });
+    let mut missing: Vec<&str> = REQUIRED
         .iter()
         .copied()
         .filter(|d| !existing.iter().any(|e| e == d))
         .collect();
+    for entry in defaults {
+        let key = entry.trim_start_matches('^').to_lowercase();
+        if !existing.contains(&key) && !missing.contains(&entry) {
+            missing.push(entry);
+        }
+    }
     if !missing.is_empty() {
         changed = true;
         kept.extend(missing.iter().copied());
@@ -382,10 +449,45 @@ pub fn ensure_exclude_list(paths: &Paths) -> std::io::Result<()> {
 /// actually blocked and therefore require the DPI bypass.
 pub fn ensure_hostlist(paths: &Paths) -> std::io::Result<()> {
     let file = paths.hostlist_file();
-    if file.exists() {
+    if !file.exists() {
+        return std::fs::write(file, DEFAULT_HOSTLIST);
+    }
+    // Merge newly added built-in domains into an existing list. The 0.4.2 fix
+    // for YouTube sign-in added `accounts.youtube.com` here; without a merge
+    // every existing installation kept the old file and stayed broken.
+    let text = std::fs::read_to_string(&file)?;
+    let existing: Vec<String> = text
+        .lines()
+        .map(|l| l.trim().trim_start_matches('^').to_lowercase())
+        .collect();
+    let missing: Vec<&str> = DEFAULT_HOSTLIST
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let key = line.trim_start_matches('^').to_lowercase();
+            if line.is_empty()
+                || line.starts_with('#')
+                || line.starts_with('!')
+                || existing.contains(&key)
+            {
+                None
+            } else {
+                Some(line)
+            }
+        })
+        .collect();
+    if missing.is_empty() {
         return Ok(());
     }
-    std::fs::write(file, DEFAULT_HOSTLIST)
+    let mut body = text.trim_end().to_string();
+    if !body.is_empty() {
+        body.push('\n');
+    }
+    for domain in missing {
+        body.push_str(domain);
+        body.push('\n');
+    }
+    crate::util::atomic_write(&file, body.as_bytes())
 }
 
 #[cfg(test)]
@@ -409,5 +511,42 @@ mod tests {
         assert!(!text.lines().any(|l| l.trim() == "accounts.youtube.com"));
         assert!(text.contains("accounts.google.com"));
         assert!(text.contains("# kept"));
+    }
+
+    #[test]
+    fn hostlist_merge_adds_domains_from_newer_builds() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        std::fs::create_dir_all(paths.lists()).unwrap();
+        std::fs::write(paths.hostlist_file(), "youtube.com\ncustom.example\n").unwrap();
+
+        ensure_hostlist(&paths).unwrap();
+
+        let text = std::fs::read_to_string(paths.hostlist_file()).unwrap();
+        // A domain added by a newer build reaches an existing installation.
+        assert!(text.lines().any(|l| l.trim() == "accounts.youtube.com"));
+        // User entries are preserved and not duplicated.
+        assert!(text.lines().any(|l| l.trim() == "custom.example"));
+        assert_eq!(
+            text.lines().filter(|l| l.trim() == "youtube.com").count(),
+            1
+        );
+    }
+
+    #[test]
+    fn network_profiles_remember_strategy_per_network() {
+        let mut s = Settings {
+            network_key: "ethernet|192.168.1.1|aa".into(),
+            ..Default::default()
+        };
+        s.remember_network_strategy("auto-1", "strategy one", Engine::Zapret2, 91);
+        let p = s.profile_for("ethernet|192.168.1.1|aa").unwrap();
+        assert_eq!(p.strategy_id, "auto-1");
+        assert_eq!(p.percent, 91);
+
+        // Unknown networks never get a profile.
+        s.network_key = crate::network::UNKNOWN.into();
+        s.remember_network_strategy("auto-2", "strategy two", Engine::Zapret2, 50);
+        assert!(s.profile_for(crate::network::UNKNOWN).is_none());
     }
 }

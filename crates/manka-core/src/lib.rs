@@ -13,6 +13,7 @@ pub mod history;
 pub mod http;
 pub mod lists;
 pub mod model;
+pub mod network;
 pub mod paths;
 pub mod probe;
 pub mod repository;

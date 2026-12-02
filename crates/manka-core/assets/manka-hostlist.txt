@@ -110,6 +110,10 @@ washingtonpost.com
 web.telegram.org
 whatsapp.com
 whatsapp.net
+# WhatsApp media CDN: the host is media-<region>.cdn.whatsapp.net, two labels
+# below whatsapp.net, so the parent entry does not catch it. Without this the
+# chat list loads but photos/videos time out.
+cdn.whatsapp.net
 wide-youtube.l.google.com
 x.com
 accounts.youtube.com

@@ -50,6 +50,13 @@ pub fn builtin() -> Vec<Strategy> {
         &["youtube", "discord", "general"],
     ));
     out.push(strategy(
+        "builtin-z2-padencap",
+        Engine::Zapret2,
+        "Zapret2 · fake TLS + padencap (YouTube)",
+        z2("--lua-desync=fake:blob=fake_default_tls:tcp_md5:tls_mod=rnd,dupsid,padencap"),
+        &["youtube", "general"],
+    ));
+    out.push(strategy(
         "builtin-z2-hostfakesplit",
         Engine::Zapret2,
         "Zapret2 · hostfakesplit (Google SNI)",
@@ -133,19 +140,24 @@ pub fn builtin() -> Vec<Strategy> {
 }
 
 const Z2_QUICK: &[&str] = &[
+    // Padding the fake ClientHello is what kept YouTube alive on an ISP where
+    // the "popular" tcp_ts/multidisorder pair died after half an hour. These
+    // three go first so the *quick* watchdog re-pick can find them; the full
+    // catalogue generated them, but quick mode only tests the first six.
+    "--lua-desync=fake:blob=fake_default_tls:tcp_md5:tls_mod=rnd,dupsid,padencap",
+    "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:tls_mod=rnd,dupsid,padencap",
+    "--lua-desync=fake:blob=fake_default_tls:tcp_ack=-66000:tcp_ts_up:tls_mod=rnd,dupsid,padencap",
+    "--lua-desync=fake:blob=fake_default_tls:tcp_md5 --lua-desync=multisplit:pos=1,midsld",
+    "--lua-desync=multidisorder:pos=1,midsld",
+    "--lua-desync=multisplit:pos=1,midsld",
     "--lua-desync=multisplit:pos=1",
     "--lua-desync=multisplit:pos=2",
-    "--lua-desync=multisplit:pos=1,midsld",
-    "--lua-desync=multidisorder:pos=1,midsld",
-    "--lua-desync=multisplit:pos=sniext+1",
-    "--lua-desync=multisplit:pos=10:seqovl=1",
     "--lua-desync=tcpseg:pos=0,-1:seqovl=1 --lua-desync=drop",
     "--lua-desync=multisplit:pos=1:seqovl=#fake_default_tls:seqovl_pattern=fake_default_tls",
     "--lua-desync=fake:blob=fake_default_tls:tcp_md5",
     "--lua-desync=fake:blob=fake_default_tls:badsum",
     "--lua-desync=fake:blob=fake_default_tls:tcp_seq=-3000",
     "--lua-desync=fake:blob=fake_default_tls:ip_autottl=-2,3-20",
-    "--lua-desync=fake:blob=fake_default_tls:tcp_md5 --lua-desync=multisplit:pos=1,midsld",
     "--lua-desync=fake:blob=fake_default_tls:tcp_md5:tcp_seq=-10000 --lua-desync=multidisorder:pos=1,midsld",
     "--lua-desync=fake:blob=fake_default_tls:tcp_md5:tls_mod=rnd,dupsid --lua-desync=multisplit:pos=2",
     "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000 --lua-desync=multidisorder:pos=2",

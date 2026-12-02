@@ -4,6 +4,7 @@ mod engine;
 mod state;
 mod tray;
 mod updater;
+mod whatsapp_media;
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
@@ -82,6 +83,25 @@ pub fn run() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = handle.state::<CoreState>();
+                let boot = settings_of(&state);
+                // WinDivert cannot attach without administrator rights. A
+                // non-elevated start used to log "autostart skipped" and leave
+                // the user with no bypass; relaunch through UAC instead.
+                if boot.enabled && !manka_core::util::is_elevated() {
+                    app_log(&state, "not elevated: relaunching with UAC");
+                    let _ = crate::commands::relaunch_elevated_impl(&state).await;
+                    return;
+                }
+                // Re-apply autostart settings: task created by 0.4.x started
+                // only on AC power and could be stopped when the PC stopped
+                // being idle.
+                if boot.autostart {
+                    let _ = crate::commands::apply_autostart(&state, true);
+                }
+                // A saved strategy belongs to one network. Apply the profile
+                // for the network we are on now before starting the engine.
+                crate::engine::apply_saved_network_profile(&state);
+                crate::engine::prepare_startup_check(&state);
                 let settings = settings_of(&state);
                 if settings.enabled {
                     if manka_core::util::is_elevated() {
@@ -107,6 +127,17 @@ pub fn run() {
                 loop {
                     tokio::time::sleep(Duration::from_secs(4)).await;
                     refresh_tray(&watcher).await;
+                }
+            });
+            let wa = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let state = wa.state::<CoreState>();
+                match whatsapp_media::start().await {
+                    Ok(port) => app_log(
+                        &state,
+                        &format!("whatsapp media proxy listening on 127.0.0.1:{port}"),
+                    ),
+                    Err(e) => app_log(&state, &format!("whatsapp media proxy not started: {e}")),
                 }
             });
             spawn_background_tasks(app.handle().clone());

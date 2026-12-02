@@ -169,3 +169,23 @@
 - `logs/tgws.log` — то же для прокси.
 
 Файлы обрезаются при превышении лимита (app — 4 МБ, engine перед прогоном — 2 МБ).
+
+## network_profiles
+
+```json
+"network_key": "ethernet|192.168.1.1|aa-bb-cc-dd-ee-ff",
+"network_profiles": {
+  "ethernet|192.168.1.1|aa-bb-cc-dd-ee-ff": {
+    "label": "Ethernet (192.168.1.1)",
+    "engine": "zapret2",
+    "strategy_id": "auto-zapret2-...",
+    "strategy_name": "fake blob fake_default_tls ...",
+    "percent": 91,
+    "updated_at": 1796202490446
+  }
+}
+```
+
+`network_key` пишется при каждом запуске. Профили не синхронизируются между
+компьютерами: у одного и того же провайдера на разных машинах может быть
+разный шлюз. Секретов в профиле нет.

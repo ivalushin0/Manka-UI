@@ -415,6 +415,13 @@ pub fn tgws_args(settings: &Settings) -> Vec<String> {
     ];
     if settings.tgws_cloudflare {
         args.push("--default-domains".into());
+        // Cloudflare's HTTP/2 `/api` media multiplexing dies under the same
+        // DPI desync that makes the CF route work at all: text (WebSocket)
+        // stays alive, photos/videos get "HTTP/2 session closed". WebSocket
+        // media is slower per stream but actually loads.
+        if !settings.tgws_extra.contains("--no-h2") {
+            args.push("--no-h2".into());
+        }
     }
     let user_dcs: Vec<String> = settings
         .tgws_dc_ips
@@ -422,10 +429,15 @@ pub fn tgws_args(settings: &Settings) -> Vec<String> {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .collect();
-    // Without Cloudflare the proxy has nothing to connect to unless we pass
-    // explicit DC targets. With --default-domains they would make CF slower,
-    // so the built-in targets are only added for the direct-only mode.
-    let dcs: Vec<String> = if user_dcs.is_empty() && !settings.tgws_cloudflare {
+    // Direct WebSocket to Telegram is several times faster than the
+    // Cloudflare fronting route, which is rate-limited. `--default-domains`
+    // alone made the proxy skip direct WS entirely ("DC2 not in --dc-ip
+    // config"), so Telegram crawled. Always give it direct targets; Cloudflare
+    // remains the fallback when a direct IP is blocked.
+    // Only DC2/DC4 direct targets are reliable here. The other DC IPs are
+    // blocked on this ISP and cost an 8-second TCP timeout during pool
+    // warm-up; those DCs fall back to Cloudflare immediately instead.
+    let dcs: Vec<String> = if user_dcs.is_empty() {
         vec!["2:149.154.167.220".into(), "4:149.154.167.220".into()]
     } else {
         user_dcs
@@ -729,6 +741,15 @@ mod tests {
             .windows(2)
             .any(|w| w[0] == "--secret" && w[1] == settings.tgws_secret));
         assert!(args.iter().any(|a| a == "--default-domains"));
+        // Direct WS targets are always present; Cloudflare is only fallback.
+        assert!(args
+            .windows(2)
+            .any(|w| w[0] == "--dc-ip" && w[1] == "2:149.154.167.220"));
+        assert!(args
+            .windows(2)
+            .any(|w| w[0] == "--dc-ip" && w[1] == "4:149.154.167.220"));
+        // Media must not use the HTTP/2 /api path that dies under desync.
+        assert!(args.iter().any(|a| a == "--no-h2"));
         assert!(args.iter().any(|a| a == "-q"));
         let link = tgws_link(&settings);
         assert!(link.starts_with("tg://proxy?server=127.0.0.1&port=1443&secret=dd"));

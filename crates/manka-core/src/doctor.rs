@@ -107,6 +107,67 @@ fn cloud_sync_path(path: &str) -> Option<&'static str> {
     None
 }
 
+/// Enabled Chrome extensions with the `proxy` permission override the system
+/// proxy, including Manka's local PAC. They are a common reason for "Manka says
+/// everything is fine, but this one site still fails".
+fn enabled_chrome_proxy_extensions() -> Vec<String> {
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return Vec::new();
+    };
+    let root = PathBuf::from(local)
+        .join("Google")
+        .join("Chrome")
+        .join("User Data");
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let profile = entry.file_name().to_string_lossy().to_string();
+        if profile != "Default" && !profile.starts_with("Profile ") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(entry.path().join("Secure Preferences")) else {
+            continue;
+        };
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        let Some(settings) = json
+            .pointer("/extensions/settings")
+            .and_then(|v| v.as_object())
+        else {
+            continue;
+        };
+        for value in settings.values() {
+            let disabled = value
+                .get("disable_reasons")
+                .and_then(|v| v.as_array())
+                .map(|a| !a.is_empty())
+                .unwrap_or(false);
+            if disabled {
+                continue;
+            }
+            let has_proxy = value
+                .pointer("/manifest/permissions")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().any(|p| p.as_str() == Some("proxy")))
+                .unwrap_or(false);
+            if !has_proxy {
+                continue;
+            }
+            let name = value
+                .pointer("/manifest/name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("?");
+            out.push(format!("{name} [{profile}]"));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
     let mut r = DoctorReport {
         generated_at: util::now_ms(),
@@ -193,6 +254,27 @@ pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
             format!(
                 "найдены другие DPI-инструменты: {}. Два перехватчика одновременно ломают друг друга — закройте лишние.",
                 foreign.join(", ")
+            ),
+        );
+    }
+
+    // 4b. Browser proxy/VPN extensions override Manka's system PAC.
+    let proxy_ext = enabled_chrome_proxy_extensions();
+    if proxy_ext.is_empty() {
+        r.push(
+            "browser-proxy",
+            "Прокси в браузере",
+            "ok",
+            "включённых прокси-расширений Chrome не найдено",
+        );
+    } else {
+        r.push(
+            "browser-proxy",
+            "Прокси в браузере",
+            "warn",
+            format!(
+                "в Chrome включены прокси/VPN-расширения: {}. Они перехватывают трафик и мешают Manka — отключите их в chrome://extensions.",
+                proxy_ext.join(", ")
             ),
         );
     }
@@ -327,6 +409,68 @@ pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
             "Списки доменов",
             "warn",
             "hostlist пуст — в режиме «по списку» обход не будет применяться ни к чему",
+        );
+    }
+
+    // 10. Критичные домены YouTube: без API видео не запускается, даже если
+    // главная страница открывается.
+    let text = std::fs::read_to_string(&hostlist).unwrap_or_default();
+    let missing: Vec<&str> = [
+        "accounts.youtube.com",
+        "youtubei.googleapis.com",
+        "googlevideo.com",
+    ]
+    .into_iter()
+    .filter(|d| !text.lines().any(|l| l.trim().eq_ignore_ascii_case(d)))
+    .collect();
+    if missing.is_empty() {
+        r.push(
+            "youtube-hosts",
+            "Домены YouTube",
+            "ok",
+            "главная, вход и API YouTube в списке обхода",
+        );
+    } else {
+        r.push(
+            "youtube-hosts",
+            "Домены YouTube",
+            "warn",
+            format!(
+                "в списке обхода нет: {}. Обновите списки (они дополняются при запуске) или добавьте вручную.",
+                missing.join(", ")
+            ),
+        );
+    }
+
+    // 11. Сеть: одна и та же стратегия не работает у разных провайдеров.
+    let key = crate::network::current_key();
+    let label = crate::network::label(&key);
+    if crate::network::is_usable(&key) {
+        match settings.profile_for(&key) {
+            Some(p) => r.push(
+                "network",
+                "Сеть и стратегия",
+                "ok",
+                format!(
+                    "{label}: проверена стратегия «{}» ({}%)",
+                    p.strategy_name, p.percent
+                ),
+            ),
+            None => r.push(
+                "network",
+                "Сеть и стратегия",
+                "warn",
+                format!(
+                    "{label}: для этой сети ещё нет проверенной стратегии — сторож подберёт её автоматически, если текущая перестанет работать"
+                ),
+            ),
+        }
+    } else {
+        r.push(
+            "network",
+            "Сеть и стратегия",
+            "warn",
+            format!("{label}: не удалось определить сеть, профиль не применяется"),
         );
     }
 

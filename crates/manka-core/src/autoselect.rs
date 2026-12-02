@@ -37,6 +37,11 @@ pub struct CandidateResult {
     pub avg_ms: u64,
     pub sites: Vec<SiteResult>,
     pub start_error: Option<String>,
+    /// All YouTube-critical resources (main page + API) answered.
+    pub critical_ok: bool,
+    /// The never-blocked control sites still work with this strategy, i.e. the
+    /// bypass did not break normal internet.
+    pub control_ok: bool,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -66,23 +71,79 @@ impl AutoState {
         v
     }
 
+    /// The best strategy, ranked by what actually matters:
+    /// 1. normal internet still works (control sites),
+    /// 2. YouTube's main page and API both work,
+    /// 3. aggregate success rate.
+    ///
+    /// A raw 85% strategy that leaves `youtubei.googleapis.com` dead used to
+    /// beat an 80% strategy that plays YouTube; the user saw a black player.
     pub fn best(&self) -> Option<&CandidateResult> {
-        self.sorted().into_iter().find(|r| r.percent > 0)
+        let sorted = self.sorted();
+        sorted
+            .iter()
+            .find(|r| r.control_ok && r.critical_ok && r.percent > 0)
+            .or_else(|| sorted.iter().find(|r| r.control_ok && r.percent > 0))
+            .or_else(|| sorted.iter().find(|r| r.percent > 0))
+            .copied()
     }
 
     pub fn best_by_engine(&self) -> Vec<CandidateResult> {
         let mut out: Vec<CandidateResult> = Vec::new();
         for engine in &self.engines {
-            if let Some(best) = self
-                .sorted()
-                .into_iter()
-                .find(|r| r.percent > 0 && r.engine == *engine)
+            let sorted = self.sorted();
+            if let Some(best) = sorted
+                .iter()
+                .find(|r| r.percent > 0 && r.engine == *engine && r.control_ok && r.critical_ok)
+                .or_else(|| {
+                    sorted
+                        .iter()
+                        .find(|r| r.percent > 0 && r.engine == *engine && r.control_ok)
+                })
+                .or_else(|| sorted.iter().find(|r| r.percent > 0 && r.engine == *engine))
             {
-                out.push(best.clone());
+                out.push((**best).clone());
             }
         }
         out
     }
+}
+
+/// Telegram web/API cannot be fixed by a DPI desync: the endpoints are blocked
+/// at the IP level and are restored by the MTProto proxy. Probing them during
+/// DPI autoselection marks every candidate degraded and prevents "perfect".
+fn is_telegram_url(url: &str) -> bool {
+    url.contains("telegram.org") || url.contains("t.me")
+}
+
+fn probe_targets(settings: &Settings, request: &AutoRequest) -> Vec<String> {
+    let mut targets = request.targets.clone();
+    if settings.tgws_enabled {
+        targets.retain(|u| !is_telegram_url(u));
+    }
+    if targets.is_empty() {
+        request.targets.clone()
+    } else {
+        targets
+    }
+}
+
+/// A strategy is only acceptable when the resources YouTube actually needs
+/// answered. If YouTube is not among the selected targets, every strategy is
+/// fine from this point of view.
+fn critical_ok(sites: &[SiteResult]) -> bool {
+    [
+        "https://www.youtube.com/",
+        "https://youtubei.googleapis.com/",
+    ]
+    .iter()
+    .all(|url| {
+        sites
+            .iter()
+            .find(|s| s.url == *url)
+            .map(|s| s.ok > 0)
+            .unwrap_or(true)
+    })
 }
 
 fn candidates(
@@ -185,11 +246,18 @@ where
         return state;
     }
 
+    // Telegram is restored by the MTProto proxy, not by a DPI desync.
+    let targets = probe_targets(settings, request);
+    state.targets = targets.clone();
+
     let _ = processes.stop_engine(&engine_log).await;
+    // Only one winws may exist while candidates are tested; leftovers from a
+    // crash would attach a second WinDivert filter and poison every probe.
+    let _ = crate::util::kill_orphan_engines(&paths.components());
     crate::util::trim_log(&engine_log, 2 * 1024 * 1024);
 
     state.baseline = probe::check_sites(
-        &request.targets,
+        &targets,
         request.requests.max(1),
         request.timeout_sec.max(2),
         8,
@@ -298,16 +366,26 @@ where
             continue;
         }
 
-        let sites = probe::check_sites(
-            &request.targets,
-            request.requests.max(1),
-            request.timeout_sec.max(2),
-            8,
-        )
-        .await;
+        // Targets and control sites are probed together: the control result
+        // tells us whether this strategy keeps normal internet alive.
+        let control_urls: Vec<String> = crate::watchdog::CONTROL_URLS
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let (sites, control) = tokio::join!(
+            probe::check_sites(
+                &targets,
+                request.requests.max(1),
+                request.timeout_sec.max(2),
+                8
+            ),
+            probe::check_sites(&control_urls, 1, 5, 2)
+        );
         let (percent, avg_ms) = probe::score(&sites);
         let ok: u32 = sites.iter().map(|s| s.ok).sum();
         let total: u32 = sites.iter().map(|s| s.total).sum();
+        let critical_ok = critical_ok(&sites);
+        let control_ok = control.iter().any(|s| s.ok > 0);
         let _elapsed = started.elapsed().as_secs();
         processes.stop_engine(&engine_log).await;
         if total > 0 && ok == total {
@@ -325,6 +403,8 @@ where
             avg_ms,
             sites,
             start_error: None,
+            critical_ok,
+            control_ok,
         });
         progress(&state);
     }
@@ -409,5 +489,55 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(s.best().unwrap().avg_ms, 200);
+    }
+
+    #[test]
+    fn best_prefers_playable_youtube_over_higher_score() {
+        let s = AutoState {
+            results: vec![
+                CandidateResult {
+                    percent: 85,
+                    avg_ms: 100,
+                    critical_ok: false, // youtubei dead
+                    control_ok: true,
+                    ..Default::default()
+                },
+                CandidateResult {
+                    percent: 80,
+                    avg_ms: 300,
+                    critical_ok: true,
+                    control_ok: true,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let best = s.best().unwrap();
+        assert_eq!(best.percent, 80);
+        assert!(best.critical_ok);
+    }
+
+    #[test]
+    fn best_skips_strategies_that_break_normal_internet() {
+        let s = AutoState {
+            results: vec![
+                CandidateResult {
+                    percent: 90,
+                    avg_ms: 100,
+                    critical_ok: true,
+                    control_ok: false,
+                    ..Default::default()
+                },
+                CandidateResult {
+                    percent: 60,
+                    avg_ms: 300,
+                    critical_ok: false,
+                    control_ok: true,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(s.best().unwrap().percent, 60);
     }
 }

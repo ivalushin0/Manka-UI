@@ -126,6 +126,19 @@ pub async fn auto_apply(
     settings.enabled = true;
     settings.last_check = manka_core::util::now_ms();
     settings.last_check_rate = candidate.percent as i64;
+    if manka_core::network::is_usable(&settings.network_key) {
+        settings.network_profiles.insert(
+            settings.network_key.clone(),
+            manka_core::network::NetworkProfile {
+                label: manka_core::network::label(&settings.network_key),
+                engine: candidate.engine.id().to_string(),
+                strategy_id: saved.id.clone(),
+                strategy_name: saved.name.clone(),
+                percent: candidate.percent,
+                updated_at: manka_core::util::now_ms(),
+            },
+        );
+    }
     persist_settings(&state, &settings)?;
     bring_engine_up(&state).await?;
     refresh_tray(&app).await;

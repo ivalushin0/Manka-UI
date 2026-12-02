@@ -61,6 +61,12 @@ pub fn is_elevated() -> bool {
 
 #[tauri::command]
 pub async fn relaunch_elevated(state: State<'_, CoreState>) -> Result<(), String> {
+    relaunch_elevated_impl(&state).await
+}
+
+/// Shared with the startup path: a non-elevated launch with bypass enabled
+/// must not sit there doing nothing until the user notices.
+pub(crate) async fn relaunch_elevated_impl(state: &CoreState) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = exe.to_string_lossy().replace('\'', "''");
     // Stop our children first: the process used to exit immediately, leaving
@@ -116,34 +122,71 @@ pub fn open_logs_dir(state: State<'_, CoreState>) -> Result<(), String> {
 
 #[tauri::command]
 pub fn set_autostart(state: State<'_, CoreState>, enabled: bool) -> Result<(), String> {
+    apply_autostart(state.inner(), enabled)
+}
+
+/// Also called at startup to migrate an existing task created by an older
+/// build (AC-power-only, stop-on-idle) to the current settings.
+pub(crate) fn apply_autostart(state: &CoreState, enabled: bool) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = exe.to_string_lossy().to_string();
     if enabled {
         // A scheduled task with the highest run level starts Manka elevated at
         // logon without a UAC prompt (the task is created by the elevated app).
-        let task = manka_core::util::hidden_command("schtasks")
+        // The default schtasks settings start only on AC power and can stop the
+        // task when the machine is no longer idle — on a laptop that meant
+        // "Manka worked yesterday but not this morning".
+        let script = format!(
+            r#"$ErrorActionPreference='Stop'
+$exe = '{exe}'
+$action = New-ScheduledTaskAction -Execute $exe
+$trigger = New-ScheduledTaskTrigger -AtLogOn
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -DontStopOnIdleEnd -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable
+$principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
+Register-ScheduledTask -TaskName 'Manka' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
+"#,
+            exe = exe.replace('\'', "''")
+        );
+        let task_ok = manka_core::util::hidden_command("powershell")
             .args([
-                "/Create",
-                "/SC",
-                "ONLOGON",
-                "/TN",
-                "Manka",
-                "/TR",
-                &format!("\"{exe}\""),
-                "/RL",
-                "HIGHEST",
-                "/F",
+                "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &script,
             ])
-            .status();
-        let task_ok = task.map(|s| s.success()).unwrap_or(false);
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
         if !task_ok {
-            let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-            let reg = manka_core::util::hidden_command("reg")
-                .args(["add", key, "/v", "Manka", "/t", "REG_SZ", "/d", &exe, "/f"])
-                .status()
-                .map_err(|e| e.to_string())?;
-            if !reg.success() {
-                return Err("Не удалось создать автозапуск".into());
+            // Older Windows versions without the ScheduledTasks PowerShell
+            // module: fall back to schtasks, then to the Run key.
+            let task = manka_core::util::hidden_command("schtasks")
+                .args([
+                    "/Create",
+                    "/SC",
+                    "ONLOGON",
+                    "/TN",
+                    "Manka",
+                    "/TR",
+                    &format!("\"{exe}\""),
+                    "/RL",
+                    "HIGHEST",
+                    "/F",
+                ])
+                .status();
+            let task_ok = task.map(|s| s.success()).unwrap_or(false);
+            if !task_ok {
+                let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+                let reg = manka_core::util::hidden_command("reg")
+                    .args(["add", key, "/v", "Manka", "/t", "REG_SZ", "/d", &exe, "/f"])
+                    .status()
+                    .map_err(|e| e.to_string())?;
+                if !reg.success() {
+                    return Err("Не удалось создать автозапуск".into());
+                }
             }
         }
     } else {
@@ -160,9 +203,9 @@ pub fn set_autostart(state: State<'_, CoreState>, enabled: bool) -> Result<(), S
             ])
             .status();
     }
-    let mut settings = settings_of(&state);
+    let mut settings = settings_of(state);
     settings.autostart = enabled;
-    persist_settings(&state, &settings)?;
+    persist_settings(state, &settings)?;
     Ok(())
 }
 
