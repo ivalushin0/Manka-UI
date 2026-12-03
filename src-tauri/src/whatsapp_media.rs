@@ -36,14 +36,13 @@ const EDGE_HOSTS: &[&str] = &[
     "static.whatsapp.net",
 ];
 
-/// Static fallbacks in case DNS itself is broken or filtered.
+/// Static fallbacks in case DNS itself is broken or filtered. The WhatsApp
+/// graph edge is first: a Facebook frontend serves WhatsApp HTML but breaks
+/// its static CDN and WebSocket (see `probe_whatsapp`).
 const STATIC_EDGES: &[Ipv4Addr] = &[
-    Ipv4Addr::new(31, 13, 72, 36),
     Ipv4Addr::new(57, 144, 245, 32),
+    Ipv4Addr::new(31, 13, 72, 36),
 ];
-
-const PROBE_SNI: &str = "web.whatsapp.com";
-const PROBE_IG_SNI: &str = "www.instagram.com";
 
 static PAC_URL: OnceLock<String> = OnceLock::new();
 
@@ -133,49 +132,63 @@ async fn edge_candidates() -> Vec<IpAddr> {
     out
 }
 
-/// A real TLS handshake filters out the blackholed address: TCP accepts the
-/// connection there, but the handshake never finishes. The HTTP status also
-/// matters: a Meta edge may terminate TLS for Instagram yet answer 404 for
-/// that virtual host, so a handshake alone is not enough.
-fn probe_service(ip: IpAddr, sni: &'static str) -> bool {
+fn tls_connect(
+    ip: IpAddr,
+    sni: &'static str,
+) -> Option<native_tls::TlsStream<std::net::TcpStream>> {
     let addr = SocketAddr::new(ip, 443);
-    let Ok(stream) = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3)) else {
-        return false;
-    };
+    let stream = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3)).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(4)));
-    let Ok(connector) = native_tls::TlsConnector::new() else {
-        return false;
-    };
-    let Ok(mut tls) = connector.connect(sni, stream) else {
-        return false;
-    };
+    let connector = native_tls::TlsConnector::new().ok()?;
+    connector.connect(sni, stream).ok()
+}
+
+fn read_status(tls: &mut native_tls::TlsStream<std::net::TcpStream>) -> Option<u16> {
+    let mut buf = [0u8; 64];
+    let n = tls.read(&mut buf).ok()?;
+    let head = String::from_utf8_lossy(&buf[..n]);
+    head.split_whitespace()
+        .nth(1)
+        .and_then(|value| value.parse::<u16>().ok())
+}
+
+fn probe_http(ip: IpAddr, sni: &'static str, path: &str) -> Option<u16> {
+    let mut tls = tls_connect(ip, sni)?;
     let request = format!(
-        "HEAD / HTTP/1.1\r\nHost: {sni}\r\nUser-Agent: Manka-probe\r\nConnection: close\r\n\r\n"
+        "HEAD {path} HTTP/1.1\r\nHost: {sni}\r\nUser-Agent: Manka-probe\r\nConnection: close\r\n\r\n"
     );
-    if tls.write_all(request.as_bytes()).is_err() {
+    tls.write_all(request.as_bytes()).ok()?;
+    read_status(&mut tls)
+}
+
+/// WhatsApp Web needs three things from the same edge: the HTML vhost, the
+/// static CDN vhost (wrong frontends answer 400 and break scripts with CORS),
+/// and a real WebSocket upgrade to `/ws/chat`. A plain HTTP 200 is not enough:
+/// the Facebook frontend serves the page but redirects the socket to `/#`.
+fn probe_whatsapp(ip: IpAddr) -> bool {
+    if !matches!(probe_http(ip, "web.whatsapp.com", "/"), Some(200..=399)) {
         return false;
     }
-    let mut buf = [0u8; 64];
-    let Ok(n) = tls.read(&mut buf) else {
+    let Some(mut tls) = tls_connect(ip, "web.whatsapp.com") else {
         return false;
     };
-    let head = String::from_utf8_lossy(&buf[..n]);
-    let code = head
-        .split_whitespace()
-        .nth(1)
-        .and_then(|value| value.parse::<u16>().ok());
-    matches!(code, Some(status) if (200..400).contains(&status))
+    let request = "GET /ws/chat HTTP/1.1\r\nHost: web.whatsapp.com\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: SGVsbG9Xb3JsZDEyMzQ1Ng==\r\n\r\n";
+    if tls.write_all(request.as_bytes()).is_err() || read_status(&mut tls) != Some(101) {
+        return false;
+    }
+    matches!(
+        probe_http(ip, "static.whatsapp.net", "/"),
+        Some(200) | Some(404)
+    )
+}
+
+fn probe_instagram(ip: IpAddr) -> bool {
+    matches!(probe_http(ip, "www.instagram.com", "/"), Some(200..=399))
 }
 
 fn probe_edge(ip: IpAddr) -> (IpAddr, bool, bool) {
-    let wa = probe_service(ip, PROBE_SNI);
-    let ig = if wa {
-        probe_service(ip, PROBE_IG_SNI)
-    } else {
-        false
-    };
-    (ip, wa, ig)
+    (ip, probe_whatsapp(ip), probe_instagram(ip))
 }
 
 #[derive(Clone, Copy)]
@@ -184,7 +197,58 @@ struct Edges {
     instagram: IpAddr,
 }
 
+async fn all_ips(host: &'static str) -> Vec<IpAddr> {
+    let mut out = Vec::new();
+    if let Ok(addrs) = tokio::net::lookup_host((host, 443)).await {
+        for addr in addrs {
+            if let IpAddr::V4(v4) = addr.ip() {
+                let ip = IpAddr::V4(v4);
+                if !out.contains(&ip) {
+                    out.push(ip);
+                }
+            }
+        }
+    }
+    out
+}
+
+async fn preferred_edge(host: &'static str, probe: fn(IpAddr) -> bool) -> Option<IpAddr> {
+    // A blocked network may answer with a different A record on every lookup
+    // (for example `graph.whatsapp.net` alternates between a healthy edge and
+    // the blackholed one). Probe all answers and use the first working one.
+    let ips = all_ips(host).await;
+    if ips.is_empty() {
+        return None;
+    }
+    let mut set = tokio::task::JoinSet::new();
+    for ip in &ips {
+        let ip = *ip;
+        set.spawn_blocking(move || (ip, probe(ip)));
+    }
+    let mut results: std::collections::HashMap<IpAddr, bool> = std::collections::HashMap::new();
+    while let Some(joined) = set.join_next().await {
+        if let Ok((ip, ok)) = joined {
+            results.insert(ip, ok);
+        }
+    }
+    ips.into_iter()
+        .find(|ip| results.get(ip).copied().unwrap_or(false))
+}
+
 async fn resolve_edges(candidates: &[IpAddr]) -> Edges {
+    // Role-based edges first. `graph.whatsapp.net` is the WhatsApp graph /
+    // static CDN edge and also completes the `/ws/chat` upgrade; the
+    // `www.facebook.com` edge serves Instagram but answers 400 for WhatsApp's
+    // static CDN (scripts then fail with CORS). They are not interchangeable.
+    let whatsapp = preferred_edge("graph.whatsapp.net", probe_whatsapp).await;
+    let instagram = preferred_edge("www.facebook.com", probe_instagram).await;
+    if let (Some(whatsapp), Some(instagram)) = (whatsapp, instagram) {
+        return Edges {
+            whatsapp,
+            instagram,
+        };
+    }
+
     let fallback = candidates
         .first()
         .copied()
