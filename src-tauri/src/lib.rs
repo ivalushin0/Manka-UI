@@ -133,11 +133,16 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 let state = wa.state::<CoreState>();
                 match whatsapp_media::start().await {
-                    Ok(port) => app_log(
+                    Ok((port, wa, ig)) => app_log(
                         &state,
-                        &format!("whatsapp media proxy listening on 127.0.0.1:{port}"),
+                        &format!(
+                            "whatsapp/instagram proxy on 127.0.0.1:{port}, whatsapp edge {wa}, instagram edge {ig}"
+                        ),
                     ),
-                    Err(e) => app_log(&state, &format!("whatsapp media proxy not started: {e}")),
+                    Err(e) => app_log(
+                        &state,
+                        &format!("whatsapp/instagram proxy not started: {e}"),
+                    ),
                 }
             });
             spawn_background_tasks(app.handle().clone());

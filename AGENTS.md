@@ -70,6 +70,19 @@
 - После правок списков проверьте вживую: `curl.exe -sS -o NUL -w "%{http_code}" <url>`.
 - Подробности и источники — в `docs/LISTS.md`.
 
+### IP-блокировки Meta (WhatsApp, Instagram)
+
+- Провайдер отдаёт для `web.whatsapp.com`, `*.whatsapp.net` и `www.instagram.com`
+  адрес, где TCP открывается, а TLS висит. Это блокировка по IP — DPI её не лечит.
+- Для них работает локальный PAC + CONNECT (`src-tauri/src/whatsapp_media.rs`),
+  который ходит на проверенный Meta-edge, сохраняя SNI.
+- Edge выбирается TLS-рукопожатием **и** HTTP-ответом (`HEAD`, 2xx/3xx), а не
+  первым ответом DNS: первый ответ часто и есть заблокированный адрес.
+- PAC покрывает `whatsapp.com`, `whatsapp.net`, `instagram.com`,
+  `cdninstagram.com`, `fbcdn.net`; `*.fna.whatsapp.net` идёт напрямую — у этих
+  медиахостов свой сертификат.
+- Не убирайте периодическую перепроверку edge: провайдер блокирует IP динамически.
+
 ## 4. Стиль UI
 
 - Главный экран должен оставаться компактным: hero, текущий профиль, тонкая плашка

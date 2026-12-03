@@ -1,15 +1,21 @@
-//! Local PAC + CONNECT proxy for WhatsApp media CDN addresses that are
-//! blackholed by IP.
+//! Local PAC + CONNECT proxy for Meta endpoints that are blackholed by IP.
 //!
-//! The provider null-routes `media-*.cdn.whatsapp.net` (for example
-//! `31.13.72.52`) while another edge of the same CDN answers fine. DPI cannot
-//! fix an IP blackhole, and security suites block hosts-file edits, so Manka
-//! publishes a tiny PAC that sends only `*.cdn.whatsapp.net` through a local
-//! CONNECT proxy. The proxy dials a reachable WhatsApp edge while keeping the
-//! original SNI/Host, which the wildcard certificate accepts.
+//! Some providers answer DNS for `web.whatsapp.com`, `*.whatsapp.net` and
+//! `www.instagram.com` with a null-routed address: TCP connects, but the TLS
+//! handshake never completes. Other Meta edges answer normally, so DPI cannot
+//! fix this — it is an IP block, not a protocol block. Security suites also
+//! block hosts-file edits, so Manka publishes a tiny PAC that sends
+//! WhatsApp/Instagram traffic through a local CONNECT proxy. The proxy dials a
+//! **verified reachable** Meta edge while keeping the original SNI/Host, which
+//! the wildcard certificate accepts.
+//!
+//! The edge is chosen by a real TLS handshake, not by the first DNS answer:
+//! on affected networks the first answer is exactly the blackholed address.
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::io::{Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -17,14 +23,47 @@ use tokio::net::{TcpListener, TcpStream};
 use crate::state::CoreState;
 
 const REG_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
-const EDGE_HOST: &str = "mmx-ds.cdn.whatsapp.net";
-const FALLBACK_EDGE: Ipv4Addr = Ipv4Addr::new(57, 144, 249, 32);
+
+/// Hosts whose DNS answers are used as edge candidates. Their addresses are
+/// normal Meta frontends; at least one is reachable on most networks and is
+/// verified with a real TLS handshake before use.
+const EDGE_HOSTS: &[&str] = &[
+    "www.facebook.com",
+    "graph.whatsapp.net",
+    "www.instagram.com",
+    "web.whatsapp.com",
+    "mmx-ds.cdn.whatsapp.net",
+    "static.whatsapp.net",
+];
+
+/// Static fallbacks in case DNS itself is broken or filtered.
+const STATIC_EDGES: &[Ipv4Addr] = &[
+    Ipv4Addr::new(31, 13, 72, 36),
+    Ipv4Addr::new(57, 144, 245, 32),
+];
+
+const PROBE_SNI: &str = "web.whatsapp.com";
+const PROBE_IG_SNI: &str = "www.instagram.com";
 
 static PAC_URL: OnceLock<String> = OnceLock::new();
 
 fn pac_body(port: u16) -> String {
     format!(
-        "function FindProxyForURL(url, host) {{\n  if (host === \"cdn.whatsapp.net\" || dnsDomainIs(host, \".cdn.whatsapp.net\")) {{\n    return \"PROXY 127.0.0.1:{port}; DIRECT\";\n  }}\n  return \"DIRECT\";\n}}\n"
+        r#"function FindProxyForURL(url, host) {{
+  host = host.toLowerCase();
+  // Media hosts on this subdomain use their own certificate and are reachable
+  // directly; routing them through a shared edge breaks TLS verification.
+  if (dnsDomainIs(host, ".fna.whatsapp.net")) {{ return "DIRECT"; }}
+  if (host === "whatsapp.com" || dnsDomainIs(host, ".whatsapp.com") ||
+      host === "whatsapp.net" || dnsDomainIs(host, ".whatsapp.net") ||
+      host === "instagram.com" || dnsDomainIs(host, ".instagram.com") ||
+      host === "cdninstagram.com" || dnsDomainIs(host, ".cdninstagram.com") ||
+      host === "fbcdn.net" || dnsDomainIs(host, ".fbcdn.net")) {{
+    return "PROXY 127.0.0.1:{port}; DIRECT";
+  }}
+  return "DIRECT";
+}}
+"#
     )
 }
 
@@ -69,20 +108,128 @@ fn delete_autoconfig() {
         .output();
 }
 
-async fn resolve_edge() -> Result<IpAddr, String> {
-    let addrs = tokio::net::lookup_host((EDGE_HOST, 443))
-        .await
-        .map_err(|e| format!("{EDGE_HOST}: {e}"))?;
-    Ok(addrs
-        .filter_map(|a| match a.ip() {
-            IpAddr::V4(v4) => Some(IpAddr::V4(v4)),
-            IpAddr::V6(_) => None,
-        })
-        .next()
-        .unwrap_or(IpAddr::V4(FALLBACK_EDGE)))
+async fn edge_candidates() -> Vec<IpAddr> {
+    let mut out: Vec<IpAddr> = Vec::new();
+    // Verified static edges first: the DNS answer on an affected network is
+    // often exactly the blackholed address, so it must not win by order.
+    for v4 in STATIC_EDGES {
+        let ip = IpAddr::V4(*v4);
+        if !out.contains(&ip) {
+            out.push(ip);
+        }
+    }
+    for host in EDGE_HOSTS {
+        if let Ok(addrs) = tokio::net::lookup_host((*host, 443)).await {
+            for addr in addrs {
+                if let IpAddr::V4(v4) = addr.ip() {
+                    let ip = IpAddr::V4(v4);
+                    if !out.contains(&ip) {
+                        out.push(ip);
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
-async fn serve(mut client: TcpStream, edge: IpAddr, pac: String) {
+/// A real TLS handshake filters out the blackholed address: TCP accepts the
+/// connection there, but the handshake never finishes. The HTTP status also
+/// matters: a Meta edge may terminate TLS for Instagram yet answer 404 for
+/// that virtual host, so a handshake alone is not enough.
+fn probe_service(ip: IpAddr, sni: &'static str) -> bool {
+    let addr = SocketAddr::new(ip, 443);
+    let Ok(stream) = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(4)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(4)));
+    let Ok(connector) = native_tls::TlsConnector::new() else {
+        return false;
+    };
+    let Ok(mut tls) = connector.connect(sni, stream) else {
+        return false;
+    };
+    let request = format!(
+        "HEAD / HTTP/1.1\r\nHost: {sni}\r\nUser-Agent: Manka-probe\r\nConnection: close\r\n\r\n"
+    );
+    if tls.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 64];
+    let Ok(n) = tls.read(&mut buf) else {
+        return false;
+    };
+    let head = String::from_utf8_lossy(&buf[..n]);
+    let code = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|value| value.parse::<u16>().ok());
+    matches!(code, Some(status) if (200..400).contains(&status))
+}
+
+fn probe_edge(ip: IpAddr) -> (IpAddr, bool, bool) {
+    let wa = probe_service(ip, PROBE_SNI);
+    let ig = if wa {
+        probe_service(ip, PROBE_IG_SNI)
+    } else {
+        false
+    };
+    (ip, wa, ig)
+}
+
+#[derive(Clone, Copy)]
+struct Edges {
+    whatsapp: IpAddr,
+    instagram: IpAddr,
+}
+
+async fn resolve_edges(candidates: &[IpAddr]) -> Edges {
+    let fallback = candidates
+        .first()
+        .copied()
+        .unwrap_or(IpAddr::V4(STATIC_EDGES[0]));
+    if candidates.is_empty() {
+        return Edges {
+            whatsapp: fallback,
+            instagram: fallback,
+        };
+    }
+    let mut set = tokio::task::JoinSet::new();
+    for ip in candidates {
+        let ip = *ip;
+        set.spawn_blocking(move || probe_edge(ip));
+    }
+    let mut results: std::collections::HashMap<IpAddr, (bool, bool)> =
+        std::collections::HashMap::new();
+    while let Some(joined) = set.join_next().await {
+        if let Ok((ip, wa, ig)) = joined {
+            results.insert(ip, (wa, ig));
+        }
+    }
+    // Preserve candidate order instead of completion order: the first static
+    // edge is normally reachable on every network, while a DNS answer can be
+    // the blackholed address that only intermittently answers a probe.
+    let whatsapp = candidates
+        .iter()
+        .find(|ip| results.get(ip).map(|(wa, _)| *wa).unwrap_or(false))
+        .copied();
+    let instagram = candidates
+        .iter()
+        .find(|ip| results.get(ip).map(|(_, ig)| *ig).unwrap_or(false))
+        .copied();
+    let whatsapp = whatsapp.unwrap_or(fallback);
+    Edges {
+        whatsapp,
+        instagram: instagram.unwrap_or(whatsapp),
+    }
+}
+
+async fn serve(
+    mut client: TcpStream,
+    edges: std::sync::Arc<tokio::sync::RwLock<Edges>>,
+    pac: String,
+) {
     let mut buf = [0u8; 2048];
     let Ok(n) = client.read(&mut buf).await else {
         return;
@@ -103,6 +250,22 @@ async fn serve(mut client: TcpStream, edge: IpAddr, pac: String) {
             .await;
         return;
     }
+    let host = head
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or_default()
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    let edge = {
+        let current = edges.read().await;
+        if host.contains("instagram") || host.contains("fbcdn") {
+            current.instagram
+        } else {
+            current.whatsapp
+        }
+    };
     let Ok(mut upstream) = TcpStream::connect((edge, 443)).await else {
         let _ = client
             .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
@@ -119,15 +282,16 @@ async fn serve(mut client: TcpStream, edge: IpAddr, pac: String) {
     let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
 }
 
-/// Start the local PAC/proxy. Returns the bound port.
-pub async fn start() -> Result<u16, String> {
+/// Start the local PAC/proxy. Returns the bound port and the chosen edges.
+pub async fn start() -> Result<(u16, IpAddr, IpAddr), String> {
     let existing = read_autoconfig();
     if !existing.is_empty() && !existing.starts_with("http://127.0.0.1:") {
         return Err(format!(
             "уже настроен другой PAC ({existing}); не перезаписываю"
         ));
     }
-    let edge = resolve_edge().await?;
+    let candidates = edge_candidates().await;
+    let initial = resolve_edges(&candidates).await;
     let listener = TcpListener::bind(("127.0.0.1", 0))
         .await
         .map_err(|e| format!("listen: {e}"))?;
@@ -136,16 +300,30 @@ pub async fn start() -> Result<u16, String> {
     write_autoconfig(&url)?;
     let _ = PAC_URL.set(url);
     let pac = pac_body(port);
+    let edges = std::sync::Arc::new(tokio::sync::RwLock::new(initial));
+    let shared = edges.clone();
     tokio::spawn(async move {
         loop {
             let Ok((client, _)) = listener.accept().await else {
                 break;
             };
             let pac = pac.clone();
-            tokio::spawn(async move { serve(client, edge, pac).await });
+            let edges = shared.clone();
+            tokio::spawn(async move { serve(client, edges, pac).await });
         }
     });
-    Ok(port)
+    // Meta blocks individual IPs dynamically. Re-probe in the background and
+    // switch edges without restarting the app or changing the PAC address.
+    let maintenance = edges.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(120)).await;
+            let candidates = edge_candidates().await;
+            let next = resolve_edges(&candidates).await;
+            *maintenance.write().await = next;
+        }
+    });
+    Ok((port, initial.whatsapp, initial.instagram))
 }
 
 /// Remove our PAC on exit, but never touch a PAC that belongs to someone else.
@@ -157,7 +335,7 @@ pub fn stop(state: &CoreState) {
         delete_autoconfig();
         manka_core::util::append_log(
             &state.paths.logs().join("app.log"),
-            "whatsapp media proxy stopped",
+            "whatsapp/instagram proxy stopped",
         );
     }
 }
