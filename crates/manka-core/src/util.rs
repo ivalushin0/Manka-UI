@@ -191,24 +191,92 @@ pub fn append_log(path: &Path, line: &str) {
     trim_log(path, 4 * 1024 * 1024);
 }
 
-/// Kill leftover engine/proxy processes started by a previous Manka run
-/// (e.g. after a crash) so the new instance owns them. Processes outside the
-/// Manka components directory (CDPI, zapretgui) are never touched.
+/// Native process enumeration/termination via Toolhelp32. The previous
+/// implementation spawned hidden PowerShell (`Get-CimInstance ... |
+/// Stop-Process`) on every start — a textbook malware pattern that
+/// behavioural antivirus engines (Kaspersky) flag on sight. Doing the same
+/// through the Win32 API keeps the functionality and drops the pattern.
 #[cfg(windows)]
-pub fn kill_stale_components(components: &Path) -> usize {
-    let root = components.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "$root='{root}'; Get-CimInstance Win32_Process -Filter \"Name='winws.exe' OR Name='winws2.exe' OR Name='tg-ws-proxy.exe'\" | Where-Object {{ $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, 'OrdinalIgnoreCase') }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $_.ProcessId }}"
-    );
-    let out = hidden_command("powershell")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-        .output();
-    match out {
-        Ok(o) => String::from_utf8_lossy(&o.stdout)
-            .lines()
-            .filter(|l| l.trim().parse::<u32>().is_ok())
-            .count(),
-        Err(_) => 0,
+mod proc32 {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    };
+
+    pub struct Entry {
+        pub pid: u32,
+        pub name: String,
+        /// Full image path; empty when the process is not accessible (e.g. an
+        /// elevated process queried from a non-elevated Manka).
+        pub path: String,
+    }
+
+    fn image_path(pid: u32) -> String {
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return String::new();
+            }
+            let mut buf = [0u16; 1024];
+            let mut len = buf.len() as u32;
+            let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len);
+            CloseHandle(handle);
+            if ok == 0 {
+                String::new()
+            } else {
+                String::from_utf16_lossy(&buf[..len as usize])
+            }
+        }
+    }
+
+    pub fn list() -> Vec<Entry> {
+        unsafe {
+            let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snap == INVALID_HANDLE_VALUE {
+                return Vec::new();
+            }
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+            let mut out = Vec::new();
+            if Process32FirstW(snap, &mut entry) != 0 {
+                loop {
+                    let len = entry
+                        .szExeFile
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(entry.szExeFile.len());
+                    let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                    let pid = entry.th32ProcessID;
+                    out.push(Entry {
+                        pid,
+                        name,
+                        path: image_path(pid),
+                    });
+                    if Process32NextW(snap, &mut entry) == 0 {
+                        break;
+                    }
+                }
+            }
+            CloseHandle(snap);
+            out
+        }
+    }
+
+    pub fn terminate(pid: u32) -> bool {
+        unsafe {
+            let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let ok = TerminateProcess(handle, 1);
+            CloseHandle(handle);
+            ok != 0
+        }
     }
 }
 
@@ -216,31 +284,28 @@ pub fn kill_stale_components(components: &Path) -> usize {
 /// they are not tracked by the current app instance (a crash left them behind,
 /// or an earlier non-elevated start could not clean them up). Two live
 /// `winws` instances both attach WinDivert and make the network unusable, so
-/// this runs before every engine/proxy start.
+/// this runs before every engine/proxy start. Only processes whose image path
+/// is inside the Manka components directory are touched.
 #[cfg(windows)]
 pub fn kill_orphan_components(components: &Path, names: &[&str]) -> usize {
     if names.is_empty() {
         return 0;
     }
-    let root = components.to_string_lossy().replace('\'', "''");
-    let filter = names
-        .iter()
-        .map(|n| format!("Name='{n}'"))
-        .collect::<Vec<_>>()
-        .join(" OR ");
-    let script = format!(
-        "$root='{root}'; Get-CimInstance Win32_Process -Filter \"{filter}\" | Where-Object {{ $_.ExecutablePath -and $_.ExecutablePath.StartsWith($root, 'OrdinalIgnoreCase') }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; $_.ProcessId }}"
-    );
-    let out = hidden_command("powershell")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-        .output();
-    match out {
-        Ok(o) => String::from_utf8_lossy(&o.stdout)
-            .lines()
-            .filter(|l| l.trim().parse::<u32>().is_ok())
-            .count(),
-        Err(_) => 0,
+    let root = components.to_string_lossy().to_lowercase();
+    let mut killed = 0usize;
+    for p in proc32::list() {
+        if !names.iter().any(|n| n.eq_ignore_ascii_case(&p.name)) {
+            continue;
+        }
+        // no path → not provably ours → never touch it
+        if p.path.is_empty() || !p.path.to_lowercase().starts_with(&root) {
+            continue;
+        }
+        if proc32::terminate(p.pid) {
+            killed += 1;
+        }
     }
+    killed
 }
 
 #[cfg(not(windows))]
@@ -258,9 +323,11 @@ pub fn kill_orphan_proxies(components: &Path) -> usize {
     kill_orphan_components(components, &["tg-ws-proxy.exe", "TgWsProxy.exe"])
 }
 
-#[cfg(not(windows))]
-pub fn kill_stale_components(_components: &Path) -> usize {
-    0
+/// Kill leftover engine/proxy processes started by a previous Manka run
+/// (e.g. after a crash) so the new instance owns them. Processes outside the
+/// Manka components directory (CDPI, zapretgui) are never touched.
+pub fn kill_stale_components(components: &Path) -> usize {
+    kill_orphan_components(components, &["winws.exe", "winws2.exe", "tg-ws-proxy.exe"])
 }
 
 /// (pid, name, exe path) of running processes whose image name is in `names`.
@@ -270,27 +337,10 @@ pub fn find_processes(names: &[&str]) -> Vec<(u32, String, String)> {
     if names.is_empty() {
         return Vec::new();
     }
-    let filter = names
-        .iter()
-        .map(|n| format!("Name='{n}'"))
-        .collect::<Vec<_>>()
-        .join(" OR ");
-    let script = format!(
-        "Get-CimInstance Win32_Process -Filter \"{filter}\" | ForEach-Object {{ \"$($_.ProcessId)|$($_.Name)|$($_.ExecutablePath)\" }}"
-    );
-    let out = hidden_command("powershell")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-        .output();
-    let Ok(out) = out else { return Vec::new() };
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter_map(|line| {
-            let mut parts = line.trim().splitn(3, '|');
-            let pid: u32 = parts.next()?.parse().ok()?;
-            let name = parts.next()?.to_string();
-            let path = parts.next().unwrap_or("").to_string();
-            Some((pid, name, path))
-        })
+    proc32::list()
+        .into_iter()
+        .filter(|p| names.iter().any(|n| n.eq_ignore_ascii_case(&p.name)))
+        .map(|p| (p.pid, p.name, p.path))
         .collect()
 }
 
@@ -349,21 +399,10 @@ pub fn port_owner(_port: u16) -> Option<(u32, String)> {
 
 #[cfg(windows)]
 fn process_name(pid: u32) -> Option<String> {
-    let out = hidden_command("tasklist")
-        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let first = text.lines().next()?.trim();
-    if first.starts_with("INFO:") || first.contains("No tasks") {
-        return None;
-    }
-    // "name.exe","pid",...
-    first
-        .split(',')
-        .next()
-        .map(|s| s.trim_matches('"').to_string())
-        .filter(|s| !s.is_empty())
+    proc32::list()
+        .into_iter()
+        .find(|p| p.pid == pid)
+        .map(|p| p.name)
 }
 
 /// Kill the listening process if it is a known Telegram-proxy build.
@@ -378,11 +417,7 @@ pub fn stop_port_owner(port: u16) -> Result<String, String> {
             "Порт {port} занят программой {name} (PID {pid}). Закройте её вручную или смените порт."
         ));
     }
-    let status = hidden_command("taskkill")
-        .args(["/PID", &pid.to_string(), "/F", "/T"])
-        .status()
-        .map_err(|e| e.to_string())?;
-    if !status.success() {
+    if !proc32::terminate(pid) {
         return Err(format!("Не удалось остановить {name} (PID {pid})"));
     }
     std::thread::sleep(std::time::Duration::from_millis(400));
