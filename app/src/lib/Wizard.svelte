@@ -5,7 +5,7 @@
   import { t } from "../lib/i18n.svelte";
   import type { ConflictItem } from "../lib/types";
 
-  const TOTAL = 4;
+  const TOTAL = 5;
   let step = $state(0);
 
   // ---- step 1: environment scan
@@ -58,6 +58,26 @@
   async function updateLists() {
     await store.updateLists();
     listsUpdated = true;
+  }
+
+  // ---- step 4: strategy autoselect
+  const autoRunning = $derived(
+    store.autoBusy || (!!store.auto && !["done", "cancelled", "error"].includes(store.auto.phase)),
+  );
+  const bestAuto = $derived.by(() => {
+    const a = store.auto;
+    if (!a || a.phase !== "done") return null;
+    const ok = a.results.filter((r) => r.percent > 0 && !r.start_error);
+    ok.sort((x, y) => y.percent - x.percent || (x.avg_ms || 9e9) - (y.avg_ms || 9e9));
+    return ok[0] ?? null;
+  });
+
+  async function applyAndFinish() {
+    const best = bestAuto;
+    if (!best) return;
+    // auto_apply activates the strategy and starts the engine
+    await store.applyAuto(best);
+    await store.finishSetup(false);
   }
 
   const canFinishWithBypass = $derived(store.elevated && (zapret?.installed ?? false));
@@ -178,7 +198,7 @@
           </div>
         </div>
 
-      {:else}
+      {:else if step === 3}
         <div class="wizard-title">{t("wizard.listsTitle")}</div>
         <p class="small muted" style="line-height:1.65">{t("wizard.listsText")}</p>
         <div class="row">
@@ -191,12 +211,54 @@
           {/if}
         </div>
         <p class="small dim" style="margin-top:10px">{t("wizard.listsSkipped")}</p>
+
+      {:else}
+        <div class="wizard-title">{t("wizard.autoTitle")}</div>
+        <p class="small muted" style="line-height:1.65">{t("wizard.autoText")}</p>
+
+        {#if autoRunning && store.auto}
+          <div class="row-between small" style="margin:12px 0 6px">
+            <span class="wrap">{store.auto.current_name || t("common.loading")}</span>
+            <span class="dim">{store.auto.current}/{store.auto.total}</span>
+          </div>
+          <div class="progress">
+            <span style="width:{store.auto.total ? Math.round((store.auto.current / store.auto.total) * 100) : 0}%"></span>
+          </div>
+        {:else if store.auto?.phase === "error"}
+          <div class="banner bad" style="margin-top:10px">
+            <Icon name="info" size={18} />
+            <span class="grow small">{t("wizard.autoError", { error: store.auto.error ?? "?" })}</span>
+          </div>
+        {:else if bestAuto}
+          <div class="banner" style="margin-top:10px;border-color:rgba(34,197,94,.35);background:rgba(34,197,94,.07)">
+            <Icon name="check" size={18} />
+            <span class="grow small">{t("wizard.autoBest", { name: bestAuto.name, percent: bestAuto.percent })}</span>
+          </div>
+          <button class="btn primary" style="margin-top:12px" onclick={applyAndFinish} disabled={store.busy}>
+            <Icon name="power" size={15} /> {t("wizard.autoApply")}
+          </button>
+        {:else if store.auto?.phase === "done"}
+          <div class="banner" style="margin-top:10px">
+            <Icon name="info" size={18} />
+            <span class="grow small">{t("wizard.autoNone")}</span>
+          </div>
+          <button class="btn" style="margin-top:12px" onclick={() => store.startAuto()} disabled={store.autoBusy}>
+            <Icon name="refresh" size={15} /> {t("wizard.autoRetry")}
+          </button>
+        {:else}
+          <button class="btn primary" style="margin-top:6px" onclick={() => store.startAuto()} disabled={store.autoBusy || !store.elevated}>
+            <Icon name="wand" size={15} /> {t("wizard.autoStart")}
+          </button>
+          {#if !store.elevated}
+            <div class="small dim" style="margin-top:8px">{t("wizard.killNeedsAdmin")}</div>
+          {/if}
+        {/if}
       {/if}
     </div>
 
     <div class="wizard-foot">
       {#if step > 0}
-        <button class="btn ghost" onclick={() => (step -= 1)} disabled={store.busy}>{t("wizard.back")}</button>
+        <button class="btn ghost" onclick={() => (step -= 1)} disabled={store.busy || autoRunning}>{t("wizard.back")}</button>
       {/if}
       <span class="grow"></span>
       {#if step === 0}
@@ -211,13 +273,15 @@
         <button class="btn primary" onclick={() => (step += 1)} disabled={step === 2 && !zapret?.installed}>
           {t("wizard.next")}
         </button>
-      {:else}
+      {:else if !bestAuto}
         {#if canFinishWithBypass}
-          <button class="btn primary" onclick={() => store.finishSetup(true)}>
-            <Icon name="power" size={15} /> {t("wizard.finish")}
+          <button class="btn ghost" onclick={() => store.finishSetup(true)} disabled={autoRunning}>
+            {t("wizard.autoSkip")}
           </button>
         {:else}
-          <button class="btn primary" onclick={() => store.finishSetup(false)}>{t("wizard.finishPlain")}</button>
+          <button class="btn ghost" onclick={() => store.finishSetup(false)} disabled={autoRunning}>
+            {t("wizard.autoSkip")}
+          </button>
         {/if}
       {/if}
     </div>
