@@ -246,6 +246,25 @@ pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
         );
     }
 
+    // 4c. антивирус, который удаляет winws2.exe и драйвер WinDivert
+    match crate::conflicts::detect_antivirus() {
+        Some(av) => r.push(
+            "antivirus",
+            "Антивирус",
+            "warn",
+            format!(
+                "обнаружен {av}: он может удалить winws2.exe и драйвер WinDivert (и вместе с ними папку приложения). Добавьте в доверенную зону {} и папку установки, затем восстановите удалённые файлы из карантина.",
+                paths.root().display()
+            ),
+        ),
+        None => r.push(
+            "antivirus",
+            "Антивирус",
+            "ok",
+            "конфликтующий антивирус не обнаружен",
+        ),
+    }
+
     // 4b. Browser proxy/VPN extensions override Manka's system PAC.
     let proxy_ext = enabled_chrome_proxy_extensions();
     if proxy_ext.is_empty() {

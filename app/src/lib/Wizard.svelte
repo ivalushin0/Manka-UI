@@ -3,13 +3,13 @@
   import { store } from "../lib/store.svelte";
   import { api } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
-  import type { ConflictItem } from "../lib/types";
+  import type { ConflictItem, ScanResult } from "../lib/types";
 
   const TOTAL = 5;
   let step = $state(0);
 
   // ---- step 1: environment scan
-  let scan = $state<ConflictItem[] | null>(null);
+  let scan = $state<ScanResult | null>(null);
   let scanning = $state(false);
   let killing = $state<number | null>(null);
 
@@ -53,12 +53,20 @@
   const zapretProgress = $derived(store.progress.zapret ?? null);
   const tgwsProgress = $derived(store.progress.tgws ?? null);
 
-  // ---- step 3: lists
+  // ---- step 3: lists (Re:filter is downloaded automatically on entering)
   let listsUpdated = $state(false);
   async function updateLists() {
     await store.updateLists();
     listsUpdated = true;
   }
+
+  let listsRequested = false;
+  $effect(() => {
+    if (step === 3 && !listsRequested) {
+      listsRequested = true;
+      void updateLists();
+    }
+  });
 
   // ---- step 4: strategy autoselect
   const autoRunning = $derived(
@@ -120,14 +128,27 @@
         {#if scanning}
           <div class="small dim" style="padding:14px 0">{t("wizard.scanning")}</div>
         {:else if scan}
-          {#if scan.length === 0}
+          {#if scan.antivirus}
+            <div class="banner bad" style="margin-bottom:10px">
+              <Icon name="shield" size={18} />
+              <span class="grow small">
+                <b>{t("wizard.avTitle", { name: scan.antivirus })}</b>
+                <div style="margin-top:4px;line-height:1.5">{t("wizard.avText")}</div>
+                <div class="mono small" style="margin-top:6px;opacity:0.85">{t("wizard.avPaths")}</div>
+              </span>
+              <button class="btn small" onclick={() => api.openAntivirus().catch((e) => store.fail(e))}>
+                {t("wizard.avOpen")}
+              </button>
+            </div>
+          {/if}
+          {#if scan.conflicts.length === 0}
             <div class="banner" style="border-color:rgba(34,197,94,.35);background:rgba(34,197,94,.07)">
               <Icon name="check" size={18} />
               <span class="grow small">{t("wizard.scanClean")}</span>
             </div>
           {:else}
             <div class="list" style="max-height:260px;overflow:auto">
-              {#each scan as item (item.id)}
+              {#each scan.conflicts as item (item.id)}
                 <div class="list-item">
                   <span class="dot" class:bad={item.severity === "fail"} class:warn={item.severity !== "fail"}></span>
                   <div class="grow" style="min-width:0">

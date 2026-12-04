@@ -124,6 +124,12 @@ export interface ConflictItem {
   pid: number | null;
 }
 
+export interface ScanResult {
+  conflicts: ConflictItem[];
+  /** Антивирус, которому нужны исключения до установки компонентов */
+  antivirus: string | null;
+}
+
 export interface ProcessStatus {
   running: boolean;
   pid?: number | null;

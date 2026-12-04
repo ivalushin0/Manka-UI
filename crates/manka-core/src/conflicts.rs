@@ -43,6 +43,28 @@ const CONFLICTING_SERVICES: &[&str] = &[
 /// folder names. Deliberately narrow: a random "DPI" in a name is not enough.
 const TOOL_KEYWORDS: &[&str] = &["zapret", "goodbye", "byedpi", "spoofdpi", "ciadpi", "nfqws"];
 
+/// Kaspersky processes/services. It is the AV that reliably deletes
+/// winws2.exe together with the WinDivert driver — and, after "disinfecting"
+/// the folder, the rest of the app with it.
+const KASPERSKY_PROCESSES: &[&str] = &["avp.exe", "avpui.exe", "kavfs.exe", "kavfsslp.exe"];
+const KASPERSKY_SERVICES: &[&str] = &["AVP", "kavfs", "kavfsgt"];
+
+/// Name of the detected AV that needs exclusions before installing
+/// components, if any. The wizard shows the instructions up front: after the
+/// files are quarantined, reinstalling them just gets them deleted again.
+pub fn detect_antivirus() -> Option<String> {
+    if !util::find_processes(KASPERSKY_PROCESSES).is_empty() {
+        return Some("Kaspersky".into());
+    }
+    if KASPERSKY_SERVICES
+        .iter()
+        .any(|s| util::service_state(s).is_some())
+    {
+        return Some("Kaspersky".into());
+    }
+    None
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct ConflictItem {
     pub id: String,
@@ -56,11 +78,18 @@ pub struct ConflictItem {
     pub pid: Option<u32>,
 }
 
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct ScanResult {
+    pub conflicts: Vec<ConflictItem>,
+    /// Name of the antivirus that needs exclusions before component install.
+    pub antivirus: Option<String>,
+}
+
 /// Scan the system for things that would break Manka's work. Read-only:
 /// nothing is killed or deleted here, the UI decides what to do with each
 /// finding. `engine_running` tells the driver check apart "our WinDivert"
 /// from a leftover one.
-pub fn scan(paths: &Paths, settings: &Settings, engine_running: bool) -> Vec<ConflictItem> {
+pub fn scan(paths: &Paths, settings: &Settings, engine_running: bool) -> ScanResult {
     let mut out = Vec::new();
     let components_root = paths.components().to_string_lossy().to_lowercase();
 
@@ -143,7 +172,10 @@ pub fn scan(paths: &Paths, settings: &Settings, engine_running: bool) -> Vec<Con
     // 6. leftover folders of other installations in the usual spots
     out.extend(disk_leftovers());
 
-    out
+    ScanResult {
+        conflicts: out,
+        antivirus: detect_antivirus(),
+    }
 }
 
 /// Run-key and scheduled-task entries whose names/data mention known tools.
@@ -280,9 +312,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path());
         let settings = Settings::default();
-        // must not panic on any machine and must return a vec
-        let items = scan(&paths, &settings, false);
-        let _ = items.len();
+        // must not panic on any machine and must return a result
+        let result = scan(&paths, &settings, false);
+        let _ = result.conflicts.len();
+        let _ = result.antivirus;
     }
 
     #[test]

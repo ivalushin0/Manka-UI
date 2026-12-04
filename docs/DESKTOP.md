@@ -97,7 +97,8 @@ Windows с `HIGHEST`: автозапуск при входе проходит б
   десинк всего трафика. CF-домены Telegram-прокси (`refresh_tgws_domains`) заменяются
   из upstream целиком — умершие upstream домены не копятся локально.
 - **«Доктор»** (`doctor.rs`): права, установка движка, целостность бинарников, чужие
-  DPI-процессы (GoodbyeDPI/ByeDPI/чужие winws), драйвер WinDivert (`sc query`), владелец
+  DPI-процессы (GoodbyeDPI/ByeDPI/чужие winws), антивирус (Kaspersky) с подсказкой
+  исключений, драйвер WinDivert, владелец
   порта прокси, папка данных в облачной синхронизации, консистентность автозапуска, списки.
   `export` собирает zip (doctor.txt + логи ≤512 КБ + settings.json с вырезанным секретом +
   current.json компонентов) в `results/manka-diagnostics-<дата>.zip`.

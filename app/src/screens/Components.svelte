@@ -29,7 +29,7 @@
 
   const storeItems = $derived(store.storeItems.filter((i) => i.kind !== "component"));
   // Из чужих движков оставляем только ByeDPI — его планируем поддержать.
-  // GoodbyeDPI/SpoofDPI/NoDPI/GoodCheck/ProxiFyre и прочие не нужны вообще.
+  // Остальные движки не нужны и скрыты.
   const unsupported = $derived(
     store.storeItems.filter(
       (i) =>

@@ -137,6 +137,22 @@ pub fn items(paths: &Paths) -> Vec<StoreItem> {
                 continue;
             };
             let kind = str_field(&obj, "type");
+            let name = str_field(&obj, "name");
+            let short_name = {
+                let s = str_field(&obj, "short_name");
+                if s.is_empty() {
+                    name.clone()
+                } else {
+                    s
+                }
+            };
+            // Tools unrelated to Manka's engines, removed from the product
+            // entirely (0.4.9): they only cluttered the catalog.
+            const REMOVED_TOOLS: &[&str] = &["goodcheck", "proxifyre"];
+            let identity = format!("{name} {short_name} {store_id}").to_lowercase();
+            if REMOVED_TOOLS.iter().any(|t| identity.contains(t)) {
+                continue;
+            }
             let small = dynamic(paths, &str_field(&obj, "small_description"), "RU");
             let description = dynamic(paths, &str_field(&obj, "description"), "RU");
             let warning = if str_field(&obj, "display_warning") == "true" {
@@ -149,15 +165,8 @@ pub fn items(paths: &Paths) -> Vec<StoreItem> {
                 store_id: store_id.to_string(),
                 category: category.clone(),
                 kind,
-                name: str_field(&obj, "name"),
-                short_name: {
-                    let s = str_field(&obj, "short_name");
-                    if s.is_empty() {
-                        str_field(&obj, "name")
-                    } else {
-                        s
-                    }
-                },
+                name,
+                short_name,
                 developer: str_field(&obj, "developer"),
                 description: if !small.trim().is_empty() {
                     format!("{}\n\n{}", small.trim(), description.trim())

@@ -307,12 +307,12 @@ fn find_uninstaller(dir: &std::path::Path) -> Option<std::path::PathBuf> {
 
 // ---------------------------------------------------------------- environment scan (wizard)
 
-/// Scan for other DPI tools and leftovers that would fight Manka. Read-only;
-/// the wizard offers per-item actions based on the result.
+/// Scan for other DPI tools, leftovers and the antivirus that would fight
+/// Manka. Read-only; the wizard offers per-item actions based on the result.
 #[tauri::command]
 pub async fn scan_environment(
     state: State<'_, CoreState>,
-) -> Result<Vec<manka_core::conflicts::ConflictItem>, String> {
+) -> Result<manka_core::conflicts::ScanResult, String> {
     let paths = state.paths.clone();
     let settings = settings_of(&state);
     let engine_running = state.processes.engine_running().await;
@@ -321,6 +321,25 @@ pub async fn scan_environment(
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Open the detected antivirus UI (avpui.exe for Kaspersky) so the user can
+/// add exclusions *before* the components are installed and deleted again.
+#[tauri::command]
+pub fn open_antivirus(state: State<'_, CoreState>) -> Result<(), String> {
+    let procs = manka_core::util::find_processes(&["avpui.exe", "avp.exe"]);
+    let target = procs
+        .iter()
+        .find(|(_, n, p)| n.eq_ignore_ascii_case("avpui.exe") && !p.is_empty())
+        .or_else(|| procs.iter().find(|(_, _, p)| !p.is_empty()));
+    let Some((_, name, path)) = target else {
+        return Err("Не удалось найти окно антивируса — откройте его вручную".into());
+    };
+    std::process::Command::new(path)
+        .spawn()
+        .map_err(|e| format!("{name}: {e}"))?;
+    app_log(&state, &format!("opened antivirus UI: {name}"));
+    Ok(())
 }
 
 /// Kill a conflicting process found by the scan. Input is validated against

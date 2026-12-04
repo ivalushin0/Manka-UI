@@ -221,6 +221,7 @@ pub fn run() {
             full_uninstall,
             scan_environment,
             kill_conflicting,
+            open_antivirus,
             open_url,
             app_update_check,
             app_update_install,
