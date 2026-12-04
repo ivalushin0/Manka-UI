@@ -139,12 +139,14 @@
         <div class="sidebar-status">
           <span class="dot" class:ok={store.engineRunning} class:warn={!store.engineRunning && store.settings?.enabled}></span>
           <span class="text">{store.engineRunning ? t("app.bypassOn") : t("app.bypassOff")}</span>
+          <span class="mini">{t("app.bypassMini")}</span>
         </div>
         <div class="sidebar-status">
           <span class="dot" class:ok={store.data?.proxy.running}></span>
           <span class="text">
             {store.data?.proxy.running ? t("app.proxyPort", { port: store.settings?.tgws_port ?? "" }) : t("app.proxyOff")}
           </span>
+          <span class="mini">TG</span>
         </div>
         <div class="text">v{store.data?.version} · {store.elevated ? t("app.admin") : t("app.user")}</div>
       </div>

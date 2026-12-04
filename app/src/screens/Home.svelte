@@ -19,6 +19,18 @@
     store.engineRunning ? "on" : settings?.enabled ? "warn" : store.elevated ? "" : "bad",
   );
 
+  const stateText = $derived(
+    store.engineRunning
+      ? t("home.stateOn")
+      : store.busy
+        ? t("home.stateApplying")
+        : !store.elevated
+          ? t("home.needAdmin")
+          : settings?.enabled
+            ? t("home.stateEngineStopped")
+            : t("home.stateOff"),
+  );
+
   const groups = $derived.by(() => {
     const results = store.serviceResults;
     if (!results) return [];
@@ -122,150 +134,138 @@
     </div>
   {/if}
 
-  <div class="card hero">
-    <button
-      class="power {powerClass} {store.busy ? 'spin' : ''}"
-      onclick={() => store.togglePower()}
-      disabled={store.busy || (!store.elevated && !store.engineRunning)}
-      title={store.elevated ? t("home.powerOn") : t("home.needAdmin")}
-    >
-      <Icon name="power" size={62} />
-    </button>
-
-    <div class="hero-text grow">
-      <h2>
-        {#if store.engineRunning}
-          {t("home.stateOn")}
-        {:else if store.busy}
-          {t("home.stateApplying")}
-        {:else if !store.elevated}
-          {t("home.needAdmin")}
-        {:else if settings?.enabled}
-          {t("home.stateEngineStopped")}
-        {:else}
-          {t("home.stateOff")}
-        {/if}
-      </h2>
-      <p>
-        {#if store.engineRunning && active}
-          {active.name}
-        {:else if !store.elevated}
-          {t("home.needAdminDetail")}
-        {:else}
-          {t("home.powerHint")}
-        {/if}
-      </p>
-
-      {#if settings?.enabled && !engine?.running && store.data?.engine_error}
-        <div class="small" style="margin-top:8px;color:var(--bad)">
-          {store.data.engine_error}
-        </div>
-      {/if}
-
-      {#if engine?.running}
-        <div class="row small muted" style="margin-top:10px">
-          <span><Icon name="clock" size={14} /> {fmtUptime(engine.uptime_sec)}</span>
-          <span>PID {engine.pid}</span>
-          {#if settings?.last_check_rate != null && settings.last_check_rate >= 0}
-            <span>{t("home.lastCheck", { rate: settings.last_check_rate })}</span>
+  <!-- ==================== плашка обхода (профиль внутри) ==================== -->
+  <div class="card">
+    <div class="bypass-head">
+      <button
+        class="power sm {powerClass} {store.busy ? 'spin' : ''}"
+        onclick={() => store.togglePower()}
+        disabled={store.busy || (!store.elevated && !store.engineRunning)}
+        title={store.elevated ? t("home.powerOn") : t("home.needAdmin")}
+      >
+        <Icon name="power" size={30} />
+      </button>
+      <div class="grow" style="min-width:0">
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <span class="bypass-state">{stateText}</span>
+          <span class="badge muted">{settings?.engine === "zapret2" ? "Zapret 2" : "Zapret legacy"}</span>
+          {#if engine?.running}
+            <span class="badge ok">{t("common.running")}</span>
+          {:else if settings?.enabled}
+            <span class="badge warn">{t("home.stateEngineStopped")}</span>
           {/if}
         </div>
+        <div class="small dim" style="margin-top:3px">
+          {#if store.engineRunning && active}
+            {active.name}
+          {:else if !store.elevated}
+            {t("home.needAdminDetail")}
+          {:else}
+            {t("home.powerHint")}
+          {/if}
+        </div>
+        {#if settings?.enabled && !engine?.running && store.data?.engine_error}
+          <div class="small" style="margin-top:6px;color:var(--bad)">
+            {store.data.engine_error}
+          </div>
+        {/if}
+        {#if engine?.running}
+          <div class="row small muted" style="margin-top:6px;gap:10px;flex-wrap:wrap">
+            <span><Icon name="clock" size={13} /> {fmtUptime(engine.uptime_sec)}</span>
+            <span>PID {engine.pid}</span>
+            {#if settings?.last_check_rate != null && settings.last_check_rate >= 0}
+              <span>{t("home.lastCheck", { rate: settings.last_check_rate })}</span>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    </div>
+
+    <hr class="sep" style="margin:16px 0" />
+
+    <div class="profile-controls">
+      {#if dpiInstalled}
+        <div class="control">
+          <div class="small dim">{t("home.engineLabel")}</div>
+          <div class="tabs">
+            <button class:on={settings?.engine === "zapret2"} onclick={() => store.saveSettings({ engine: "zapret2" })}>
+              Zapret 2 · winws2
+            </button>
+            <button class:on={settings?.engine === "zapret"} onclick={() => store.saveSettings({ engine: "zapret" })}>
+              Zapret legacy · winws
+            </button>
+          </div>
+        </div>
       {/if}
-
-      <div class="row" style="margin-top:16px">
-        <button class="btn primary" onclick={() => (store.screen = "auto")}>
-          <Icon name="wand" size={16} /> {t("home.pickStrategy")}
-        </button>
-        <button class="btn" onclick={() => (store.screen = "strategies")}>
-          <Icon name="layers" size={16} /> {t("nav.strategies")}
-        </button>
-        <button class="btn" onclick={() => store.runDiagnostics()} disabled={store.diagnosticsBusy}>
-          <Icon name="bolt" size={16} />
-          {store.diagnosticsBusy ? t("common.checking") : t("nav.doctor")}
-        </button>
-        <button
-          class="btn ghost"
-          onclick={() => store.emergencyStop()}
-          disabled={store.busy}
-          title={t("home.emergencyStopHint")}
-        >
-          <Icon name="stop" size={16} /> {t("home.emergencyStop")}
-        </button>
+      <div class="control">
+        <div class="small dim">{t("home.bypassScope")}</div>
+        <div class="tabs">
+          <button
+            class:on={(settings?.bypass_scope ?? "list") === "list"}
+            onclick={() => store.saveSettings({ bypass_scope: "list" })}
+            title={t("home.scopeListHint")}
+          >
+            {t("home.scopeList")}
+          </button>
+          <button
+            class:on={settings?.bypass_scope === "all"}
+            onclick={() => store.saveSettings({ bypass_scope: "all" })}
+            title={t("home.scopeAllHint")}
+          >
+            {t("home.scopeAll")}
+          </button>
+        </div>
       </div>
     </div>
-  </div>
-
-  <div class="card">
-    <div class="card-title">
-      <Icon name="layers" size={17} /> {t("home.currentProfile")}
-      <span class="badge muted">{settings?.engine === "zapret2" ? "Zapret 2" : "Zapret legacy"}</span>
-    </div>
-    {#if dpiInstalled}
-      <div class="tabs" style="margin-bottom:12px">
-        <button class:on={settings?.engine === "zapret2"} onclick={() => store.saveSettings({ engine: "zapret2" })}>
-          Zapret 2 · winws2
-        </button>
-        <button class:on={settings?.engine === "zapret"} onclick={() => store.saveSettings({ engine: "zapret" })}>
-          Zapret legacy · winws
-        </button>
-      </div>
+    {#if settings?.bypass_scope === "all"}
+      <div class="small dim" style="margin-top:8px">{t("home.scopeAllNote")}</div>
     {/if}
+
     {#if active}
-      <div class="row" style="align-items:flex-start">
-        <div class="grow">
+      <div class="list-item" style="margin-top:14px">
+        <div class="grow" style="min-width:0">
           <div class="name" style="font-weight:600">{active.name}</div>
-          <div class="sub dim small" style="margin-top:4px">
-            {active.description ?? (active.tags.length ? active.tags.map((tag) => "#" + tag).join(" ") : t("home.strategyReady"))}
+          <div class="sub dim small" style="margin-top:3px">
+            {sourceTitle(active.source)}{active.description ? ` · ${active.description}` : active.tags.length ? ` · ${active.tags.map((tag) => "#" + tag).join(" ")}` : ""}
           </div>
         </div>
         {#if active.score != null}<span class="badge ok">{active.score}%</span>{/if}
       </div>
-      <div class="row small muted" style="margin-top:12px">
-        <span class="badge">{sourceTitle(active.source)}</span>
-        {#if active.tcp_ports}<span>TCP {active.tcp_ports}</span>{/if}
-        {#if active.game_filter}<span class="badge warn">game filter</span>{/if}
-      </div>
     {:else}
-      <div class="small muted">{t("home.noStrategy")}</div>
+      <div class="small muted" style="margin-top:14px">{t("home.noStrategy")}</div>
     {/if}
-    <div style="margin-top:14px">
-      <div class="small dim" style="margin-bottom:6px">{t("home.bypassScope")}</div>
-      <div class="tabs">
-        <button
-          class:on={(settings?.bypass_scope ?? "list") === "list"}
-          onclick={() => store.saveSettings({ bypass_scope: "list" })}
-          title={t("home.scopeListHint")}
-        >
-          {t("home.scopeList")}
-        </button>
-        <button
-          class:on={settings?.bypass_scope === "all"}
-          onclick={() => store.saveSettings({ bypass_scope: "all" })}
-          title={t("home.scopeAllHint")}
-        >
-          {t("home.scopeAll")}
-        </button>
-      </div>
-      {#if settings?.bypass_scope === "all"}
-        <div class="small dim" style="margin-top:8px">
-          {t("home.scopeAllNote")}
-        </div>
-      {/if}
-    </div>
-    <div class="row" style="margin-top:14px">
-      <button class="btn small" onclick={() => (store.screen = "strategies")}>{t("home.changeStrategy")}</button>
+
+    <div class="row" style="margin-top:14px;flex-wrap:wrap">
+      <button class="btn primary" onclick={() => (store.screen = "auto")}>
+        <Icon name="wand" size={16} /> {t("home.pickStrategy")}
+      </button>
+      <button class="btn" onclick={() => (store.screen = "strategies")}>
+        <Icon name="layers" size={16} /> {t("nav.strategies")}
+      </button>
+      <button class="btn" onclick={() => store.runDiagnostics()} disabled={store.diagnosticsBusy}>
+        <Icon name="bolt" size={16} />
+        {store.diagnosticsBusy ? t("common.checking") : t("nav.doctor")}
+      </button>
       {#if settings?.last_known_good && settings.last_known_good !== active?.id}
-        <button class="btn small ghost" onclick={() => store.restoreKnownGood()} disabled={store.busy}>
+        <button class="btn ghost" onclick={() => store.restoreKnownGood()} disabled={store.busy}>
           {t("home.restoreKnownGood")}
         </button>
       {/if}
-      <button class="btn small ghost" onclick={() => (store.screen = "logs")}>{t("nav.logs")}</button>
+      <button
+        class="btn ghost"
+        onclick={() => store.emergencyStop()}
+        disabled={store.busy}
+        title={t("home.emergencyStopHint")}
+      >
+        <Icon name="stop" size={16} /> {t("home.emergencyStop")}
+      </button>
     </div>
     {#if settings?.last_check}
       <div class="small dim" style="margin-top:10px">{t("home.lastDiagnostics", { time: fmtTime(settings.last_check) })}</div>
     {/if}
   </div>
 
+  <!-- ==================== плашка Telegram-прокси ==================== -->
   <div class="card flat proxy-plate">
     <span class="plate-icon"><Icon name="send" size={17} /></span>
     <div class="grow" style="min-width:0">
@@ -393,6 +393,32 @@
     50% {
       box-shadow: 0 0 0 9px rgba(34, 197, 94, 0);
     }
+  }
+
+  .bypass-head {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .bypass-state {
+    font-weight: 650;
+    font-size: 16px;
+  }
+
+  .profile-controls {
+    display: flex;
+    gap: 22px;
+    flex-wrap: wrap;
+  }
+
+  .profile-controls .control {
+    min-width: 220px;
+    flex: 1;
+  }
+
+  .profile-controls .control .tabs {
+    margin-top: 6px;
   }
 
   .proxy-plate {

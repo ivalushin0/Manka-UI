@@ -317,13 +317,6 @@ p {
   margin-left: auto;
 }
 
-.hero {
-  display: flex;
-  align-items: center;
-  gap: 26px;
-  padding: 24px 26px;
-}
-
 .power {
   width: 132px;
   height: 132px;
@@ -336,6 +329,12 @@ p {
   cursor: pointer;
   transition: 0.2s ease;
   flex: none;
+}
+
+/* compact power button for the bypass plate on Home */
+.power.sm {
+  width: 64px;
+  height: 64px;
 }
 
 .power:hover {
@@ -372,18 +371,6 @@ p {
   to {
     transform: rotate(360deg);
   }
-}
-
-.hero-text h2 {
-  font-size: 20px;
-  font-weight: 650;
-}
-
-.hero-text p {
-  color: var(--muted);
-  margin-top: 5px;
-  font-size: 13px;
-  line-height: 1.5;
 }
 
 /* ---------------------------------------------------------------- buttons */
@@ -856,6 +843,21 @@ input[type="checkbox"] {
     padding: 18px 10px;
     align-items: center;
   }
+  .sidebar-foot {
+    align-items: center;
+    padding: 0;
+  }
+  /* bare dots without labels looked broken; show a tiny caption instead */
+  .sidebar-status {
+    flex-direction: column;
+    gap: 4px;
+  }
+  .sidebar-status .mini {
+    display: block;
+    font-size: 9.5px;
+    letter-spacing: 0.2px;
+    color: var(--dim);
+  }
   .nav button {
     justify-content: center;
     padding: 11px;
@@ -863,14 +865,14 @@ input[type="checkbox"] {
   .main {
     padding: 22px 18px 40px;
   }
-  .hero {
-    flex-direction: column;
-    text-align: center;
-  }
   .grid-2,
   .grid-3 {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.sidebar-status .mini {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

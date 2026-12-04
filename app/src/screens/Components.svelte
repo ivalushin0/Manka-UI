@@ -28,11 +28,13 @@
   let componentDetail = $state<ComponentStatus | null>(null);
 
   const storeItems = $derived(store.storeItems.filter((i) => i.kind !== "component"));
+  // Из чужих движков оставляем только ByeDPI — его планируем поддержать.
+  // GoodbyeDPI/SpoofDPI/NoDPI/GoodCheck/ProxiFyre и прочие не нужны вообще.
   const unsupported = $derived(
     store.storeItems.filter(
       (i) =>
         i.kind === "component" &&
-        !/zapret|tg[\s_-]?ws/i.test(`${i.name} ${i.short_name} ${i.store_id}`),
+        /byedpi|ciadpi/i.test(`${i.name} ${i.short_name} ${i.store_id}`),
     ),
   );
 
