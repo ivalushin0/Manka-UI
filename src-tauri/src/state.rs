@@ -23,10 +23,6 @@ pub struct CoreState {
 pub(crate) struct TraySnapshot {
     pub(crate) healthy: bool,
     pub(crate) tooltip: String,
-    pub(crate) engine_text: String,
-    pub(crate) proxy_text: String,
-    pub(crate) engine_checked: bool,
-    pub(crate) proxy_checked: bool,
 }
 
 pub(crate) fn settings_of(state: &CoreState) -> Settings {

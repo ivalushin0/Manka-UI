@@ -53,7 +53,7 @@
           onchange={(e) => store.saveSettings({ engine: (e.target as HTMLSelectElement).value as "zapret2" | "zapret" })}
         >
           <option value="zapret2">Zapret 2 (winws2)</option>
-          <option value="zapret">Zapret legacy (winws)</option>
+          <option value="zapret">Zapret 1 (winws)</option>
         </select>
       </label>
       <label class="field">

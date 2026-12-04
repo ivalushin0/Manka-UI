@@ -93,6 +93,19 @@
         await listen("watchdog-failed", () => store.onWatchdogFailed()),
         await listen<{ name: string }>("watchdog-rollback", (e) => store.onWatchdogRolledBack(e.payload)),
         await listen<import("./lib/types").ListsReport>("lists-updated", (e) => store.onListsUpdated(e.payload)),
+        await listen<string>("navigate", (e) => {
+          const allowed: Screen[] = [
+            "home",
+            "strategies",
+            "auto",
+            "components",
+            "telegram",
+            "doctor",
+            "settings",
+            "logs",
+          ];
+          if (allowed.includes(e.payload as Screen)) store.screen = e.payload as Screen;
+        }),
       );
     })();
     return () => {
@@ -136,12 +149,12 @@
       </nav>
 
       <div class="sidebar-foot">
-        <div class="sidebar-status">
+        <div class="sidebar-status" title={store.engineRunning ? t("app.bypassOn") : t("app.bypassOff")}>
           <span class="dot" class:ok={store.engineRunning} class:warn={!store.engineRunning && store.settings?.enabled}></span>
           <span class="text">{store.engineRunning ? t("app.bypassOn") : t("app.bypassOff")}</span>
           <span class="mini">{t("app.bypassMini")}</span>
         </div>
-        <div class="sidebar-status">
+        <div class="sidebar-status" title={store.data?.proxy.running ? t("app.proxyPort", { port: store.settings?.tgws_port ?? "" }) : t("app.proxyOff")}>
           <span class="dot" class:ok={store.data?.proxy.running}></span>
           <span class="text">
             {store.data?.proxy.running ? t("app.proxyPort", { port: store.settings?.tgws_port ?? "" }) : t("app.proxyOff")}

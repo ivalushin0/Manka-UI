@@ -21,7 +21,7 @@ use crate::background::spawn_background_tasks;
 use crate::commands::*;
 use crate::engine::{bring_engine_up, start_proxy_impl, stop_everything};
 use crate::state::{app_log, settings_of};
-use crate::tray::{build_tray, refresh_tray};
+use crate::tray::{build_tray, create_tray_panel, refresh_tray};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -78,6 +78,7 @@ pub fn run() {
                 }
             }
             build_tray(app)?;
+            create_tray_panel(app)?;
             // A fresh install must greet the user with the setup wizard, not
             // hide in the tray: start_minimized applies only after setup.
             let boot_settings = settings_of(&app.state::<CoreState>());
@@ -172,6 +173,35 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            // The tray panel is a borderless webview window, not a native
+            // menu. It must never destroy itself on Alt+F4 / close; hide it.
+            if window.label() == "tray" {
+                match event {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                    tauri::WindowEvent::Focused(false) => {
+                        // Clicking the desktop/another app closes the panel.
+                        // The tray click itself is ignored for 600 ms so the
+                        // open/close toggle does not fight the focus event.
+                        if crate::tray::should_hide_on_blur() {
+                            let _ = window.hide();
+                        }
+                    }
+                    _ => {}
+                }
+                return;
+            }
+            // When the main window comes forward, the tray panel should not
+            // float above it. Focus loss alone is not used for hiding: on
+            // Windows the tray click that opens the panel also takes focus,
+            // which made the panel close and immediately reopen.
+            if let tauri::WindowEvent::Focused(true) = event {
+                if let Some(panel) = window.app_handle().get_webview_window("tray") {
+                    let _ = panel.hide();
+                }
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
                 let close_to_tray = app
@@ -238,6 +268,8 @@ pub fn run() {
             kill_conflicting,
             open_antivirus,
             open_url,
+            show_main,
+            quit_app,
             app_update_check,
             app_update_install,
             open_data_dir,

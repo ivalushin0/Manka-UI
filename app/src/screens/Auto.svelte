@@ -120,7 +120,7 @@
     const modes = new Set<string>();
     for (const m of r.template.matchAll(/--(?:lua|dpi)-desync=([a-z_]+)/g)) modes.add(m[1]);
     if (modes.size) {
-      const engine = r.template.includes("lua-desync") ? "Zapret 2" : "Zapret";
+      const engine = r.template.includes("lua-desync") ? "Zapret 2" : "Zapret 1";
       return `${engine} · ${[...modes].slice(0, 3).join(" + ")}`;
     }
     const raw = (n || r.template).replace(/\s+/g, " ");
@@ -293,7 +293,7 @@
                 <span class="grow" style="min-width:0">
                   <span class="name">{prettyName(r)}</span>
                   <span class="sub" style="display:block">
-                    {r.engine === "zapret2" ? "Zapret 2" : "Zapret"} · {t("auto.requestsLabel", { ok: r.ok, total: r.total })}
+                    {r.engine === "zapret2" ? "Zapret 2" : "Zapret 1"} · {t("auto.requestsLabel", { ok: r.ok, total: r.total })}
                     {#if r.avg_ms} · {r.avg_ms} {t("common.ms")}{/if}
                     {#if r.start_error} · <span style="color:#ffb4b4">{t("auto.startError")}</span>{/if}
                   </span>
@@ -427,7 +427,7 @@
                           <div class="grow" style="min-width:0">
                             <div class="name" title={r.name}>{prettyName(r)}</div>
                             <div class="sub">
-                              {r.engine === "zapret2" ? "Zapret 2" : "Zapret"} · {r.ok}/{r.total}
+                              {r.engine === "zapret2" ? "Zapret 2" : "Zapret 1"} · {r.ok}/{r.total}
                               {#if r.avg_ms} · {r.avg_ms} {t("common.ms")}{/if}
                               {#if r.start_error} · <span style="color:#ffb4b4">{t("auto.startError")}</span>{/if}
                             </div>

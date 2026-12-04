@@ -114,7 +114,7 @@
     </div>
     <div class="tabs">
       <button class:on={engine === "zapret2"} onclick={() => (engine = "zapret2")}>Zapret 2</button>
-      <button class:on={engine === "zapret"} onclick={() => (engine = "zapret")}>Zapret legacy</button>
+      <button class:on={engine === "zapret"} onclick={() => (engine = "zapret")}>Zapret 1</button>
     </div>
   </div>
 

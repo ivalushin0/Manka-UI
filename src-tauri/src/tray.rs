@@ -1,12 +1,30 @@
-use tauri::image::Image;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
-use tauri::{Emitter, Manager};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::time::Duration;
 
-use crate::engine::{
-    bring_engine_down, bring_engine_up, start_proxy_impl, stop_everything, stop_proxy_impl,
+use tauri::image::Image;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+use windows_sys::Win32::Foundation::{POINT, RECT};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetCursorPos, GetWindowRect, IsWindowVisible, ShowWindow, SW_HIDE,
 };
-use crate::state::{app_log, settings_of, CoreState, TraySnapshot};
+
+use crate::state::{settings_of, CoreState, TraySnapshot};
+
+/// The click that opens the panel also moves focus away from it on Windows.
+/// Ignore the resulting blur for a moment, otherwise the panel closes and the
+/// same click immediately reopens it.
+static LAST_TRAY_CLICK: AtomicI64 = AtomicI64::new(0);
+const TRAY_CLICK_BLUR_GUARD_MS: i64 = 600;
+
+fn mark_tray_click() {
+    LAST_TRAY_CLICK.store(manka_core::util::now_ms(), Ordering::Relaxed);
+}
+
+pub(crate) fn should_hide_on_blur() -> bool {
+    manka_core::util::now_ms() - LAST_TRAY_CLICK.load(Ordering::Relaxed) > TRAY_CLICK_BLUR_GUARD_MS
+}
 
 const TRAY_ICON_ON: &[u8] = include_bytes!("../icons/32x32.png");
 const TRAY_ICON_OFF: &[u8] = include_bytes!("../icons/tray-off.png");
@@ -27,26 +45,6 @@ async fn tray_snapshot(state: &CoreState) -> TraySnapshot {
         .await;
 
     let healthy = settings.enabled && engine.running && (!settings.tgws_enabled || proxy.running);
-
-    let engine_text = if settings.enabled {
-        if engine.running {
-            "Обход интернета — включён"
-        } else {
-            "Обход интернета — ошибка запуска"
-        }
-    } else {
-        "Обход интернета — выключен"
-    };
-    let proxy_text = if settings.tgws_enabled {
-        if proxy.running {
-            "Обход Telegram — включён"
-        } else {
-            "Обход Telegram — ошибка запуска"
-        }
-    } else {
-        "Обход Telegram — выключен"
-    };
-
     let reason = if !settings.enabled {
         "обход интернета выключен"
     } else if !engine.running {
@@ -66,56 +64,7 @@ async fn tray_snapshot(state: &CoreState) -> TraySnapshot {
         } else {
             format!("Manka — не работает: {reason}")
         },
-        engine_text: engine_text.to_string(),
-        proxy_text: proxy_text.to_string(),
-        engine_checked: settings.enabled,
-        proxy_checked: settings.tgws_enabled,
     }
-}
-
-fn build_tray_menu<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-    snap: &TraySnapshot,
-) -> tauri::Result<Menu<R>> {
-    let open = MenuItem::with_id(app, "open", "Открыть Manka", true, None::<&str>)?;
-    let internet = CheckMenuItem::with_id(
-        app,
-        "toggle_internet",
-        &snap.engine_text,
-        true,
-        snap.engine_checked,
-        None::<&str>,
-    )?;
-    let telegram = CheckMenuItem::with_id(
-        app,
-        "toggle_telegram",
-        &snap.proxy_text,
-        true,
-        snap.proxy_checked,
-        None::<&str>,
-    )?;
-    let pause = MenuItem::with_id(
-        app,
-        "pause",
-        "Остановить обход — пауза",
-        snap.engine_checked || snap.proxy_checked,
-        None::<&str>,
-    )?;
-    let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
-    let sep_top = PredefinedMenuItem::separator(app)?;
-    let sep_bottom = PredefinedMenuItem::separator(app)?;
-    Menu::with_items(
-        app,
-        &[
-            &open,
-            &sep_top,
-            &internet,
-            &telegram,
-            &sep_bottom,
-            &pause,
-            &quit,
-        ],
-    )
 }
 
 fn apply_tray(app: &tauri::AppHandle, snap: TraySnapshot) {
@@ -124,9 +73,6 @@ fn apply_tray(app: &tauri::AppHandle, snap: TraySnapshot) {
         let Some(tray) = handle.tray_by_id("main") else {
             return;
         };
-        if let Ok(menu) = build_tray_menu(&handle, &snap) {
-            let _ = tray.set_menu(Some(menu));
-        }
         if let Ok(icon) = tray_image(snap.healthy) {
             let _ = tray.set_icon(Some(icon));
         }
@@ -134,7 +80,7 @@ fn apply_tray(app: &tauri::AppHandle, snap: TraySnapshot) {
     });
 }
 
-/// Recompute tray icon/menu. Cheap enough to call after every engine/proxy
+/// Recompute tray icon/tooltip. Cheap enough to call after every engine/proxy
 /// action and from the polling watcher that catches crashes.
 pub(crate) async fn refresh_tray(app: &tauri::AppHandle) {
     let state = app.state::<CoreState>();
@@ -155,88 +101,153 @@ pub(crate) async fn refresh_tray(app: &tauri::AppHandle) {
     }
 }
 
+fn show_main_window(app: &AppHandle) {
+    if let Some(panel) = app.get_webview_window("tray") {
+        let _ = panel.hide();
+    }
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+fn toggle_tray_panel(app: &AppHandle, cursor: PhysicalPosition<f64>) {
+    let Some(panel) = app.get_webview_window("tray") else {
+        show_main_window(app);
+        return;
+    };
+    if panel.is_visible().unwrap_or(false) {
+        let _ = panel.hide();
+        return;
+    }
+
+    // Anchor the panel above the cursor/tray icon. Prefer the live cursor
+    // position over the event payload: on Windows the tray event can arrive
+    // late or report a stale point, and the panel then appeared in the middle
+    // of the screen. Tauri reports physical pixels, so outer_size is used in
+    // the same coordinate space.
+    let cursor = panel.cursor_position().unwrap_or(cursor);
+    if let Ok(size) = panel.outer_size() {
+        let mut x = cursor.x - size.width as f64 / 2.0;
+        let mut y = cursor.y - size.height as f64 - 12.0;
+        if let Ok(Some(monitor)) = panel.monitor_from_point(cursor.x, cursor.y) {
+            // Work area excludes the taskbar. Using the full monitor size let
+            // the panel overlap the taskbar, which then drew over its bottom.
+            let work = monitor.work_area();
+            let min_x = work.position.x as f64 + 8.0;
+            let min_y = work.position.y as f64 + 8.0;
+            let max_x = (work.position.x + work.size.width as i32) as f64 - size.width as f64 - 8.0;
+            let max_y =
+                (work.position.y + work.size.height as i32) as f64 - size.height as f64 - 8.0;
+            x = x.clamp(min_x, max_x.max(min_x));
+            y = y.clamp(min_y, max_y.max(min_y));
+        }
+        let _ = panel.set_position(PhysicalPosition::new(x as i32, y as i32));
+    }
+
+    let _ = panel.show();
+    let _ = panel.set_focus();
+}
+
+/// Focus events are unreliable for this always-on-top borderless window on
+/// Windows: clicking the desktop may not move focus to a normal app, so the
+/// panel stayed open. Poll the mouse button and the cursor rectangle while the
+/// panel is visible; a click outside closes it just like a native popup.
+fn spawn_outside_click_watcher(app: &tauri::App) {
+    let handle = app.handle().clone();
+    tauri::async_runtime::spawn(async move {
+        let mut was_down = false;
+        loop {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            let Some(panel) = handle.get_webview_window("tray") else {
+                continue;
+            };
+            let Ok(raw) = panel.hwnd() else {
+                continue;
+            };
+            let hwnd = raw.0;
+            // Use native visibility/rect instead of Tauri's cached state: the
+            // panel can be shown by the tray click before the async state
+            // catches up, and then the watcher would skip every click.
+            if unsafe { IsWindowVisible(hwnd) } == 0 {
+                was_down = false;
+                continue;
+            }
+            let down = unsafe {
+                GetAsyncKeyState(VK_LBUTTON as i32) < 0 || GetAsyncKeyState(VK_RBUTTON as i32) < 0
+            };
+            if down && !was_down && should_hide_on_blur() {
+                let mut point = POINT { x: 0, y: 0 };
+                let mut rect = RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                if unsafe { GetCursorPos(&mut point) } != 0
+                    && unsafe { GetWindowRect(hwnd, &mut rect) } != 0
+                {
+                    let inside = point.x >= rect.left
+                        && point.y >= rect.top
+                        && point.x < rect.right
+                        && point.y < rect.bottom;
+                    if !inside {
+                        let _ = panel.hide();
+                        // Tauri state can lag behind; hide the native window
+                        // even if hide() saw a stale value.
+                        unsafe { ShowWindow(hwnd, SW_HIDE) };
+                    }
+                }
+            }
+            was_down = down;
+        }
+    });
+}
+
+/// Build the small borderless dashboard that opens from the tray icon. The
+/// native checkmark menu is intentionally gone: it could not show the current
+/// strategy, proxy address or actions in a readable way.
+pub(crate) fn create_tray_panel(app: &tauri::App) -> tauri::Result<()> {
+    let panel = WebviewWindowBuilder::new(app, "tray", WebviewUrl::App("index.html".into()))
+        .title("Manka")
+        .inner_size(360.0, 470.0)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(true)
+        .visible(false)
+        .build()?;
+    let _ = panel.set_always_on_top(true);
+    spawn_outside_click_watcher(app);
+    Ok(())
+}
+
 pub(crate) fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let settings = settings_of(&app.state::<CoreState>());
     let initial = TraySnapshot {
         healthy: settings.enabled,
         tooltip: "Manka".to_string(),
-        engine_text: if settings.enabled {
-            "Обход интернета — включён".to_string()
-        } else {
-            "Обход интернета — выключен".to_string()
-        },
-        proxy_text: if settings.tgws_enabled {
-            "Обход Telegram — включён".to_string()
-        } else {
-            "Обход Telegram — выключен".to_string()
-        },
-        engine_checked: settings.enabled,
-        proxy_checked: settings.tgws_enabled,
     };
-    let menu = build_tray_menu(app.handle(), &initial)?;
     let mut builder = TrayIconBuilder::with_id("main")
-        .menu(&menu)
-        .show_menu_on_left_click(false)
         .tooltip("Manka")
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "open" => {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
+        .on_tray_icon_event(|tray, event| match event {
+            TrayIconEvent::Click {
+                button: MouseButton::Left | MouseButton::Right,
+                button_state: MouseButtonState::Up,
+                position,
+                ..
+            } => {
+                mark_tray_click();
+                toggle_tray_panel(tray.app_handle(), position);
             }
-            "toggle_internet" => {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let state = app.state::<CoreState>();
-                    if settings_of(&state).enabled {
-                        let _ = bring_engine_down(&state).await;
-                    } else if let Err(e) = bring_engine_up(&state).await {
-                        app_log(&state, &format!("tray: internet start failed: {e}"));
-                    }
-                    refresh_tray(&app).await;
-                    let _ = app.emit("status-changed", ());
-                });
-            }
-            "toggle_telegram" => {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let state = app.state::<CoreState>();
-                    if settings_of(&state).tgws_enabled {
-                        let _ = stop_proxy_impl(&state).await;
-                    } else if let Err(e) = start_proxy_impl(&state).await {
-                        app_log(&state, &format!("tray: telegram start failed: {e}"));
-                    }
-                    refresh_tray(&app).await;
-                    let _ = app.emit("status-changed", ());
-                });
-            }
-            "pause" => {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let state = app.state::<CoreState>();
-                    stop_everything(&state).await;
-                    refresh_tray(&app).await;
-                    let _ = app.emit("status-changed", ());
-                });
-            }
-            "quit" => {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let state = app.state::<CoreState>();
-                    stop_everything(&state).await;
-                    app.exit(0);
-                });
-            }
+            TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
+                ..
+            } => show_main_window(tray.app_handle()),
             _ => {}
-        })
-        .on_tray_icon_event(|tray, event| {
-            if let tauri::tray::TrayIconEvent::DoubleClick { .. } = event {
-                if let Some(window) = tray.app_handle().get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
-            }
         });
     if let Ok(icon) = tray_image(initial.healthy) {
         builder = builder.icon(icon);

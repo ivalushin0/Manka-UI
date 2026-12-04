@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use zip::ZipArchive;
 
-use crate::http::{download, get_json};
+use crate::http::{download, github_head_commit, github_latest_release};
 use crate::model::ComponentStatus;
 use crate::paths::{self, Paths};
 use crate::util::{sha256_file, verify_sha256};
@@ -153,14 +153,7 @@ pub const ZAPRET_REPO: &str = "bol-van/zapret-win-bundle";
 /// this commit, so the version label can never drift from the content
 /// (no time-of-check/time-of-use window on a moving branch).
 pub async fn latest_zapret_commit() -> Result<String, String> {
-    let json = get_json(&format!(
-        "https://api.github.com/repos/{ZAPRET_REPO}/commits/master"
-    ))
-    .await?;
-    let sha = json["sha"]
-        .as_str()
-        .ok_or("GitHub: нет sha коммита")?
-        .to_string();
+    let sha = github_head_commit(ZAPRET_REPO, "master").await?;
     if sha.len() != 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(format!("GitHub вернул некорректный sha: {sha}"));
     }
@@ -316,15 +309,6 @@ fn rollback(paths: &Paths, id: &str, title: &str) -> Result<String, String> {
 
 pub const TGWS_REPO: &str = "valnesfjord/tg-ws-proxy-rs";
 
-#[derive(serde::Deserialize, Debug, Clone)]
-struct ReleaseAsset {
-    name: String,
-    browser_download_url: String,
-    /// GitHub publishes `sha256:<hex>` for every release asset; we require it
-    /// and verify the download before unpacking.
-    digest: Option<String>,
-}
-
 #[derive(Debug, Clone)]
 pub struct Release {
     pub tag: String,
@@ -334,35 +318,29 @@ pub struct Release {
 }
 
 pub async fn latest_tgws_release() -> Result<Release, String> {
-    let json = get_json(&format!(
-        "https://api.github.com/repos/{TGWS_REPO}/releases/latest"
-    ))
-    .await?;
-    let tag = json["tag_name"]
-        .as_str()
-        .ok_or("GitHub: нет tag_name")?
-        .to_string();
-    let assets: Vec<ReleaseAsset> =
-        serde_json::from_value(json["assets"].clone()).unwrap_or_default();
-    let pick = assets
+    let release = github_latest_release(TGWS_REPO).await?;
+    let pick = release
+        .assets
         .iter()
         .find(|a| a.name == "tg-ws-proxy-x86_64-pc-windows-gnu.zip")
         .or_else(|| {
-            assets
+            release
+                .assets
                 .iter()
                 .find(|a| a.name == "tg-ws-proxy-x86_64-win7-windows-msvc.zip")
         })
         .or_else(|| {
-            assets
+            release
+                .assets
                 .iter()
                 .find(|a| a.name.contains("x86_64") && a.name.contains("windows"))
         })
         .ok_or("В релизе нет сборки для Windows x64")?;
     let digest = pick.digest.clone().filter(|d| d.len() > "sha256:".len());
     Ok(Release {
-        tag,
+        tag: release.tag,
         asset: pick.name.clone(),
-        url: pick.browser_download_url.clone(),
+        url: pick.url.clone(),
         digest,
     })
 }

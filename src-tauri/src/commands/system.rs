@@ -1,7 +1,8 @@
 use serde::Serialize;
-use tauri::{Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::engine::stop_everything;
 use crate::state::{app_log, persist_settings, settings_of, CoreState};
 
 fn log_path(state: &CoreState, name: &str) -> std::path::PathBuf {
@@ -100,6 +101,44 @@ pub fn open_url(app: tauri::AppHandle, url: String) -> Result<(), String> {
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|e| e.to_string())
+}
+
+/// Show the main window from the tray panel and optionally switch its screen.
+/// The screen goes through an allowlist because it crosses the webview boundary.
+#[tauri::command]
+pub fn show_main(app: AppHandle, screen: Option<String>) -> Result<(), String> {
+    if let Some(panel) = app.get_webview_window("tray") {
+        let _ = panel.hide();
+    }
+    let main = app
+        .get_webview_window("main")
+        .ok_or("Главное окно Manka не найдено")?;
+    let _ = main.show();
+    let _ = main.unminimize();
+    let _ = main.set_focus();
+    if let Some(screen) = screen {
+        const ALLOWED: &[&str] = &[
+            "home",
+            "strategies",
+            "auto",
+            "components",
+            "telegram",
+            "doctor",
+            "settings",
+            "logs",
+        ];
+        if ALLOWED.contains(&screen.as_str()) {
+            let _ = app.emit_to("main", "navigate", screen);
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn quit_app(app: AppHandle, state: State<'_, CoreState>) -> Result<(), String> {
+    stop_everything(&state).await;
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]

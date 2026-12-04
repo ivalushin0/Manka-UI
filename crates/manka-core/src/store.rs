@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::args;
 use crate::components::extract_zip;
-use crate::http::{download, get_json, ProgressFn};
+use crate::http::{download, github_latest_release, ProgressFn};
 use crate::model::{Engine, Source, StoreItem, Strategy, StrategyFlag, StrategyOption};
 use crate::paths::Paths;
 use crate::util::{hash_id, read_json, verify_sha256, write_json};
@@ -264,29 +264,16 @@ pub async fn latest_release(item: &StoreItem) -> Result<Release, String> {
         });
     }
     let repo = repo_of(&item.link);
-    let json = get_json(&format!(
-        "https://api.github.com/repos/{repo}/releases/latest"
-    ))
-    .await?;
-    let tag = json
-        .get("tag_name")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| format!("В {repo} нет релизов"))?
-        .to_string();
-    let empty = Vec::new();
-    let assets = json
-        .get("assets")
-        .and_then(|v| v.as_array())
-        .unwrap_or(&empty);
-    let mut choices: Vec<(String, String, Option<String>)> = assets
-        .iter()
-        .filter_map(|a| {
-            Some((
-                a.get("name")?.as_str()?.to_string(),
-                a.get("browser_download_url")?.as_str()?.to_string(),
-                a.get("digest").and_then(|d| d.as_str()).map(str::to_string),
-            ))
-        })
+    // Read the public release page instead of the REST API. The unauthenticated
+    // API quota is only 60 requests/hour, and repeated component checks plus
+    // store installs exhausted it: every download failed with HTTP 403. The
+    // HTML page has the same tag, asset names and SHA256 digests, but is not
+    // subject to that quota.
+    let release = github_latest_release(&repo).await?;
+    let mut choices: Vec<(String, String, Option<String>)> = release
+        .assets
+        .into_iter()
+        .map(|a| (a.name, a.url, a.digest))
         .collect();
     if let Some(pref) = &item.preferred_file {
         assets_ensure_preferred(&mut choices, pref);
@@ -304,9 +291,9 @@ pub async fn latest_release(item: &StoreItem) -> Result<Release, String> {
         })
         .or_else(|| choices.iter().find(|(name, _, _)| name.ends_with(".zip")))
         .or_else(|| choices.first())
-        .ok_or_else(|| format!("В релизе {repo} {tag} нет файлов"))?;
+        .ok_or_else(|| format!("В релизе {repo} {} нет файлов", release.tag))?;
     Ok(Release {
-        tag,
+        tag: release.tag,
         url: pick.1.clone(),
         name: pick.0.clone(),
         digest: pick.2.clone(),
