@@ -154,6 +154,27 @@ fn toggle_tray_panel(app: &AppHandle, cursor: PhysicalPosition<f64>) {
 /// Windows: clicking the desktop may not move focus to a normal app, so the
 /// panel stayed open. Poll the mouse button and the cursor rectangle while the
 /// panel is visible; a click outside closes it just like a native popup.
+fn cursor_over_tray(app: &AppHandle, point: POINT) -> bool {
+    let Some(tray) = app.tray_by_id("main") else {
+        return false;
+    };
+    let Ok(Some(rect)) = tray.rect() else {
+        return false;
+    };
+    let scale = app
+        .get_webview_window("tray")
+        .and_then(|w| w.current_monitor().ok().flatten())
+        .map(|m| m.scale_factor())
+        .unwrap_or(1.0);
+    let pos = rect.position.to_physical::<i32>(scale);
+    let size = rect.size.to_physical::<u32>(scale);
+    const PAD: i32 = 6;
+    point.x >= pos.x - PAD
+        && point.y >= pos.y - PAD
+        && point.x < pos.x + size.width as i32 + PAD
+        && point.y < pos.y + size.height as i32 + PAD
+}
+
 fn spawn_outside_click_watcher(app: &tauri::App) {
     let handle = app.handle().clone();
     tauri::async_runtime::spawn(async move {
@@ -192,7 +213,10 @@ fn spawn_outside_click_watcher(app: &tauri::App) {
                         && point.y >= rect.top
                         && point.x < rect.right
                         && point.y < rect.bottom;
-                    if !inside {
+                    // A click on the tray icon itself must reach the toggle
+                    // handler; hiding here first would turn "close" into
+                    // "hide, then immediately reopen".
+                    if !inside && !cursor_over_tray(&handle, point) {
                         let _ = panel.hide();
                         // Tauri state can lag behind; hide the native window
                         // even if hide() saw a stale value.
