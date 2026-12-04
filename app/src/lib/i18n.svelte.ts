@@ -376,6 +376,9 @@ const ru = {
   "settings.startMinimized": "Запускать Manka скрыто — только иконка в трее",
   "settings.debugLogs": "Подробные логи компонентов",
   "settings.blockQuic": "Блокировать QUIC (надёжнее для YouTube и AI-сайтов)",
+  "settings.discordVoice": "Обход голоса и трансляции Discord (UDP)",
+  "settings.discordVoiceDesc":
+    "Добавляет UDP-профиль для портов 19294–19344 и 50000–50100 (Discord/STUN). Помогает при обрывах голоса; заблокированный IP сервера трансляции этим не обойти.",
   "settings.language": "Язык / Language / Мова",
   "settings.languageLabel": "Язык интерфейса",
   "settings.diagTargets": "Цели диагностики на главной",
@@ -882,6 +885,9 @@ const en: Record<Key, string> = {
   "settings.startMinimized": "Start Manka hidden — tray icon only",
   "settings.debugLogs": "Verbose component logs",
   "settings.blockQuic": "Block QUIC (more reliable for YouTube and AI sites)",
+  "settings.discordVoice": "Discord voice and stream bypass (UDP)",
+  "settings.discordVoiceDesc":
+    "Adds a UDP profile for ports 19294–19344 and 50000–50100 (Discord/STUN). Helps with voice drops; it cannot unblock a blackholed stream server IP.",
   "settings.language": "Язык / Language / Мова",
   "settings.languageLabel": "Interface language",
   "settings.diagTargets": "Diagnostics targets on the home screen",
@@ -1385,6 +1391,9 @@ const uk: Record<Key, string> = {
   "settings.startMinimized": "Запускати Manka приховано — лише іконка в треї",
   "settings.debugLogs": "Докладні логи компонентів",
   "settings.blockQuic": "Блокувати QUIC (надійніше для YouTube та AI-сайтів)",
+  "settings.discordVoice": "Обхід голосу та трансляції Discord (UDP)",
+  "settings.discordVoiceDesc":
+    "Додає UDP-профіль для портів 19294–19344 і 50000–50100 (Discord/STUN). Допомагає при обривах голосу; заблокований IP сервера трансляції цим не обійти.",
   "settings.language": "Язык / Language / Мова",
   "settings.languageLabel": "Мова інтерфейсу",
   "settings.diagTargets": "Цілі діагностики на головній",

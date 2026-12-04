@@ -40,6 +40,16 @@ pub fn run() {
     if !settings.setup_completed && paths.engine_dir().is_some() {
         settings.setup_completed = true;
     }
+    // Older autoselection runs saved every tested candidate as a new auto
+    // preset. Remove copies of built-in/store strategies and unreferenced
+    // leftovers once, then never create them again.
+    let removed = manka_core::repository::cleanup_autos(&paths, &mut settings).unwrap_or(0);
+    if removed > 0 {
+        manka_core::util::append_log(
+            &paths.logs().join("app.log"),
+            &format!("cleanup: removed {removed} duplicate/unused auto presets"),
+        );
+    }
     let _ = settings.save(&paths);
 
     let state = CoreState {

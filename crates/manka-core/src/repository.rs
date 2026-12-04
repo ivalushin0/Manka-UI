@@ -1,5 +1,7 @@
 //! Strategy repository: built-in, store kits, user and auto strategies.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::model::{Engine, Source, Strategy};
 use crate::paths::Paths;
 use crate::settings::Settings;
@@ -43,6 +45,11 @@ pub fn active(paths: &Paths, settings: &Settings, engine: Engine) -> Option<Stra
 }
 
 /// Store a winning autoselection result as a reusable preset.
+///
+/// Reuse any existing preset with the same engine and command line first. This
+/// is the Windows counterpart of the Android `applyStrategy` logic: applying a
+/// built-in or CDPI strategy must not create an `auto-*` copy with the same
+/// template and a different name.
 pub fn save_auto(
     paths: &Paths,
     name: &str,
@@ -50,75 +57,191 @@ pub fn save_auto(
     template: &str,
     percent: u32,
 ) -> Result<Strategy, String> {
-    let mut list = user_strategies(paths);
-    if let Some(existing) = list
-        .iter()
-        .find(|s| s.source == Source::Auto && s.template == template && s.engine == engine)
+    if let Some(mut existing) = all(paths)
+        .into_iter()
+        .find(|s| s.engine == engine && s.template == template)
     {
-        let mut found = existing.clone();
-        found.score = Some(percent);
-        if found.name.trim_start().starts_with('-') {
-            found.name = auto_display_name(name);
+        if existing.source == Source::Auto {
+            existing.score = Some(percent);
+            existing.name = auto_display_name(engine, name, template);
+            let _ = save_user(paths, existing.clone());
         }
-        let _ = save_user(paths, found.clone());
-        return Ok(found);
+        return Ok(existing);
     }
     let strategy = auto_strategy(engine, name, template, percent);
+    let mut list = user_strategies(paths);
     list.push(strategy.clone());
     save_user_strategies(paths, &list)?;
     Ok(strategy)
 }
 
-fn auto_display_name(name: &str) -> String {
-    if name.trim_start().starts_with('-') {
-        let short: String = name
-            .trim_start_matches('-')
-            .replace("lua-desync=", "")
-            .replace([':', '='], " ")
-            .chars()
-            .take(48)
-            .collect();
-        format!(
-            "Авто · {} · {short}",
-            chrono::Local::now().format("%d.%m %H:%M")
-        )
-    } else {
-        name.to_string()
+fn auto_modes(name: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for token in name.split_whitespace() {
+        let value = token
+            .strip_prefix("--lua-desync=")
+            .or_else(|| token.strip_prefix("--dpi-desync="));
+        let Some(value) = value else { continue };
+        let head = value.split(':').next().unwrap_or(value);
+        for mode in head.split(',') {
+            let mode = mode.trim();
+            if !mode.is_empty() && !out.iter().any(|m| m == mode) {
+                out.push(mode.to_string());
+            }
+        }
     }
+    out
+}
+
+fn auto_display_name(engine: Engine, name: &str, template: &str) -> String {
+    let modes = auto_modes(template);
+    let engine = match engine {
+        Engine::Zapret2 => "Zapret 2",
+        Engine::Zapret => "Zapret 1",
+        Engine::Byedpi => "ByeDPI",
+    };
+    if !modes.is_empty() {
+        return format!("{engine} · {}", modes.join(" + "));
+    }
+    if !name.trim_start().starts_with('-') && !name.trim().is_empty() {
+        return name.to_string();
+    }
+    let short: String = template
+        .trim_start_matches('-')
+        .replace("lua-desync=", "")
+        .replace([':', '='], " ")
+        .split_whitespace()
+        .take(8)
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("{engine} · {short}")
 }
 
 fn auto_strategy(engine: Engine, name: &str, template: &str, percent: u32) -> Strategy {
     // the engine is part of the id: the same template can exist for both
     // winws and winws2 and they must not collide in presets.json
     let id = format!("auto-{}-{}", engine.id(), crate::util::hash_id(template));
-    let mut s = Strategy::new(id, engine, auto_display_name(name), template);
+    let mut s = Strategy::new(
+        id,
+        engine,
+        auto_display_name(engine, name, template),
+        template,
+    );
     s.source = Source::Auto;
     s.score = Some(percent);
     s.created_at = crate::util::now_ms();
     s
 }
 
-/// Save/update a batch of autoselection results in one write. Used at the end
-/// of a run so every successful strategy is visible on the Strategies screen.
-pub fn save_auto_results(
-    paths: &Paths,
-    items: &[(Engine, String, String, u32)],
-) -> Result<(), String> {
-    if items.is_empty() {
-        return Ok(());
+fn template_key(engine: Engine, template: &str) -> (String, String) {
+    (engine.id().to_string(), template.to_string())
+}
+
+fn remap_reference(value: &mut String, remap: &BTreeMap<String, String>) {
+    if let Some(new) = remap.get(value) {
+        if !new.is_empty() {
+            *value = new.clone();
+        }
     }
-    let mut list = user_strategies(paths);
-    for (engine, name, template, percent) in items {
-        if let Some(existing) = list
-            .iter_mut()
-            .find(|s| s.source == Source::Auto && s.engine == *engine && s.template == *template)
-        {
-            existing.score = Some(*percent);
+}
+
+/// Remove autoselect leftovers that the current build would not create:
+/// copies of built-in/store presets, and unreferenced generated presets.
+/// Referenced autos (active, known-good, network profiles) stay and keep their
+/// score; their names are normalized to `Zapret 2 · fake + multisplit`.
+pub fn cleanup_autos(paths: &Paths, settings: &mut Settings) -> Result<usize, String> {
+    let mut users = user_strategies(paths);
+    if users.is_empty() {
+        return Ok(0);
+    }
+
+    let mut canonical: BTreeMap<(String, String), String> = BTreeMap::new();
+    for s in crate::builtin::builtin() {
+        canonical
+            .entry(template_key(s.engine, &s.template))
+            .or_insert(s.id);
+    }
+    for s in crate::store::installed_presets(paths) {
+        canonical
+            .entry(template_key(s.engine, &s.template))
+            .or_insert(s.id);
+    }
+    for s in &users {
+        if s.source != Source::Auto {
+            canonical
+                .entry(template_key(s.engine, &s.template))
+                .or_insert_with(|| s.id.clone());
+        }
+    }
+
+    let mut referenced: BTreeSet<String> = settings.active.values().cloned().collect();
+    for id in [
+        &settings.last_known_good,
+        &settings.watchdog_prev_strategy,
+        &settings.watchdog_applied_strategy,
+    ] {
+        if !id.is_empty() {
+            referenced.insert(id.clone());
+        }
+    }
+    for profile in settings.network_profiles.values() {
+        if !profile.strategy_id.is_empty() {
+            referenced.insert(profile.strategy_id.clone());
+        }
+    }
+
+    let mut keep: Vec<Strategy> = Vec::with_capacity(users.len());
+    let mut remap: BTreeMap<String, String> = BTreeMap::new();
+    let mut kept_auto: BTreeMap<(String, String), String> = BTreeMap::new();
+    let mut removed = 0usize;
+    let mut changed = false;
+
+    for mut s in users.drain(..) {
+        if s.source != Source::Auto {
+            keep.push(s);
             continue;
         }
-        list.push(auto_strategy(*engine, name, template, *percent));
+        let key = template_key(s.engine, &s.template);
+        if let Some(id) = canonical.get(&key) {
+            remap.insert(s.id.clone(), id.clone());
+            removed += 1;
+            changed = true;
+            continue;
+        }
+        if let Some(id) = kept_auto.get(&key) {
+            remap.insert(s.id.clone(), id.clone());
+            removed += 1;
+            changed = true;
+            continue;
+        }
+        if !referenced.contains(&s.id) {
+            remap.insert(s.id.clone(), String::new());
+            removed += 1;
+            changed = true;
+            continue;
+        }
+        let normalized = auto_display_name(s.engine, &s.name, &s.template);
+        if normalized != s.name {
+            s.name = normalized;
+            changed = true;
+        }
+        kept_auto.insert(key, s.id.clone());
+        keep.push(s);
     }
-    save_user_strategies(paths, &list)
+
+    if changed {
+        save_user_strategies(paths, &keep)?;
+    }
+    for value in settings.active.values_mut() {
+        remap_reference(value, &remap);
+    }
+    remap_reference(&mut settings.last_known_good, &remap);
+    remap_reference(&mut settings.watchdog_prev_strategy, &remap);
+    remap_reference(&mut settings.watchdog_applied_strategy, &remap);
+    for profile in settings.network_profiles.values_mut() {
+        remap_reference(&mut profile.strategy_id, &remap);
+    }
+    Ok(removed)
 }
 
 pub fn save_user(paths: &Paths, strategy: Strategy) -> Result<(), String> {
@@ -192,24 +315,98 @@ mod tests {
     }
 
     #[test]
-    fn save_auto_results_merges() {
+    fn save_auto_reuses_existing_builtin_instead_of_copying_it() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path());
-        save_auto_results(
+        let builtin = crate::builtin::builtin()
+            .into_iter()
+            .find(|s| s.engine == Engine::Zapret2)
+            .unwrap();
+        let saved = save_auto(
             &paths,
-            &[
-                (Engine::Zapret2, "A".into(), "--x=1".into(), 60),
-                (Engine::Zapret2, "B".into(), "--x=2".into(), 70),
-            ],
+            "generated fragment",
+            Engine::Zapret2,
+            &builtin.template,
+            90,
         )
         .unwrap();
-        save_auto_results(&paths, &[(Engine::Zapret2, "A".into(), "--x=1".into(), 90)]).unwrap();
-        let list = user_strategies(&paths);
-        assert_eq!(list.len(), 2);
-        assert_eq!(
-            list.iter().find(|s| s.template == "--x=1").unwrap().score,
-            Some(90)
+        assert_eq!(saved.id, builtin.id);
+        assert_eq!(saved.source, Source::Builtin);
+        assert!(user_strategies(&paths).is_empty());
+    }
+
+    #[test]
+    fn cleanup_removes_auto_copies_and_unreferenced_autos() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let builtin = crate::builtin::builtin()
+            .into_iter()
+            .find(|s| s.engine == Engine::Zapret2)
+            .unwrap();
+        let mut duplicate = Strategy::new(
+            "auto-old-duplicate",
+            Engine::Zapret2,
+            "Авто · 04.12 20:39 · fake",
+            builtin.template.clone(),
         );
+        duplicate.source = Source::Auto;
+        let mut junk = Strategy::new(
+            "auto-old-junk",
+            Engine::Zapret2,
+            "Авто · 05.12 00:44 · junk",
+            "--lua-desync=multisplit:pos=1",
+        );
+        junk.source = Source::Auto;
+        let mut keep = Strategy::new(
+            "auto-keep",
+            Engine::Zapret2,
+            "Авто · 05.12 00:44 · fake blob fake_default_tls",
+            "--lua-desync=fake:blob=fake_default_tls:tcp_md5",
+        );
+        keep.source = Source::Auto;
+        keep.score = Some(76);
+        save_user_strategies(&paths, &[duplicate, junk, keep]).unwrap();
+
+        let mut settings = Settings::default();
+        settings.active.insert("zapret2".into(), "auto-keep".into());
+        let removed = cleanup_autos(&paths, &mut settings).unwrap();
+        assert_eq!(removed, 2);
+        assert_eq!(
+            settings.active.get("zapret2").map(String::as_str),
+            Some("auto-keep")
+        );
+        let list = user_strategies(&paths);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, "auto-keep");
+        assert_eq!(list[0].name, "Zapret 2 · fake");
+    }
+
+    #[test]
+    fn cleanup_maps_active_auto_to_builtin_template() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let builtin = crate::builtin::builtin()
+            .into_iter()
+            .find(|s| s.engine == Engine::Zapret2)
+            .unwrap();
+        let mut duplicate = Strategy::new(
+            "auto-old-duplicate",
+            Engine::Zapret2,
+            "Авто · 04.12 20:39 · fake",
+            builtin.template.clone(),
+        );
+        duplicate.source = Source::Auto;
+        save_user_strategies(&paths, &[duplicate]).unwrap();
+        let mut settings = Settings::default();
+        settings
+            .active
+            .insert("zapret2".into(), "auto-old-duplicate".into());
+        cleanup_autos(&paths, &mut settings).unwrap();
+        assert_eq!(
+            settings.active.get("zapret2").map(String::as_str),
+            Some(builtin.id.as_str())
+        );
+        assert!(user_strategies(&paths).is_empty());
     }
 
     #[test]

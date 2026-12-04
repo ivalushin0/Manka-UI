@@ -71,6 +71,10 @@ fn default_watchdog_interval() -> u32 {
     15
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -85,6 +89,12 @@ pub struct Settings {
     pub flag_value: BTreeMap<String, bool>,
     pub fake_sni: String,
     pub block_quic: bool,
+    /// Extra UDP profile for Discord voice/STUN (ports 19294-19344 and
+    /// 50000-50100), the same trick the Android build uses. It stabilises
+    /// voice on providers that throttle Discord UDP; it cannot unblock a
+    /// blackholed voice/stream IP.
+    #[serde(default = "default_true")]
+    pub discord_voice: bool,
     pub autostart: bool,
     pub start_minimized: bool,
     /// "list" — обход только для доменов из manka-hostlist.txt (+ внешних
@@ -183,6 +193,7 @@ impl Default for Settings {
             flag_value: BTreeMap::new(),
             fake_sni: "www.google.com".into(),
             block_quic: true,
+            discord_voice: true,
             autostart: false,
             start_minimized: true,
             bypass_scope: default_scope(),

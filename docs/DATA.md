@@ -19,6 +19,7 @@
   "flag_value": { "store-...::useGameFilterTCP": false },
   "fake_sni": "www.google.com",
   "block_quic": true,
+  "discord_voice": true,              // UDP voice/STUN profile for Discord
   "autostart": false,
   "start_minimized": true,            // запуск сразу в трей
   "close_to_tray": true,

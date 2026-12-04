@@ -50,6 +50,7 @@ export interface Settings {
   flag_value: Record<string, boolean>;
   fake_sni: string;
   block_quic: boolean;
+  discord_voice: boolean;
   autostart: boolean;
   start_minimized: boolean;
   /** "list" — по списку доменов; "all" — весь TLS/HTTP-трафик */

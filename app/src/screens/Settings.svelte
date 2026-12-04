@@ -107,6 +107,17 @@
         />
         {t("settings.blockQuic")}
       </label>
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={settings?.discord_voice ?? true}
+          onchange={(e) => store.saveSettings({ discord_voice: (e.target as HTMLInputElement).checked })}
+        />
+        {t("settings.discordVoice")}
+      </label>
+      <div class="small dim" style="line-height:1.5;margin:-2px 0 2px 26px">
+        {t("settings.discordVoiceDesc")}
+      </div>
     </div>
   </div>
 

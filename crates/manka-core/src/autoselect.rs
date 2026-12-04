@@ -2,7 +2,7 @@
 //! set through each, rank by success rate and latency.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -146,7 +146,9 @@ fn critical_ok(sites: &[SiteResult]) -> bool {
     })
 }
 
-fn candidates(
+/// Existing presets: the active strategy, Manka's built-ins and the store kits.
+/// These keep their human names and are always tested first.
+fn ready_candidates(
     strategies: &[Strategy],
     settings: &Settings,
     request: &AutoRequest,
@@ -168,8 +170,14 @@ fn candidates(
         if let Some(c) = current {
             out.push(c);
         }
+        out.extend(
+            strategies
+                .iter()
+                .filter(|s| s.engine == *engine && s.source == Source::Builtin)
+                .cloned(),
+        );
         if request.include_store {
-            let store_limit = if request.full { usize::MAX } else { 3 };
+            let store_limit = if request.full { usize::MAX } else { 6 };
             out.extend(
                 strategies
                     .iter()
@@ -178,16 +186,37 @@ fn candidates(
                     .cloned(),
             );
         }
-        let catalog_limit = if request.full { usize::MAX } else { 6 };
-        out.extend(
-            crate::builtin::catalog(*engine, request.full)
-                .into_iter()
-                .take(catalog_limit),
-        );
     }
-    let mut seen = std::collections::BTreeSet::new();
-    out.retain(|s| seen.insert(format!("{}::{}", s.engine.id(), s.template)));
+    dedup_candidates(&mut out);
     out
+}
+
+/// Generated variations, used only when the ready-made presets are not good
+/// enough or when the user explicitly asked for a full scan.
+fn generated_candidates(engines: &[Engine], full: bool) -> Vec<Strategy> {
+    let mut out: Vec<Strategy> = Vec::new();
+    for engine in engines {
+        out.extend(crate::builtin::catalog(*engine, full));
+    }
+    dedup_candidates(&mut out);
+    out
+}
+
+fn dedup_candidates(list: &mut Vec<Strategy>) {
+    let mut seen = std::collections::BTreeSet::new();
+    list.retain(|s| seen.insert(format!("{}::{}", s.engine.id(), s.template)));
+}
+
+/// A ready-made preset is good enough when it actually restores the selected
+/// targets, keeps YouTube's critical resources alive and does not break normal
+/// internet. Below that, Manka generates its own variations instead of leaving
+/// the user with a half-working bypass.
+fn needs_generated(state: &AutoState) -> bool {
+    const GOOD_ENOUGH: u32 = 80;
+    match state.best() {
+        Some(best) => !(best.control_ok && best.critical_ok && best.percent >= GOOD_ENOUGH),
+        None => true,
+    }
 }
 
 fn render_args(
@@ -210,6 +239,131 @@ fn tail(path: &std::path::Path, n: usize) -> String {
     crate::util::tail_lines(path, n).join(" | ")
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn test_candidate(
+    paths: &Paths,
+    settings: &Settings,
+    processes: &ProcessManager,
+    request: &AutoRequest,
+    targets: &[String],
+    candidate: &Strategy,
+    engine_log: &std::path::Path,
+    perfect: &mut std::collections::BTreeMap<Engine, u32>,
+    start_failures: &mut std::collections::BTreeMap<Engine, u32>,
+) -> CandidateResult {
+    let rendered = match render_args(paths, settings, candidate) {
+        Ok(r) => r,
+        Err(e) => {
+            return CandidateResult {
+                strategy_id: candidate.id.clone(),
+                name: candidate.name.clone(),
+                engine: candidate.engine,
+                source: candidate.source,
+                template: candidate.template.clone(),
+                start_error: Some(e),
+                ..Default::default()
+            };
+        }
+    };
+    let Some(exe) = rendered.exe.clone() else {
+        return CandidateResult {
+            strategy_id: candidate.id.clone(),
+            name: candidate.name.clone(),
+            engine: candidate.engine,
+            source: candidate.source,
+            template: candidate.template.clone(),
+            start_error: Some("Zapret не установлен — откройте «Компоненты»".into()),
+            ..Default::default()
+        };
+    };
+
+    let start = processes
+        .start_engine(
+            &exe,
+            &rendered.args,
+            rendered.working_dir.as_deref(),
+            engine_log,
+        )
+        .await;
+    if let Err(e) = start {
+        return CandidateResult {
+            strategy_id: candidate.id.clone(),
+            name: candidate.name.clone(),
+            engine: candidate.engine,
+            source: candidate.source,
+            template: candidate.template.clone(),
+            start_error: Some(e),
+            ..Default::default()
+        };
+    }
+
+    let settle = if candidate.source == Source::Store {
+        1600
+    } else {
+        800
+    };
+    tokio::time::sleep(Duration::from_millis(settle)).await;
+    let status = processes.engine_status(engine_log).await;
+    if !status.running {
+        let detail = tail(engine_log, 8);
+        processes.stop_engine(engine_log).await;
+        *start_failures.entry(candidate.engine).or_insert(0) += 1;
+        return CandidateResult {
+            strategy_id: candidate.id.clone(),
+            name: candidate.name.clone(),
+            engine: candidate.engine,
+            source: candidate.source,
+            template: candidate.template.clone(),
+            start_error: Some(if detail.is_empty() {
+                "движок не запустился".into()
+            } else {
+                format!("движок не запустился: {detail}")
+            }),
+            ..Default::default()
+        };
+    }
+
+    // Targets and control sites are probed together: the control result tells
+    // us whether this strategy keeps normal internet alive.
+    let control_urls: Vec<String> = crate::watchdog::CONTROL_URLS
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let (sites, control) = tokio::join!(
+        probe::check_sites(
+            targets,
+            request.requests.max(1),
+            request.timeout_sec.max(2),
+            8
+        ),
+        probe::check_sites(&control_urls, 1, 5, 2)
+    );
+    let (percent, avg_ms) = probe::score(&sites);
+    let ok: u32 = sites.iter().map(|s| s.ok).sum();
+    let total: u32 = sites.iter().map(|s| s.total).sum();
+    let critical_ok = critical_ok(&sites);
+    let control_ok = control.iter().any(|s| s.ok > 0);
+    processes.stop_engine(engine_log).await;
+    if total > 0 && ok == total {
+        *perfect.entry(candidate.engine).or_insert(0) += 1;
+    }
+    CandidateResult {
+        strategy_id: candidate.id.clone(),
+        name: candidate.name.clone(),
+        engine: candidate.engine,
+        source: candidate.source,
+        template: candidate.template.clone(),
+        percent,
+        ok,
+        total,
+        avg_ms,
+        sites,
+        start_error: None,
+        critical_ok,
+        control_ok,
+    }
+}
+
 pub async fn run<F>(
     paths: &Paths,
     settings: &Settings,
@@ -223,7 +377,11 @@ where
     F: Fn(&AutoState) + Send + Sync,
 {
     let engine_log = paths.logs().join("engine.log");
-    let list = candidates(strategies, settings, request);
+    let mut list = ready_candidates(strategies, settings, request);
+    if request.full {
+        list.extend(generated_candidates(&request.engines, true));
+        dedup_candidates(&mut list);
+    }
     let mut state = AutoState {
         phase: "baseline".into(),
         engines: request.engines.clone(),
@@ -284,129 +442,66 @@ where
         state.current_name = candidate.name.clone();
         state.current_engine = Some(candidate.engine);
         progress(&state);
+        let result = test_candidate(
+            paths,
+            settings,
+            processes,
+            request,
+            &targets,
+            candidate,
+            &engine_log,
+            &mut perfect,
+            &mut start_failures,
+        )
+        .await;
+        state.results.push(result);
+        progress(&state);
+    }
 
-        let rendered = match render_args(paths, settings, candidate) {
-            Ok(r) => r,
-            Err(e) => {
-                state.results.push(CandidateResult {
-                    strategy_id: candidate.id.clone(),
-                    name: candidate.name.clone(),
-                    engine: candidate.engine,
-                    source: candidate.source,
-                    template: candidate.template.clone(),
-                    start_error: Some(e),
-                    ..Default::default()
-                });
-                progress(&state);
-                continue;
-            }
-        };
-        let Some(exe) = rendered.exe.clone() else {
-            state.results.push(CandidateResult {
-                strategy_id: candidate.id.clone(),
-                name: candidate.name.clone(),
-                engine: candidate.engine,
-                source: candidate.source,
-                template: candidate.template.clone(),
-                start_error: Some("Zapret не установлен — откройте «Компоненты»".into()),
-                ..Default::default()
-            });
+    // Ready-made presets are tested first. If none restores the selected
+    // targets well enough, Manka generates its own variations and tests those
+    // instead of leaving the user with a half-working bypass. This mirrors the
+    // Android app: existing strategies first, own combinations only when needed.
+    if !request.full && state.phase != "cancelled" && needs_generated(&state) {
+        let mut extra = generated_candidates(&request.engines, false);
+        extra.retain(|candidate| {
+            !list.iter().any(|tested| {
+                tested.engine == candidate.engine && tested.template == candidate.template
+            })
+        });
+        if !extra.is_empty() {
+            state.total += extra.len() as u32;
             progress(&state);
-            continue;
-        };
-
-        let started = Instant::now();
-        let start = processes
-            .start_engine(
-                &exe,
-                &rendered.args,
-                rendered.working_dir.as_deref(),
+        }
+        for candidate in &extra {
+            if cancel.load(Ordering::Relaxed) {
+                state.phase = "cancelled".into();
+                break;
+            }
+            if let Some(limit) = Some(request.stop_after_perfect).filter(|n| *n > 0) {
+                if perfect.get(&candidate.engine).copied().unwrap_or(0) >= limit {
+                    continue;
+                }
+            }
+            state.current += 1;
+            state.current_name = candidate.name.clone();
+            state.current_engine = Some(candidate.engine);
+            progress(&state);
+            let result = test_candidate(
+                paths,
+                settings,
+                processes,
+                request,
+                &targets,
+                candidate,
                 &engine_log,
+                &mut perfect,
+                &mut start_failures,
             )
             .await;
-        if let Err(e) = start {
-            state.results.push(CandidateResult {
-                strategy_id: candidate.id.clone(),
-                name: candidate.name.clone(),
-                engine: candidate.engine,
-                source: candidate.source,
-                template: candidate.template.clone(),
-                start_error: Some(e),
-                ..Default::default()
-            });
+            state.results.push(result);
             progress(&state);
-            continue;
         }
-
-        let settle = if candidate.source == Source::Store {
-            1600
-        } else {
-            800
-        };
-        tokio::time::sleep(Duration::from_millis(settle)).await;
-        let status = processes.engine_status(&engine_log).await;
-        if !status.running {
-            let detail = tail(&engine_log, 8);
-            processes.stop_engine(&engine_log).await;
-            *start_failures.entry(candidate.engine).or_insert(0) += 1;
-            state.results.push(CandidateResult {
-                strategy_id: candidate.id.clone(),
-                name: candidate.name.clone(),
-                engine: candidate.engine,
-                source: candidate.source,
-                template: candidate.template.clone(),
-                start_error: Some(if detail.is_empty() {
-                    "движок не запустился".into()
-                } else {
-                    format!("движок не запустился: {detail}")
-                }),
-                ..Default::default()
-            });
-            progress(&state);
-            continue;
-        }
-
-        // Targets and control sites are probed together: the control result
-        // tells us whether this strategy keeps normal internet alive.
-        let control_urls: Vec<String> = crate::watchdog::CONTROL_URLS
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        let (sites, control) = tokio::join!(
-            probe::check_sites(
-                &targets,
-                request.requests.max(1),
-                request.timeout_sec.max(2),
-                8
-            ),
-            probe::check_sites(&control_urls, 1, 5, 2)
-        );
-        let (percent, avg_ms) = probe::score(&sites);
-        let ok: u32 = sites.iter().map(|s| s.ok).sum();
-        let total: u32 = sites.iter().map(|s| s.total).sum();
-        let critical_ok = critical_ok(&sites);
-        let control_ok = control.iter().any(|s| s.ok > 0);
-        let _elapsed = started.elapsed().as_secs();
-        processes.stop_engine(&engine_log).await;
-        if total > 0 && ok == total {
-            *perfect.entry(candidate.engine).or_insert(0) += 1;
-        }
-        state.results.push(CandidateResult {
-            strategy_id: candidate.id.clone(),
-            name: candidate.name.clone(),
-            engine: candidate.engine,
-            source: candidate.source,
-            template: candidate.template.clone(),
-            percent,
-            ok,
-            total,
-            avg_ms,
-            sites,
-            start_error: None,
-            critical_ok,
-            control_ok,
-        });
-        progress(&state);
     }
 
     if state.phase != "cancelled" {
@@ -415,15 +510,9 @@ where
     state.current_engine = None;
     progress(&state);
 
-    // Persist successful autoselection results as reusable "auto" presets so
-    // they show up on the Strategies screen with their availability score.
-    let auto_items: Vec<(Engine, String, String, u32)> = state
-        .sorted()
-        .into_iter()
-        .filter(|r| r.percent > 0 && r.start_error.is_none())
-        .map(|r| (r.engine, r.name.clone(), r.template.clone(), r.percent))
-        .collect();
-    let _ = crate::repository::save_auto_results(paths, &auto_items);
+    // Do not create a preset for every tested candidate. The Strategies screen
+    // now keeps the existing built-in/store names; only an explicitly applied
+    // winner is saved (repository::save_auto reuses a matching preset).
 
     // history: keep every tested strategy (including failures) so the UI can
     // show the complete picture of a run.
@@ -465,6 +554,43 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generates_only_when_ready_presets_are_weak() {
+        let good = AutoState {
+            results: vec![CandidateResult {
+                percent: 92,
+                control_ok: true,
+                critical_ok: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(!needs_generated(&good));
+
+        let weak = AutoState {
+            results: vec![CandidateResult {
+                percent: 60,
+                control_ok: true,
+                critical_ok: true,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(needs_generated(&weak));
+
+        let youtube_broken = AutoState {
+            results: vec![CandidateResult {
+                percent: 95,
+                control_ok: true,
+                critical_ok: false,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(needs_generated(&youtube_broken));
+        assert!(needs_generated(&AutoState::default()));
+    }
 
     #[test]
     fn best_ignores_zero() {

@@ -363,6 +363,46 @@ pub fn render(
         }
     }
 
+    // Discord voice/STUN: the Android build adds this profile when its
+    // "Discord voice" option is on. It filters only the voice UDP ports and
+    // leaves games and ordinary UDP alone. The WinDivert port filter must
+    // include the same ports or winws never sees the packets.
+    if settings.discord_voice && strategy.engine.supports_windows() {
+        const VOICE_PORTS: &str = "19294-19344,50000-50100";
+        let voice_filter = "--filter-udp=19294-19344,50000-50100";
+        let wf_key = format!("{udp_key}=");
+        if let Some(arg) = args.iter_mut().find(|a| a.starts_with(&wf_key)) {
+            let rest = arg.strip_prefix(&wf_key).unwrap_or("");
+            let has_voice_wf = rest
+                .split(',')
+                .any(|p| p == "19294-19344" || p == "50000-50100");
+            if !has_voice_wf {
+                if rest.is_empty() {
+                    *arg = format!("{wf_key}{VOICE_PORTS}");
+                } else {
+                    *arg = format!("{wf_key}{rest},{VOICE_PORTS}");
+                }
+            }
+        } else {
+            args.insert(0, format!("{wf_key}443,{VOICE_PORTS}"));
+        }
+        if !args.iter().any(|a| a == voice_filter) {
+            args.push("--new".into());
+            args.push(voice_filter.into());
+            args.push("--filter-l7=discord,stun".into());
+            if strategy.engine == Engine::Zapret2 {
+                args.push("--payload=discord_ip_discovery,stun".into());
+                // 16 zero bytes, as in the Android profile.
+                args.push(
+                    "--lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=6".into(),
+                );
+            } else {
+                args.push("--dpi-desync=fake".into());
+                args.push("--dpi-desync-repeats=6".into());
+            }
+        }
+    }
+
     // In "list" scope an empty/missing hostlist must fail loudly. Otherwise
     // inject_hostlist silently degrades to desyncing ALL traffic except the
     // exclude list, which the user experiences as "the whole internet broke".
@@ -686,12 +726,52 @@ mod tests {
             "t",
             "--wf-tcp=80,443 --wf-udp=443 --filter-tcp=443 --lua-desync=fake",
         );
-        let settings = Settings::default();
+        let settings = Settings {
+            discord_voice: false,
+            ..Default::default()
+        };
         let r = render(&s, &settings, &paths, None, None).unwrap();
         assert!(r.args.iter().any(|a| a == "--wf-tcp-out=80,443"));
         assert!(r.args.iter().any(|a| a == "--wf-udp-out=443"));
         assert!(!r.args.iter().any(|a| a.starts_with("--wf-tcp=")));
         assert!(!r.args.iter().any(|a| a.starts_with("--wf-udp=")));
+    }
+
+    #[test]
+    fn render_adds_discord_voice_udp_profile() {
+        let (_dir, paths) = fixture();
+        let strategy = Strategy::new(
+            "voice",
+            Engine::Zapret2,
+            "voice",
+            "--wf-tcp-out=443 --wf-udp-out=443 --filter-tcp=443 --filter-l7=tls --payload=tls_client_hello --lua-desync=fake",
+        );
+        let settings = Settings {
+            bypass_scope: "all".into(),
+            block_quic: false,
+            ..Default::default()
+        };
+        assert!(settings.discord_voice);
+        let rendered = render(&strategy, &settings, &paths, None, None).unwrap();
+        assert!(rendered
+            .args
+            .iter()
+            .any(|a| a == "--wf-udp-out=443,19294-19344,50000-50100"));
+        assert!(rendered
+            .args
+            .iter()
+            .any(|a| a == "--filter-udp=19294-19344,50000-50100"));
+        assert!(rendered
+            .args
+            .iter()
+            .any(|a| a == "--filter-l7=discord,stun"));
+        assert!(rendered
+            .args
+            .iter()
+            .any(|a| a == "--payload=discord_ip_discovery,stun"));
+        assert!(rendered.args.iter().any(|a| {
+            a == "--lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=6"
+        }));
     }
 
     #[test]
@@ -703,7 +783,10 @@ mod tests {
             "t",
             "--filter-tcp=443 --dpi-desync=fake",
         );
-        let settings = Settings::default();
+        let settings = Settings {
+            discord_voice: false,
+            ..Default::default()
+        };
         let r = render(&s, &settings, &paths, None, None).unwrap();
         assert_eq!(r.args.first().map(|s| s.as_str()), Some("--wf-tcp=80,443"));
     }
