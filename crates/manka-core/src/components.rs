@@ -470,6 +470,19 @@ pub fn status(paths: &Paths) -> Vec<ComponentStatus> {
             path: paths.tgws_exe().map(|p| p.to_string_lossy().to_string()),
             note: Some("MTProto-прокси без трея, 127.0.0.1:1443".into()),
         },
+        // Cloudflare WARP is an external program with its own service and
+        // driver. Manka only detects and controls it, never bundles it.
+        ComponentStatus {
+            id: "warp".into(),
+            name: "Cloudflare WARP".into(),
+            kind: "tunnel".into(),
+            installed: crate::detect::warp_cli().is_some(),
+            version: None,
+            latest: None,
+            update_available: false,
+            path: crate::detect::warp_cli().map(|p| p.to_string_lossy().to_string()),
+            note: Some("Официальный клиент Cloudflare, отдельная установка".into()),
+        },
     ]
 }
 

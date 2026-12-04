@@ -18,6 +18,7 @@ import type {
   Strategy,
   TgwsCheck,
   PortOwner,
+  WarpStatus,
   WatchdogReport,
 } from "./types";
 
@@ -45,6 +46,10 @@ export const api = {
   tgwsStop: () => invoke("tgws_stop"),
   tgwsCheck: () => invoke<TgwsCheck>("tgws_check"),
   tgwsRegenerateSecret: () => invoke<Settings>("tgws_regenerate_secret"),
+  warpStatus: () => invoke<WarpStatus>("warp_status"),
+  warpConnect: () => invoke<WarpStatus>("warp_connect"),
+  warpDisconnect: () => invoke<WarpStatus>("warp_disconnect"),
+  warpSetMode: (mode: string) => invoke<WarpStatus>("warp_set_mode", { mode }),
   storeRefresh: () => invoke<number>("store_refresh"),
   storeItems: () => invoke<StoreItem[]>("store_items"),
   storeInstall: (storeId: string) => invoke<string>("store_install", { storeId }),

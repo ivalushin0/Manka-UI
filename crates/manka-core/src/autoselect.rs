@@ -176,6 +176,15 @@ fn ready_candidates(
                 .filter(|s| s.engine == *engine && s.source == Source::Builtin)
                 .cloned(),
         );
+        // Strategies saved by the user or kept from another network are ready-made
+        // candidates too. Android treats STORE, USER, BUILTIN and AUTO the same way:
+        // testing them does not create a new preset.
+        out.extend(
+            strategies
+                .iter()
+                .filter(|s| s.engine == *engine && matches!(s.source, Source::User | Source::Auto))
+                .cloned(),
+        );
         if request.include_store {
             let store_limit = if request.full { usize::MAX } else { 6 };
             out.extend(

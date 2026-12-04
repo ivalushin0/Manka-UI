@@ -6,7 +6,17 @@
   import { api } from "../lib/api";
   import { locale, t } from "../lib/i18n.svelte";
 
+  type Tab = "general" | "bypass" | "network" | "updates" | "system";
+  let tab = $state<Tab>("general");
   let confirmUninstall = $state(false);
+
+  const tabs = $derived<{ id: Tab; label: string; icon: string }[]>([
+    { id: "general", label: t("settings.tabGeneral"), icon: "sliders" },
+    { id: "bypass", label: t("settings.tabBypass"), icon: "shield" },
+    { id: "network", label: t("settings.tabNetwork"), icon: "globe" },
+    { id: "updates", label: t("settings.tabUpdates"), icon: "download" },
+    { id: "system", label: t("settings.tabSystem"), icon: "info" },
+  ]);
 
   const settings = $derived(store.settings);
   const repo = $derived(settings?.update_repo?.trim() ?? "");
@@ -43,30 +53,18 @@
     </div>
   </div>
 
-  <div class="card">
-    <div class="card-title"><Icon name="shield" size={18} /> {t("settings.startup")}</div>
-    <div class="grid-2">
-      <label class="field">
-        {t("settings.engine")}
-        <select
-          value={settings?.engine}
-          onchange={(e) => store.saveSettings({ engine: (e.target as HTMLSelectElement).value as "zapret2" | "zapret" })}
-        >
-          <option value="zapret2">Zapret 2 (winws2)</option>
-          <option value="zapret">Zapret 1 (winws)</option>
-        </select>
-      </label>
-      <label class="field">
-        {t("settings.fakeSni")}
-        <input
-          type="text"
-          value={settings?.fake_sni}
-          onchange={(e) => store.saveSettings({ fake_sni: (e.target as HTMLInputElement).value })}
-        />
-      </label>
-    </div>
+  <div class="settings-tabs">
+    {#each tabs as item (item.id)}
+      <button class:on={tab === item.id} onclick={() => (tab = item.id)}>
+        <Icon name={item.icon} size={15} /> {item.label}
+      </button>
+    {/each}
+  </div>
 
-    <div class="list" style="margin-top:16px">
+  {#if tab === "general"}
+  <div class="card">
+    <div class="card-title"><Icon name="sliders" size={18} /> {t("settings.startup")}</div>
+    <div class="list">
       <label class="check">
         <input
           type="checkbox"
@@ -99,6 +97,50 @@
         />
         {t("settings.debugLogs")}
       </label>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title"><Icon name="sliders" size={18} /> {t("settings.language")}</div>
+    <label class="field">
+      {t("settings.languageLabel")}
+      <select
+        value={settings?.language ?? "ru"}
+        onchange={(e) => store.saveSettings({ language: (e.target as HTMLSelectElement).value })}
+      >
+        <option value="ru">Русский</option>
+        <option value="en">English</option>
+        <option value="uk">Українська</option>
+      </select>
+    </label>
+  </div>
+  {/if}
+
+  {#if tab === "bypass"}
+  <div class="card">
+    <div class="card-title"><Icon name="shield" size={18} /> {t("settings.bypass")}</div>
+    <div class="grid-2">
+      <label class="field">
+        {t("settings.engine")}
+        <select
+          value={settings?.engine}
+          onchange={(e) => store.saveSettings({ engine: (e.target as HTMLSelectElement).value as "zapret2" | "zapret" })}
+        >
+          <option value="zapret2">Zapret 2 (winws2)</option>
+          <option value="zapret">Zapret 1 (winws)</option>
+        </select>
+      </label>
+      <label class="field">
+        {t("settings.fakeSni")}
+        <input
+          type="text"
+          value={settings?.fake_sni}
+          onchange={(e) => store.saveSettings({ fake_sni: (e.target as HTMLInputElement).value })}
+        />
+      </label>
+    </div>
+
+    <div class="list" style="margin-top:14px">
       <label class="check">
         <input
           type="checkbox"
@@ -122,21 +164,6 @@
   </div>
 
   <div class="card">
-    <div class="card-title"><Icon name="sliders" size={18} /> {t("settings.language")}</div>
-    <label class="field">
-      {t("settings.languageLabel")}
-      <select
-        value={settings?.language ?? "ru"}
-        onchange={(e) => store.saveSettings({ language: (e.target as HTMLSelectElement).value })}
-      >
-        <option value="ru">Русский</option>
-        <option value="en">English</option>
-        <option value="uk">Українська</option>
-      </select>
-    </label>
-  </div>
-
-  <div class="card">
     <div class="card-title"><Icon name="bolt" size={18} /> {t("settings.diagTargets")}</div>
     <div class="row">
       {#each store.data?.target_groups ?? [] as g (g.id)}
@@ -154,7 +181,9 @@
       ></textarea>
     </label>
   </div>
+  {/if}
 
+  {#if tab === "network"}
   <div class="card">
     <div class="card-title"><Icon name="stethoscope" size={18} /> {t("doctor.watchdog")}</div>
     <div class="small muted" style="margin-bottom:12px">
@@ -248,7 +277,9 @@
       </div>
     {/if}
   </div>
+  {/if}
 
+  {#if tab === "updates"}
   <div class="card">
     <div class="card-title"><Icon name="refresh" size={18} /> {t("settings.compUpdates")}</div>
     <div class="grid-2">
@@ -359,7 +390,9 @@
       {t("settings.updateNote")}
     </div>
   </div>
+  {/if}
 
+  {#if tab === "system"}
   <div class="card">
     <div class="card-title"><Icon name="file" size={18} /> {t("settings.data")}</div>
     <div class="kv">
@@ -402,6 +435,7 @@
       <Icon name="trash" size={15} /> {t("settings.fullUninstall")}
     </button>
   </div>
+  {/if}
 </div>
 
 {#if confirmUninstall}
@@ -430,6 +464,45 @@
 {/if}
 
 <style>
+  .settings-tabs {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    padding: 4px;
+    border: 1px solid var(--line-soft);
+    border-radius: 12px;
+    background: #0f1727;
+    width: fit-content;
+    max-width: 100%;
+  }
+
+  .settings-tabs button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    padding: 7px 12px;
+    border-radius: 9px;
+    cursor: pointer;
+    font-size: 12.5px;
+    font-weight: 600;
+    transition: 0.15s ease;
+  }
+
+  .settings-tabs button:hover {
+    color: var(--text);
+    background: rgba(124, 92, 255, 0.08);
+  }
+
+  .settings-tabs button.on {
+    color: white;
+    background: linear-gradient(135deg, rgba(124, 92, 255, 0.32), rgba(34, 211, 238, 0.12));
+    box-shadow: inset 0 0 0 1px rgba(124, 92, 255, 0.35);
+  }
+
   .danger-zone {
     border-color: rgba(239, 68, 68, 0.35);
   }

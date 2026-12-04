@@ -1,6 +1,6 @@
 //! Strategy repository: built-in, store kits, user and auto strategies.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::model::{Engine, Source, Strategy};
 use crate::paths::Paths;
@@ -146,9 +146,10 @@ fn remap_reference(value: &mut String, remap: &BTreeMap<String, String>) {
 }
 
 /// Remove autoselect leftovers that the current build would not create:
-/// copies of built-in/store presets, and unreferenced generated presets.
-/// Referenced autos (active, known-good, network profiles) stay and keep their
-/// score; their names are normalized to `Zapret 2 · fake + multisplit`.
+/// copies of built-in/store presets and duplicate generated presets. Unique
+/// autos are kept: one may be the only strategy that works on another network,
+/// and Android's autoselect treats AUTO presets as ready-made candidates too.
+/// Their names are normalized to `Zapret 2 · fake + multisplit`.
 pub fn cleanup_autos(paths: &Paths, settings: &mut Settings) -> Result<usize, String> {
     let mut users = user_strategies(paths);
     if users.is_empty() {
@@ -174,22 +175,6 @@ pub fn cleanup_autos(paths: &Paths, settings: &mut Settings) -> Result<usize, St
         }
     }
 
-    let mut referenced: BTreeSet<String> = settings.active.values().cloned().collect();
-    for id in [
-        &settings.last_known_good,
-        &settings.watchdog_prev_strategy,
-        &settings.watchdog_applied_strategy,
-    ] {
-        if !id.is_empty() {
-            referenced.insert(id.clone());
-        }
-    }
-    for profile in settings.network_profiles.values() {
-        if !profile.strategy_id.is_empty() {
-            referenced.insert(profile.strategy_id.clone());
-        }
-    }
-
     let mut keep: Vec<Strategy> = Vec::with_capacity(users.len());
     let mut remap: BTreeMap<String, String> = BTreeMap::new();
     let mut kept_auto: BTreeMap<(String, String), String> = BTreeMap::new();
@@ -210,12 +195,6 @@ pub fn cleanup_autos(paths: &Paths, settings: &mut Settings) -> Result<usize, St
         }
         if let Some(id) = kept_auto.get(&key) {
             remap.insert(s.id.clone(), id.clone());
-            removed += 1;
-            changed = true;
-            continue;
-        }
-        if !referenced.contains(&s.id) {
-            remap.insert(s.id.clone(), String::new());
             removed += 1;
             changed = true;
             continue;
@@ -336,7 +315,7 @@ mod tests {
     }
 
     #[test]
-    fn cleanup_removes_auto_copies_and_unreferenced_autos() {
+    fn cleanup_removes_auto_copies_but_keeps_unique_autos() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path());
         let builtin = crate::builtin::builtin()
@@ -370,15 +349,17 @@ mod tests {
         let mut settings = Settings::default();
         settings.active.insert("zapret2".into(), "auto-keep".into());
         let removed = cleanup_autos(&paths, &mut settings).unwrap();
-        assert_eq!(removed, 2);
+        assert_eq!(removed, 1);
         assert_eq!(
             settings.active.get("zapret2").map(String::as_str),
             Some("auto-keep")
         );
         let list = user_strategies(&paths);
-        assert_eq!(list.len(), 1);
-        assert_eq!(list[0].id, "auto-keep");
-        assert_eq!(list[0].name, "Zapret 2 · fake");
+        assert_eq!(list.len(), 2);
+        let keep = list.iter().find(|s| s.id == "auto-keep").unwrap();
+        assert_eq!(keep.name, "Zapret 2 · fake");
+        let junk = list.iter().find(|s| s.id == "auto-old-junk").unwrap();
+        assert_eq!(junk.name, "Zapret 2 · multisplit");
     }
 
     #[test]

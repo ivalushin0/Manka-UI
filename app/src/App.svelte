@@ -1,14 +1,17 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { listen } from "@tauri-apps/api/event";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { store, type Screen } from "./lib/store.svelte";
   import Icon from "./lib/Icon.svelte";
   import Wizard from "./lib/Wizard.svelte";
+  import SimpleHome from "./screens/SimpleHome.svelte";
   import Home from "./screens/Home.svelte";
   import Strategies from "./screens/Strategies.svelte";
   import Auto from "./screens/Auto.svelte";
   import Components from "./screens/Components.svelte";
   import Telegram from "./screens/Telegram.svelte";
+  import Warp from "./screens/Warp.svelte";
   import SettingsScreen from "./screens/Settings.svelte";
   import Logs from "./screens/Logs.svelte";
   import Doctor from "./screens/Doctor.svelte";
@@ -16,17 +19,29 @@
   import { api } from "./lib/api";
   import { locale, t } from "./lib/i18n.svelte";
 
-  const nav = $derived<{ id: Screen; label: string; icon: string }[]>([
-    { id: "home", label: t("nav.home"), icon: "home" },
-    { id: "strategies", label: t("nav.strategies"), icon: "layers" },
-    { id: "auto", label: t("nav.auto"), icon: "wand" },
-    { id: "components", label: t("nav.components"), icon: "package" },
-    { id: "telegram", label: t("nav.telegram"), icon: "send" },
-    { id: "doctor", label: t("nav.doctor"), icon: "stethoscope" },
-    { id: "logs", label: t("nav.logs"), icon: "terminal" },
-    { id: "settings", label: t("nav.settings"), icon: "sliders" },
-  ]);
+  const nav = $derived(
+    (
+      [
+        { id: "home", label: t("nav.home"), icon: "home" },
+      { id: "strategies", label: t("nav.strategies"), icon: "layers" },
+      { id: "auto", label: t("nav.auto"), icon: "wand" },
+      { id: "components", label: t("nav.components"), icon: "package" },
+      { id: "telegram", label: t("nav.telegram"), icon: "send" },
+      { id: "warp", label: t("nav.warp"), icon: "cloud" },
+      { id: "doctor", label: t("nav.doctor"), icon: "stethoscope" },
+      { id: "logs", label: t("nav.logs"), icon: "terminal" },
+        { id: "settings", label: t("nav.settings"), icon: "sliders" },
+      ] as { id: Screen; label: string; icon: string }[]
+    ).filter((item) => {
+      // A proxy button for an app the user does not have is only confusing.
+      if (item.id === "telegram") return store.telegramInstalled;
+      if (item.id === "warp") return store.warpInstalled;
+      return true;
+    }),
+  );
 
+  const appWindow = getCurrentWindow();
+  let maximized = $state(false);
   let relaunching = $state(false);
 
   async function relaunch() {
@@ -39,9 +54,39 @@
     }
   }
 
+  async function minimize() {
+    try {
+      await appWindow.minimize();
+    } catch {
+      /* ignore a closing window */
+    }
+  }
+
+  async function toggleMaximize() {
+    try {
+      await appWindow.toggleMaximize();
+      maximized = await appWindow.isMaximized();
+    } catch {
+      /* ignore a closing window */
+    }
+  }
+
+  async function close() {
+    try {
+      await appWindow.close();
+    } catch {
+      /* the backend may hide the window instead */
+    }
+  }
+
   onMount(() => {
     const offs: (() => void)[] = [];
     let lastFocusCheck = 0;
+
+    void appWindow.isMaximized().then((v) => (maximized = v));
+    const offResize = appWindow.onResized(() => {
+      void appWindow.isMaximized().then((v) => (maximized = v));
+    });
 
     function autoCheckConfigured() {
       const s = store.settings;
@@ -100,6 +145,7 @@
             "auto",
             "components",
             "telegram",
+            "warp",
             "doctor",
             "settings",
             "logs",
@@ -112,6 +158,7 @@
       window.clearInterval(statusTimer);
       window.clearInterval(updateTimer);
       window.removeEventListener("focus", onFocus);
+      offResize.then((off) => off());
       offs.forEach((off) => off());
     };
   });
@@ -126,92 +173,132 @@
     </div>
   </div>
 {:else}
-  <div class="app">
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-logo">M</div>
-        <div class="brand-text">
-          <div class="brand-name">Manka</div>
-          <div class="brand-sub">DPIslayer for Windows</div>
-        </div>
+  <div class="shell">
+    <div class="titlebar" role="banner" data-tauri-drag-region ondblclick={() => toggleMaximize()}>
+      <div class="title-brand" data-tauri-drag-region>
+        <span class="brand-logo sm">M</span>
+        <span class="brand-name">Manka</span>
+        <span class="brand-tag">DPI bypass</span>
       </div>
 
-      <nav class="nav">
-        {#each nav as item (item.id)}
-          <button class:active={store.screen === item.id} onclick={() => (store.screen = item.id)}>
-            <span class="icon"><Icon name={item.icon} /></span>
-            <span>{item.label}</span>
-            {#if (item.id === "settings" || item.id === "home") && store.appUpdate}
-              <span class="nav-dot" title={t("app.updateAvailable", { version: store.appUpdate.version })}></span>
-            {/if}
-          </button>
-        {/each}
-      </nav>
-
-      <div class="sidebar-foot">
-        <div class="sidebar-status" title={store.engineRunning ? t("app.bypassOn") : t("app.bypassOff")}>
-          <span class="dot" class:ok={store.engineRunning} class:warn={!store.engineRunning && store.settings?.enabled}></span>
-          <span class="text">{store.engineRunning ? t("app.bypassOn") : t("app.bypassOff")}</span>
-          <span class="mini">{t("app.bypassMini")}</span>
-        </div>
-        <div class="sidebar-status" title={store.data?.proxy.running ? t("app.proxyPort", { port: store.settings?.tgws_port ?? "" }) : t("app.proxyOff")}>
-          <span class="dot" class:ok={store.data?.proxy.running}></span>
-          <span class="text">
-            {store.data?.proxy.running ? t("app.proxyPort", { port: store.settings?.tgws_port ?? "" }) : t("app.proxyOff")}
-          </span>
-          <span class="mini">TG</span>
-        </div>
-        <div class="text">v{store.data?.version} · {store.elevated ? t("app.admin") : t("app.user")}</div>
+      <div class="title-status" data-tauri-drag-region>
+        <span class="dot" class:ok={store.engineRunning} class:warn={!store.engineRunning && store.settings?.enabled}></span>
+        <span>{store.engineRunning ? t("app.bypassOn") : t("app.bypassOff")}</span>
       </div>
-    </aside>
 
-    <main class="main">
-      {#if !store.elevated}
-        <div class="banner" style="max-width:1000px;margin:0 auto 14px">
-          <Icon name="shield" size={20} />
-          <span class="grow">{t("app.noAdmin")}</span>
-          <button class="btn small primary" onclick={relaunch} disabled={relaunching}>
-            {relaunching ? t("app.relaunching") : t("app.relaunchAdmin")}
-          </button>
-        </div>
-      {/if}
+      <div class="mode-switch" role="group" aria-label={t("mode.simple")}>
+        <button class:on={store.mode === "simple"} onclick={() => store.setMode("simple")}>
+          {t("mode.simple")}
+        </button>
+        <button class:on={store.mode === "advanced"} onclick={() => store.setMode("advanced")}>
+          {t("mode.advanced")}
+        </button>
+      </div>
 
-      {#if store.appUpdate && store.screen !== "home"}
-        <div class="banner update" style="max-width:1000px;margin:0 auto 14px">
-          <Icon name="download" size={20} />
-          <span class="grow">
-            {t("app.updateBanner")} <b>{store.appUpdate.version}</b>
-            {#if store.appUpdate.date}
-              {t("app.updateFrom", { date: new Date(store.appUpdate.date).toLocaleDateString(locale()) })}.
+      <div class="window-controls">
+        <button onclick={minimize} aria-label="Minimize" title="Minimize">
+          <Icon name="minus" size={16} />
+        </button>
+        <button
+          onclick={toggleMaximize}
+          aria-label={maximized ? "Restore" : "Maximize"}
+          title={maximized ? "Restore" : "Maximize"}
+        >
+          <Icon name={maximized ? "restore" : "maximize"} size={15} />
+        </button>
+        <button class="close" onclick={close} aria-label="Close" title="Close">
+          <Icon name="x" size={16} />
+        </button>
+      </div>
+    </div>
+
+    <div class="app-body">
+      {#if store.mode === "advanced"}
+        <aside class="sidebar">
+          <nav class="nav">
+            {#each nav as item (item.id)}
+              <button class:active={store.screen === item.id} onclick={() => (store.screen = item.id)}>
+                <span class="icon"><Icon name={item.icon} /></span>
+                <span>{item.label}</span>
+                {#if (item.id === "settings" || item.id === "home") && store.appUpdate}
+                  <span class="nav-dot" title={t("app.updateAvailable", { version: store.appUpdate.version })}></span>
+                {/if}
+              </button>
+            {/each}
+          </nav>
+
+          <div class="sidebar-foot">
+            <div class="sidebar-status" title={store.engineRunning ? t("app.bypassOn") : t("app.bypassOff")}>
+              <span class="dot" class:ok={store.engineRunning} class:warn={!store.engineRunning && store.settings?.enabled}></span>
+              <span class="text">{store.engineRunning ? t("app.bypassOn") : t("app.bypassOff")}</span>
+              <span class="mini">{t("app.bypassMini")}</span>
+            </div>
+            {#if store.telegramInstalled}
+              <div class="sidebar-status" title={store.data?.proxy.running ? t("app.proxyPort", { port: store.settings?.tgws_port ?? "" }) : t("app.proxyOff")}>
+                <span class="dot" class:ok={store.data?.proxy.running}></span>
+                <span class="text">
+                  {store.data?.proxy.running ? t("app.proxyPort", { port: store.settings?.tgws_port ?? "" }) : t("app.proxyOff")}
+                </span>
+                <span class="mini">TG</span>
+              </div>
             {/if}
-          </span>
-          <button class="btn small ghost" onclick={() => (store.screen = "settings")}>
-            {t("app.whatsNew")}
-          </button>
-          <button class="btn small primary" onclick={() => store.installAppUpdate()} disabled={store.appUpdateInstalling}>
-            {store.appUpdateInstalling ? t("app.updating") : t("app.update")}
-          </button>
-        </div>
+            <div class="text">v{store.data?.version} · {store.elevated ? t("app.admin") : t("app.user")}</div>
+          </div>
+        </aside>
       {/if}
 
-      {#if store.screen === "home"}
-        <Home />
-      {:else if store.screen === "strategies"}
-        <Strategies />
-      {:else if store.screen === "auto"}
-        <Auto />
-      {:else if store.screen === "components"}
-        <Components />
-      {:else if store.screen === "telegram"}
-        <Telegram />
-      {:else if store.screen === "doctor"}
-        <Doctor />
-      {:else if store.screen === "settings"}
-        <SettingsScreen />
-      {:else if store.screen === "logs"}
-        <Logs />
-      {/if}
-    </main>
+      <main class="main" class:simple={store.mode === "simple"}>
+        {#if !store.elevated}
+          <div class="banner" style="max-width:1000px;margin:0 auto 14px">
+            <Icon name="shield" size={20} />
+            <span class="grow">{t("app.noAdmin")}</span>
+            <button class="btn small primary" onclick={relaunch} disabled={relaunching}>
+              {relaunching ? t("app.relaunching") : t("app.relaunchAdmin")}
+            </button>
+          </div>
+        {/if}
+
+        {#if store.appUpdate && store.screen !== "home"}
+          <div class="banner update" style="max-width:1000px;margin:0 auto 14px">
+            <Icon name="download" size={20} />
+            <span class="grow">
+              {t("app.updateBanner")} <b>{store.appUpdate.version}</b>
+              {#if store.appUpdate.date}
+                {t("app.updateFrom", { date: new Date(store.appUpdate.date).toLocaleDateString(locale()) })}.
+              {/if}
+            </span>
+            <button class="btn small ghost" onclick={() => (store.screen = "settings")}>
+              {t("app.whatsNew")}
+            </button>
+            <button class="btn small primary" onclick={() => store.installAppUpdate()} disabled={store.appUpdateInstalling}>
+              {store.appUpdateInstalling ? t("app.updating") : t("app.update")}
+            </button>
+          </div>
+        {/if}
+
+        {#if store.mode === "simple"}
+          <SimpleHome />
+        {:else if store.screen === "home" || (store.screen === "telegram" && !store.telegramInstalled) || (store.screen === "warp" && !store.warpInstalled)}
+          <Home />
+        {:else if store.screen === "strategies"}
+          <Strategies />
+        {:else if store.screen === "auto"}
+          <Auto />
+        {:else if store.screen === "components"}
+          <Components />
+        {:else if store.screen === "telegram"}
+          <Telegram />
+        {:else if store.screen === "warp"}
+          <Warp />
+        {:else if store.screen === "doctor"}
+          <Doctor />
+        {:else if store.screen === "settings"}
+          <SettingsScreen />
+        {:else if store.screen === "logs"}
+          <Logs />
+        {/if}
+      </main>
+    </div>
   </div>
 {/if}
 

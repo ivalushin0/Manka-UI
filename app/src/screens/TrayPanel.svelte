@@ -125,16 +125,18 @@
       <span class="switch" class:on={store.engineRunning}><span></span></span>
     </button>
 
-    <button class="toggle" onclick={toggleTelegram} disabled={store.busy || !tgws?.installed}>
-      <span class="toggle-icon tg"><Icon name="send" size={17} /></span>
-      <span class="grow" style="min-width:0">
-        <span class="toggle-title">{t("engines.tgProxy")}</span>
-        <span class="small dim clamp">
-          {tgws?.installed ? `127.0.0.1:${settings?.tgws_port ?? 1443}` : t("tray.notInstalled")}
+    {#if store.telegramInstalled}
+      <button class="toggle" onclick={toggleTelegram} disabled={store.busy || !tgws?.installed}>
+        <span class="toggle-icon tg"><Icon name="send" size={17} /></span>
+        <span class="grow" style="min-width:0">
+          <span class="toggle-title">{t("engines.tgProxy")}</span>
+          <span class="small dim clamp">
+            {tgws?.installed ? `127.0.0.1:${settings?.tgws_port ?? 1443}` : t("tray.notInstalled")}
+          </span>
         </span>
-      </span>
-      <span class="switch" class:on={proxyOn}><span></span></span>
-    </button>
+        <span class="switch" class:on={proxyOn}><span></span></span>
+      </button>
+    {/if}
   </div>
 
   <div class="actions">

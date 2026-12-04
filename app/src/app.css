@@ -80,10 +80,137 @@ p {
   background: transparent;
 }
 
-.app {
-  display: grid;
-  grid-template-columns: 232px minmax(0, 1fr);
+.shell {
+  display: flex;
+  flex-direction: column;
   height: 100%;
+}
+
+.app-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* ---------------------------------------------------------------- titlebar */
+
+.titlebar {
+  height: 56px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--line-soft);
+  background: linear-gradient(180deg, rgba(13, 19, 31, 0.94), rgba(10, 14, 23, 0.86));
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.title-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.brand-logo.sm {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  font-size: 16px;
+  box-shadow: 0 6px 18px rgba(124, 92, 255, 0.28);
+}
+
+.brand-name {
+  font-weight: 680;
+  font-size: 14px;
+  letter-spacing: 0.15px;
+}
+
+.brand-tag {
+  color: var(--dim);
+  font-size: 10.5px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  padding-left: 2px;
+}
+
+.title-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: rgba(15, 21, 34, 0.55);
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.mode-switch {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  margin-left: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: rgba(15, 21, 34, 0.7);
+}
+
+.mode-switch button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: 0.15s ease;
+}
+
+.mode-switch button:hover {
+  color: var(--text);
+}
+
+.mode-switch button.on {
+  color: white;
+  background: linear-gradient(135deg, rgba(124, 92, 255, 0.55), rgba(91, 124, 255, 0.38));
+  box-shadow: inset 0 0 0 1px rgba(124, 92, 255, 0.45);
+}
+
+.window-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 6px;
+}
+
+.window-controls button {
+  width: 38px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: 0.14s ease;
+}
+
+.window-controls button:hover {
+  color: var(--text);
+  background: rgba(148, 163, 184, 0.12);
+}
+
+.window-controls button.close:hover {
+  color: white;
+  background: #b91c1c;
 }
 
 /* ---------------------------------------------------------------- sidebar */
@@ -91,8 +218,10 @@ p {
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  padding: 22px 16px;
+  flex: none;
+  width: 220px;
+  gap: 12px;
+  padding: 14px 12px;
   border-right: 1px solid var(--line-soft);
   background: linear-gradient(180deg, rgba(19, 27, 43, 0.86), rgba(10, 14, 23, 0.92));
   backdrop-filter: blur(12px);
@@ -217,10 +346,22 @@ p {
 /* ---------------------------------------------------------------- layout */
 
 .main {
+  flex: 1;
   min-width: 0;
   height: 100%;
   overflow: auto;
-  padding: 30px 34px 50px;
+  padding: 26px 30px 44px;
+  /* Paint the backdrop explicitly on the scroll container. Without it,
+     removing the sidebar leaves stale WebView2 pixels where the old
+     sidebar was (the body gradient alone is not repainted in that area). */
+  background:
+    radial-gradient(900px 600px at 85% -10%, rgba(124, 92, 255, 0.1), transparent 55%),
+    radial-gradient(800px 500px at -10% 110%, rgba(34, 211, 238, 0.06), transparent 55%),
+    var(--bg);
+}
+
+.main.simple {
+  padding: 22px 30px 36px;
 }
 
 .page {
@@ -852,17 +993,27 @@ input[type="checkbox"] {
 /* ---------------------------------------------------------------- responsive */
 
 @media (max-width: 900px) {
-  .app {
-    grid-template-columns: 74px minmax(0, 1fr);
+  .sidebar {
+    width: 74px;
+    padding: 14px 8px;
+    align-items: center;
   }
   .brand-text,
   .nav span,
-  .sidebar-foot .text {
+  .sidebar-foot .text,
+  .brand-tag,
+  .title-status {
     display: none;
   }
-  .sidebar {
-    padding: 18px 10px;
-    align-items: center;
+  .titlebar {
+    padding-left: 10px;
+    gap: 8px;
+  }
+  .mode-switch {
+    margin-left: auto;
+  }
+  .mode-switch button {
+    padding: 6px 9px;
   }
   .sidebar-foot {
     align-items: center;

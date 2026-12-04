@@ -250,6 +250,10 @@ export interface AppData {
   orphans: OrphanProcess[];
   /** Причина последней неудачной попытки запуска движка (null — всё ок) */
   engine_error: string | null;
+  /** Telegram Desktop найден в системе */
+  telegram_installed: boolean;
+  /** Официальный Cloudflare WARP установлен */
+  warp_installed: boolean;
 }
 
 export interface StoreItem {
@@ -298,6 +302,15 @@ export interface AutoRequest {
 export interface TgwsCheck {
   ok: boolean;
   output: string;
+}
+
+export interface WarpStatus {
+  installed: boolean;
+  connected: boolean;
+  mode: string;
+  proxy_port?: number | null;
+  version?: string | null;
+  detail?: string | null;
 }
 
 export interface LogInfo {

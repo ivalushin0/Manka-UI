@@ -50,6 +50,12 @@ pub struct AppDto {
     /// Why the engine failed to start last time (None when it runs or was
     /// never started). Shown on the Home screen next to "движок остановлен".
     pub engine_error: Option<String>,
+    /// Hide Telegram entirely when Telegram Desktop is not installed: a proxy
+    /// button for an app the user does not have is only confusing.
+    pub telegram_installed: bool,
+    /// Cloudflare WARP is optional; its card and navigation entry appear only
+    /// when the official client is installed.
+    pub warp_installed: bool,
 }
 
 fn detect_orphans(
@@ -127,6 +133,8 @@ pub async fn get_state(state: State<'_, CoreState>) -> Result<AppDto, String> {
         history,
         orphans,
         engine_error,
+        telegram_installed: manka_core::detect::telegram_installed(),
+        warp_installed: manka_core::detect::warp_cli().is_some(),
     })
 }
 

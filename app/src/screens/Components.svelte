@@ -111,13 +111,26 @@
     await store.updateComponent(id);
     componentDetail = null;
   }
+
+  function installComponent(c: ComponentStatus) {
+    if (c.id === "warp") {
+      // WARP is an external Cloudflare program with its own driver and
+      // service; Manka only detects and controls the official client.
+      void api.openUrl("https://1.1.1.1/");
+      return;
+    }
+    void store.installComponent(c.id);
+  }
 </script>
 
 {#snippet componentRow(c: ComponentStatus)}
   {@const p = progressFor(c.id)}
   <div class="list-item comp-row">
     <span class="comp-icon" class:on={c.installed}>
-      <Icon name={c.id === "tgws" ? "send" : "shield"} size={19} />
+      <Icon
+        name={c.id === "tgws" ? "send" : c.id === "warp" ? "cloud" : "shield"}
+        size={19}
+      />
     </span>
     <div class="grow" style="min-width:0">
       <div class="row" style="gap:8px;flex-wrap:wrap">
@@ -149,8 +162,12 @@
 
     <div class="row comp-actions">
       {#if !c.installed}
-        <button class="btn primary" onclick={() => store.installComponent(c.id)} disabled={store.busy || !!p}>
+        <button class="btn primary" onclick={() => installComponent(c)} disabled={store.busy || !!p}>
           <Icon name="download" size={15} /> {t("common.install")}
+        </button>
+      {:else if c.id === "warp"}
+        <button class="btn small ghost" onclick={() => api.openUrl("https://1.1.1.1/")}>
+          <Icon name="external" size={14} /> {t("warp.site")}
         </button>
       {:else if c.update_available}
         <button class="btn primary" onclick={() => store.updateComponent(c.id)} disabled={store.busy || !!p}>
@@ -332,7 +349,11 @@
       {/if}
     </div>
     <div class="row" style="justify-content:flex-end">
-      {#if !comp.installed}
+      {#if comp.id === "warp"}
+        <button class="btn" onclick={() => api.openUrl("https://1.1.1.1/")}>
+          <Icon name="external" size={15} /> {t("warp.site")}
+        </button>
+      {:else if !comp.installed}
         <button class="btn primary" onclick={() => updateComponent(comp.id)} disabled={store.busy}>
           <Icon name="download" size={15} /> {t("common.install")}
         </button>

@@ -15,6 +15,7 @@ import type {
   StoreItem,
   Strategy,
   TgwsCheck,
+  WarpStatus,
   WatchdogReport,
 } from "./types";
 
@@ -24,9 +25,20 @@ export type Screen =
   | "auto"
   | "components"
   | "telegram"
+  | "warp"
   | "doctor"
   | "settings"
   | "logs";
+
+export type UiMode = "simple" | "advanced";
+
+function savedMode(): UiMode {
+  try {
+    return localStorage.getItem("manka.uiMode") === "advanced" ? "advanced" : "simple";
+  } catch {
+    return "simple";
+  }
+}
 
 function message(e: unknown): string {
   if (typeof e === "string") return e;
@@ -37,6 +49,9 @@ function message(e: unknown): string {
 class Store {
   data = $state<AppData | null>(null);
   screen = $state<Screen>("home");
+  /** Simple is the default: a non-technical user sees component cards and
+   *  on/off switches, not strategy arguments. Advanced reveals the sidebar. */
+  mode = $state<UiMode>(savedMode());
   loading = $state(true);
   busy = $state(false);
   error = $state<string | null>(null);
@@ -56,6 +71,8 @@ class Store {
 
   tgwsCheck = $state<TgwsCheck | null>(null);
   tgwsChecking = $state(false);
+  warp = $state<WarpStatus | null>(null);
+  warpBusy = $state(false);
   portOwner = $state<PortOwner | null>(null);
 
   catalogOpen = $state(false);
@@ -99,6 +116,30 @@ class Store {
 
   get elevated(): boolean {
     return this.data?.elevated ?? false;
+  }
+
+  get telegramInstalled(): boolean {
+    return this.data?.telegram_installed ?? false;
+  }
+
+  get warpInstalled(): boolean {
+    return this.data?.warp_installed ?? false;
+  }
+
+  setMode(mode: UiMode) {
+    this.mode = mode;
+    try {
+      localStorage.setItem("manka.uiMode", mode);
+    } catch {
+      /* storage may be disabled; the current session still switches */
+    }
+    if (mode === "simple") this.screen = "home";
+  }
+
+  /** Open a component's details from the simple home. */
+  openAdvanced(screen: Screen) {
+    this.screen = screen;
+    this.setMode("advanced");
   }
 
   async init() {
@@ -196,6 +237,45 @@ class Store {
       }
       await this.refresh();
     });
+  }
+
+  async refreshWarp() {
+    if (!this.warpInstalled) {
+      this.warp = null;
+      return;
+    }
+    try {
+      this.warp = await api.warpStatus();
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  async toggleWarp() {
+    if (this.warpBusy) return;
+    this.warpBusy = true;
+    try {
+      this.warp = this.warp?.connected ? await api.warpDisconnect() : await api.warpConnect();
+      this.notify(this.warp?.connected ? t("warp.connected") : t("warp.disconnected"));
+    } catch (e) {
+      this.fail(e);
+      await this.refreshWarp();
+    } finally {
+      this.warpBusy = false;
+    }
+  }
+
+  async setWarpMode(mode: string) {
+    if (this.warpBusy) return;
+    this.warpBusy = true;
+    try {
+      this.warp = await api.warpSetMode(mode);
+      this.notify(t("warp.modeSaved"));
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      this.warpBusy = false;
+    }
   }
 
   async saveSettings(patch: Partial<Settings>) {

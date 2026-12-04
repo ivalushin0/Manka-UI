@@ -104,6 +104,25 @@
   {:else if name === "file"}
     <path d="M7 3h7l4 4v14H7V3Z" />
     <path d="M14 3v4h4" />
+  {:else if name === "cloud"}
+    <path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5 4.75 4.75 0 0 1 17.5 18H7Z" />
+  {:else if name === "globe"}
+    <circle cx="12" cy="12" r="9" />
+    <path d="M3 12h18" />
+    <path d="M12 3a15 15 0 0 1 0 18" />
+    <path d="M12 3a15 15 0 0 0 0 18" />
+  {:else if name === "minus"}
+    <path d="M5 12h14" />
+  {:else if name === "maximize"}
+    <rect x="5" y="5" width="14" height="14" rx="2" />
+  {:else if name === "restore"}
+    <rect x="8" y="8" width="11" height="11" rx="2" />
+    <path d="M5 16V6a1 1 0 0 1 1-1h10" />
+  {:else if name === "activity"}
+    <path d="M3 12h4l2.5-6 5 12 2.5-6h4" />
+  {:else if name === "gamepad"}
+    <path d="M7 7h10a5 5 0 0 1 4.6 7.1l-1 2.3a2.2 2.2 0 0 1-3.8.5L15 15H9l-1.8 1.9a2.2 2.2 0 0 1-3.8-.5l-1-2.3A5 5 0 0 1 7 7Z" />
+    <path d="M9 11v2M8 12h2M15 11h.01M17 13h.01" />
   {:else}
     <circle cx="12" cy="12" r="8" />
   {/if}

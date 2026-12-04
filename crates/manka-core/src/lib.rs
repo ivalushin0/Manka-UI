@@ -9,6 +9,7 @@ pub mod autoselect;
 pub mod builtin;
 pub mod components;
 pub mod conflicts;
+pub mod detect;
 pub mod doctor;
 pub mod history;
 pub mod http;
@@ -22,6 +23,7 @@ pub mod runner;
 pub mod settings;
 pub mod store;
 pub mod util;
+pub mod warp;
 pub mod watchdog;
 
 pub use model::{Engine, Source, Strategy};
