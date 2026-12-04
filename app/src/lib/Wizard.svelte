@@ -270,6 +270,11 @@
         {#if step === 1}
           <button class="btn ghost" onclick={() => (step = 2)}>{t("wizard.skip")}</button>
         {/if}
+        {#if step === 2 && !zapret?.installed}
+          <button class="btn ghost" onclick={() => store.finishSetup(false)} disabled={store.busy}>
+            {t("wizard.skip")}
+          </button>
+        {/if}
         <button class="btn primary" onclick={() => (step += 1)} disabled={step === 2 && !zapret?.installed}>
           {t("wizard.next")}
         </button>

@@ -107,6 +107,13 @@ together with the bypass. Domain lists decide which sites get desynchronisation,
 by some vendors — GoodbyeDPI and zapret GUIs get the same. Manka downloads them only from the
 official repositories and verifies checksums; you can also build from source and compare.
 
+**Kaspersky deletes files?** `winws2.exe` is publicly detected by Kaspersky as
+`Riskware`/`VHO:Win32.Sdum` because of the WinDivert driver, and the unsigned installer gets a
+zero reputation. Fix once: Kaspersky → Settings → Threats and Exclusions → trusted zone → add
+`C:\Program Files\Manka` and `%LOCALAPPDATA%\MankaData`; restore quarantined files and
+reinstall components. You can also report the false positive via
+[Kaspersky VirusDesk](https://virusdesk.kaspersky.com).
+
 </details>
 
 <details>
