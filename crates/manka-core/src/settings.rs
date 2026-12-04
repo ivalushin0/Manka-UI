@@ -151,6 +151,11 @@ pub struct Settings {
     pub language: String,
     pub theme: String,
     pub close_to_tray: bool,
+    /// false until the first-run wizard is finished (or skipped). While false
+    /// the main window is always shown and the wizard overlay is up. Existing
+    /// installations are auto-marked completed at startup when the engine is
+    /// already present.
+    pub setup_completed: bool,
 }
 
 impl Default for Settings {
@@ -216,6 +221,7 @@ impl Default for Settings {
             language: default_language(),
             theme: default_theme(),
             close_to_tray: true,
+            setup_completed: false,
         }
     }
 }

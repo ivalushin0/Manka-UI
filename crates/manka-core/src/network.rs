@@ -34,46 +34,20 @@ pub struct NetworkProfile {
 
 /// Current network key: `adapter|gateway|mac`.
 ///
-/// Uses PowerShell because WinAPI route enumeration would require another
-/// windows-sys feature and a lot of unsafe FFI for a value read twice a day.
-/// The helper process is started through [`util::hidden_command`], so it never
-/// flashes a console window (see AGENTS.md §6).
+/// Resolved natively through the IP Helper API (GetIpForwardTable +
+/// GetIfEntry2): this runs on every network check, and a PowerShell spawn per
+/// check was both a console-window risk (AGENTS.md §6) and a behavioural
+/// antivirus trigger.
 pub fn current_key() -> String {
-    #[cfg(not(windows))]
-    {
+    let Some((alias, gateway, mac)) = util::default_route_info() else {
+        return UNKNOWN.to_string();
+    };
+    let key = format!("{alias}|{gateway}|{mac}").trim().to_string();
+    if key.is_empty() || key == "||" {
         return UNKNOWN.to_string();
     }
-
-    #[cfg(windows)]
-    {
-        let script = concat!(
-            "$ErrorActionPreference='SilentlyContinue';",
-            "$r=Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue ",
-            "| Sort-Object RouteMetric | Select-Object -First 1;",
-            "if(-not $r){'offline';exit};",
-            "$a=Get-NetAdapter -InterfaceIndex $r.ifIndex -ErrorAction SilentlyContinue;",
-            "'{0}|{1}|{2}' -f $a.Name,$r.NextHop,$a.MacAddress"
-        );
-        let output = util::hidden_command("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                script,
-            ])
-            .output();
-        let Ok(output) = output else {
-            return UNKNOWN.to_string();
-        };
-        let key = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if key.is_empty() {
-            return UNKNOWN.to_string();
-        }
-        // Normalise casing: adapter names and MACs may vary between calls.
-        key.to_lowercase()
-    }
+    // Normalise casing: adapter names and MACs may vary between calls.
+    key.to_lowercase()
 }
 
 /// Whether a key identifies a real network. "unknown" (PowerShell failed) and

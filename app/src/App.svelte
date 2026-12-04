@@ -3,6 +3,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { store, type Screen } from "./lib/store.svelte";
   import Icon from "./lib/Icon.svelte";
+  import Wizard from "./lib/Wizard.svelte";
   import Home from "./screens/Home.svelte";
   import Strategies from "./screens/Strategies.svelte";
   import Auto from "./screens/Auto.svelte";
@@ -197,6 +198,10 @@
       {/if}
     </main>
   </div>
+{/if}
+
+{#if store.settings && !store.settings.setup_completed}
+  <Wizard />
 {/if}
 
 {#if store.error}

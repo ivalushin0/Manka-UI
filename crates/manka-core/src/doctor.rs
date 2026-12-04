@@ -73,20 +73,8 @@ impl DoctorReport {
 }
 
 /// DPI-инструменты, которые перехватывают тот же трафик и конфликтуют с Manka.
-const CONFLICTING: &[&str] = &[
-    "winws.exe",
-    "winws2.exe",
-    "ciadpi.exe",
-    "byedpi.exe",
-    "goodbyedpi.exe",
-    "goodbyedpi-0.2.3rc1.exe",
-    "spoofdpi.exe",
-    "tpws.exe",
-    "nfqws.exe",
-    "nfqws2.exe",
-    "TgWsProxy.exe",
-    "tg-ws-proxy.exe",
-];
+/// Единый список живёт в `conflicts` (там же сканер для мастера установки).
+use crate::conflicts::CONFLICTING;
 
 fn cloud_sync_path(path: &str) -> Option<&'static str> {
     let p = path.to_lowercase();
@@ -360,16 +348,9 @@ pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
             .output()
             .map(|o| o.status.success())
             .unwrap_or(false);
-        let reg = crate::util::hidden_command("reg")
-            .args([
-                "query",
-                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                "/v",
-                "Manka",
-            ])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
+        let reg =
+            crate::util::reg_get_hkcu(r"Software\Microsoft\Windows\CurrentVersion\Run", "Manka")
+                .is_some();
         if task || reg {
             r.push(
                 "autostart",

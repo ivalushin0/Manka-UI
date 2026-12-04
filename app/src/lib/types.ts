@@ -110,6 +110,18 @@ export interface Settings {
   language: string;
   theme: string;
   close_to_tray: boolean;
+  /** false — показывается мастер первоначальной настройки */
+  setup_completed: boolean;
+}
+
+/** Находка сканера окружения (чужие обходы и их остатки) */
+export interface ConflictItem {
+  id: string;
+  kind: string;
+  title: string;
+  detail: string;
+  severity: string;
+  pid: number | null;
 }
 
 export interface ProcessStatus {

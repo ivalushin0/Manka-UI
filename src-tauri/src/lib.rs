@@ -35,6 +35,11 @@ pub fn run() {
     if settings.tgws_secret.trim().is_empty() {
         settings.tgws_secret = Settings::default().tgws_secret;
     }
+    // Upgrades from pre-wizard versions already have the engine: they must
+    // never see the first-run wizard.
+    if !settings.setup_completed && paths.engine_dir().is_some() {
+        settings.setup_completed = true;
+    }
     let _ = settings.save(&paths);
 
     let state = CoreState {
@@ -73,7 +78,10 @@ pub fn run() {
                 }
             }
             build_tray(app)?;
-            let start_hidden = settings_of(&app.state::<CoreState>()).start_minimized;
+            // A fresh install must greet the user with the setup wizard, not
+            // hide in the tray: start_minimized applies only after setup.
+            let boot_settings = settings_of(&app.state::<CoreState>());
+            let start_hidden = boot_settings.start_minimized && boot_settings.setup_completed;
             if !start_hidden {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.show();
@@ -210,6 +218,9 @@ pub fn run() {
             relaunch_elevated,
             kill_orphans,
             emergency_stop,
+            full_uninstall,
+            scan_environment,
+            kill_conflicting,
             open_url,
             app_update_check,
             app_update_install,

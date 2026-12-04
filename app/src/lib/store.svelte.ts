@@ -157,6 +157,15 @@ class Store {
     });
   }
 
+  /** Full uninstall: the backend reverts everything and exits the app. */
+  async fullUninstall() {
+    try {
+      await api.fullUninstall();
+    } catch {
+      /* the app exits mid-call — that is the success path */
+    }
+  }
+
   async restoreKnownGood() {
     await this.guard(async () => {
       const saved = await api.restoreKnownGood();
@@ -164,6 +173,14 @@ class Store {
       await this.refresh();
       this.notify(t("store.knownGoodRestored"));
     });
+  }
+
+  /** First-run wizard: mark setup done and optionally start the bypass. */
+  async finishSetup(startBypass: boolean) {
+    await this.saveSettings({ setup_completed: true });
+    if (startBypass && this.elevated && !this.engineRunning) {
+      await this.togglePower();
+    }
   }
 
   async togglePower() {

@@ -66,45 +66,22 @@ fn pac_body(port: u16) -> String {
     )
 }
 
+const PAC_VALUE: &str = "AutoConfigURL";
+
 fn read_autoconfig() -> String {
-    let out = manka_core::util::hidden_command("reg")
-        .args(["query", REG_KEY, "/v", "AutoConfigURL"])
-        .output();
-    let Ok(out) = out else { return String::new() };
-    let text = String::from_utf8_lossy(&out.stdout);
-    text.lines()
-        .find(|l| l.contains("AutoConfigURL"))
-        .and_then(|l| l.split("REG_SZ").nth(1))
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default()
+    // REG_KEY without the HKCU prefix: the native helper is rooted at HKCU
+    let subkey = REG_KEY.trim_start_matches(r"HKCU\");
+    manka_core::util::reg_get_hkcu(subkey, PAC_VALUE).unwrap_or_default()
 }
 
 fn write_autoconfig(url: &str) -> Result<(), String> {
-    let out = manka_core::util::hidden_command("reg")
-        .args([
-            "add",
-            REG_KEY,
-            "/v",
-            "AutoConfigURL",
-            "/t",
-            "REG_SZ",
-            "/d",
-            url,
-            "/f",
-        ])
-        .output()
-        .map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
-    }
+    let subkey = REG_KEY.trim_start_matches(r"HKCU\");
+    manka_core::util::reg_set_hkcu_sz(subkey, PAC_VALUE, url)
 }
 
 fn delete_autoconfig() {
-    let _ = manka_core::util::hidden_command("reg")
-        .args(["delete", REG_KEY, "/v", "AutoConfigURL", "/f"])
-        .output();
+    let subkey = REG_KEY.trim_start_matches(r"HKCU\");
+    manka_core::util::reg_delete_hkcu(subkey, PAC_VALUE);
 }
 
 async fn edge_candidates() -> Vec<IpAddr> {
@@ -400,6 +377,20 @@ pub fn stop(state: &CoreState) {
         manka_core::util::append_log(
             &state.paths.logs().join("app.log"),
             "whatsapp/instagram proxy stopped",
+        );
+    }
+}
+
+/// Full-uninstall counterpart of [`stop`]: the OnceLock is empty after a
+/// restart, so compare against the shape of our URL instead of the stored one.
+/// A foreign PAC (corporate proxy, another tool) is never touched.
+pub fn revert_system_pac(state: &CoreState) {
+    let current = read_autoconfig();
+    if current.starts_with("http://127.0.0.1:") && current.ends_with("/proxy.pac") {
+        delete_autoconfig();
+        manka_core::util::append_log(
+            &state.paths.logs().join("app.log"),
+            "system PAC reverted (uninstall)",
         );
     }
 }

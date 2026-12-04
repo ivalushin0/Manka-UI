@@ -330,6 +330,18 @@ pub fn kill_stale_components(components: &Path) -> usize {
     kill_orphan_components(components, &["winws.exe", "winws2.exe", "tg-ws-proxy.exe"])
 }
 
+/// Terminate a process by pid. Used by the wizard's conflict scan after the
+/// caller has validated that the target is a known conflicting tool.
+#[cfg(windows)]
+pub fn terminate_pid(pid: u32) -> bool {
+    proc32::terminate(pid)
+}
+
+#[cfg(not(windows))]
+pub fn terminate_pid(_pid: u32) -> bool {
+    false
+}
+
 /// (pid, name, exe path) of running processes whose image name is in `names`.
 /// Used by the Doctor to find conflicting DPI tools.
 #[cfg(windows)]
@@ -349,18 +361,352 @@ pub fn find_processes(_names: &[&str]) -> Vec<(u32, String, String)> {
     Vec::new()
 }
 
-/// State of a Windows service (`sc query`), e.g. the WinDivert driver.
+/// Native Win32 helpers: services (SCM), TCP table (iphlpapi) and the HKCU
+/// registry. Everything the app needs periodically happens in-process —
+/// no console helper processes at all (AGENTS.md §6), and no hidden-PowerShell
+/// patterns for the antivirus to flag.
 #[cfg(windows)]
-pub fn service_state(name: &str) -> Option<String> {
-    let out = hidden_command("sc").args(["query", name]).output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    for line in text.lines() {
-        let line = line.trim();
-        if let Some(rest) = line.strip_prefix("STATE") {
-            return rest.split_whitespace().nth(1).map(|s| s.to_string());
+mod win32 {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, GetIfEntry2, GetIpForwardTable, MIB_IF_ROW2, MIB_IPFORWARDTABLE,
+        MIB_TCPTABLE_OWNER_PID, MIB_TCP_STATE_LISTEN, TCP_TABLE_OWNER_PID_LISTENER,
+    };
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegDeleteValueW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW,
+        RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_SZ,
+    };
+    use windows_sys::Win32::System::Services::{
+        CloseServiceHandle, ControlService, DeleteService, OpenSCManagerW, OpenServiceW,
+        QueryServiceStatusEx, SC_MANAGER_ENUMERATE_SERVICE, SC_STATUS_PROCESS_INFO,
+        SERVICE_ALL_ACCESS, SERVICE_CONTROL_STOP, SERVICE_QUERY_STATUS, SERVICE_STATUS,
+        SERVICE_STATUS_PROCESS,
+    };
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    // ---------------------------------------------------------------- services
+
+    pub fn service_state(name: &str) -> Option<String> {
+        unsafe {
+            let scm = OpenSCManagerW(
+                std::ptr::null(),
+                std::ptr::null(),
+                SC_MANAGER_ENUMERATE_SERVICE,
+            );
+            if scm.is_null() {
+                return None;
+            }
+            let svc = OpenServiceW(scm, wide(name).as_ptr(), SERVICE_QUERY_STATUS);
+            if svc.is_null() {
+                CloseServiceHandle(scm);
+                return None;
+            }
+            let mut status: SERVICE_STATUS_PROCESS = std::mem::zeroed();
+            let mut needed = 0u32;
+            let ok = QueryServiceStatusEx(
+                svc,
+                SC_STATUS_PROCESS_INFO,
+                &mut status as *mut _ as *mut u8,
+                std::mem::size_of::<SERVICE_STATUS_PROCESS>() as u32,
+                &mut needed,
+            );
+            CloseServiceHandle(svc);
+            CloseServiceHandle(scm);
+            if ok == 0 {
+                return None;
+            }
+            let text = match status.dwCurrentState {
+                1 => "STOPPED",
+                2 => "START_PENDING",
+                3 => "STOP_PENDING",
+                4 => "RUNNING",
+                7 => "PAUSED",
+                _ => "UNKNOWN",
+            };
+            Some(text.to_string())
         }
     }
-    None
+
+    /// Stop and delete a service (used by the full uninstall for WinDivert).
+    pub fn service_stop_delete(name: &str) {
+        unsafe {
+            let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SERVICE_ALL_ACCESS);
+            if scm.is_null() {
+                return;
+            }
+            let svc = OpenServiceW(scm, wide(name).as_ptr(), SERVICE_ALL_ACCESS);
+            if !svc.is_null() {
+                let mut status: SERVICE_STATUS = std::mem::zeroed();
+                let _ = ControlService(svc, SERVICE_CONTROL_STOP, &mut status);
+                let _ = DeleteService(svc);
+                CloseServiceHandle(svc);
+            }
+            CloseServiceHandle(scm);
+        }
+    }
+
+    // ---------------------------------------------------------------- TCP table
+
+    /// pid of the process listening on a TCP port (GetExtendedTcpTable).
+    pub fn tcp_listener_owner(port: u16) -> Option<u32> {
+        const AF_INET: u32 = 2;
+        unsafe {
+            let mut size = 0u32;
+            let _ = GetExtendedTcpTable(
+                std::ptr::null_mut(),
+                &mut size,
+                0,
+                AF_INET,
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            );
+            if size == 0 {
+                return None;
+            }
+            let mut buf = vec![0u8; size as usize];
+            let rc = GetExtendedTcpTable(
+                buf.as_mut_ptr() as *mut core::ffi::c_void,
+                &mut size,
+                0,
+                AF_INET,
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            );
+            if rc != 0 {
+                return None;
+            }
+            let table = &*(buf.as_ptr() as *const MIB_TCPTABLE_OWNER_PID);
+            let rows =
+                std::slice::from_raw_parts(table.table.as_ptr(), table.dwNumEntries as usize);
+            for row in rows {
+                // dwLocalPort is a network-byte-order value in the low word
+                let p = u16::from_be((row.dwLocalPort & 0xFFFF) as u16);
+                if p == port && row.dwState == MIB_TCP_STATE_LISTEN as u32 {
+                    return Some(row.dwOwningPid);
+                }
+            }
+            None
+        }
+    }
+
+    /// Default route as (adapter alias, gateway IPv4, MAC) — the network
+    /// identity used by per-network strategy memory. Replaces the PowerShell
+    /// `Get-NetRoute`/`Get-NetAdapter` call that ran on every network check.
+    pub fn default_route() -> Option<(String, String, String)> {
+        unsafe {
+            let mut size = 0u32;
+            let _ = GetIpForwardTable(std::ptr::null_mut(), &mut size, 0);
+            if size == 0 {
+                return None;
+            }
+            let mut buf = vec![0u8; size as usize];
+            if GetIpForwardTable(buf.as_mut_ptr() as *mut MIB_IPFORWARDTABLE, &mut size, 0) != 0 {
+                return None;
+            }
+            let table = &*(buf.as_ptr() as *const MIB_IPFORWARDTABLE);
+            let rows =
+                std::slice::from_raw_parts(table.table.as_ptr(), table.dwNumEntries as usize);
+            let mut best: Option<
+                &windows_sys::Win32::NetworkManagement::IpHelper::MIB_IPFORWARDROW,
+            > = None;
+            for row in rows {
+                if row.dwForwardDest != 0 || row.dwForwardMask != 0 || row.dwForwardNextHop == 0 {
+                    continue;
+                }
+                if best
+                    .map(|b| row.dwForwardMetric1 < b.dwForwardMetric1)
+                    .unwrap_or(true)
+                {
+                    best = Some(row);
+                }
+            }
+            let row = best?;
+            // dwForwardNextHop is network byte order: low byte = first octet
+            let nh = row.dwForwardNextHop;
+            let gateway = format!(
+                "{}.{}.{}.{}",
+                nh & 0xFF,
+                (nh >> 8) & 0xFF,
+                (nh >> 16) & 0xFF,
+                (nh >> 24) & 0xFF
+            );
+            let mut ifrow: MIB_IF_ROW2 = std::mem::zeroed();
+            ifrow.InterfaceIndex = row.dwForwardIfIndex;
+            if GetIfEntry2(&mut ifrow) != 0 {
+                return None;
+            }
+            let alias_len = ifrow
+                .Alias
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(ifrow.Alias.len());
+            let alias = String::from_utf16_lossy(&ifrow.Alias[..alias_len]);
+            let mac_len = (ifrow.PhysicalAddressLength as usize).min(8);
+            let mac = ifrow.PhysicalAddress[..mac_len]
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect::<Vec<_>>()
+                .join("-");
+            Some((alias, gateway, mac))
+        }
+    }
+
+    // ---------------------------------------------------------------- registry (HKCU)
+
+    pub fn reg_get(subkey: &str, value: &str) -> Option<String> {
+        unsafe {
+            let mut key: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                wide(subkey).as_ptr(),
+                0,
+                KEY_READ,
+                &mut key,
+            ) != 0
+            {
+                return None;
+            }
+            let name = wide(value);
+            let mut ty = 0u32;
+            let mut size = 0u32;
+            let rc = RegQueryValueExW(
+                key,
+                name.as_ptr(),
+                std::ptr::null(),
+                &mut ty,
+                std::ptr::null_mut(),
+                &mut size,
+            );
+            if rc != 0 || ty != REG_SZ || size == 0 {
+                RegCloseKey(key);
+                return None;
+            }
+            let mut buf = vec![0u16; (size as usize).div_ceil(2)];
+            let rc = RegQueryValueExW(
+                key,
+                name.as_ptr(),
+                std::ptr::null(),
+                &mut ty,
+                buf.as_mut_ptr() as *mut u8,
+                &mut size,
+            );
+            RegCloseKey(key);
+            if rc != 0 {
+                return None;
+            }
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            Some(String::from_utf16_lossy(&buf[..len]))
+        }
+    }
+
+    pub fn reg_set_sz(subkey: &str, value: &str, data: &str) -> Result<(), String> {
+        unsafe {
+            let mut key: HKEY = std::ptr::null_mut();
+            let rc = RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                wide(subkey).as_ptr(),
+                0,
+                KEY_SET_VALUE,
+                &mut key,
+            );
+            if rc != 0 {
+                return Err(format!("RegOpenKeyExW({subkey}): ошибка {rc}"));
+            }
+            let w = wide(data);
+            let rc = RegSetValueExW(
+                key,
+                wide(value).as_ptr(),
+                0,
+                REG_SZ,
+                w.as_ptr() as *const u8,
+                (w.len() * 2) as u32,
+            );
+            RegCloseKey(key);
+            if rc != 0 {
+                return Err(format!("RegSetValueExW({value}): ошибка {rc}"));
+            }
+            Ok(())
+        }
+    }
+
+    pub fn reg_delete(subkey: &str, value: &str) {
+        unsafe {
+            let mut key: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                wide(subkey).as_ptr(),
+                0,
+                KEY_SET_VALUE,
+                &mut key,
+            ) != 0
+            {
+                return;
+            }
+            let _ = RegDeleteValueW(key, wide(value).as_ptr());
+            RegCloseKey(key);
+        }
+    }
+
+    /// All (name, data) string values of an HKCU key (e.g. the Run key).
+    pub fn reg_enum(subkey: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        unsafe {
+            let mut key: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                wide(subkey).as_ptr(),
+                0,
+                KEY_READ,
+                &mut key,
+            ) != 0
+            {
+                return out;
+            }
+            let mut idx = 0u32;
+            loop {
+                let mut name = [0u16; 256];
+                let mut name_len = name.len() as u32;
+                let mut ty = 0u32;
+                let mut data = [0u16; 1024];
+                let mut data_len = (data.len() * 2) as u32;
+                let rc = RegEnumValueW(
+                    key,
+                    idx,
+                    name.as_mut_ptr(),
+                    &mut name_len,
+                    std::ptr::null(),
+                    &mut ty,
+                    data.as_mut_ptr() as *mut u8,
+                    &mut data_len,
+                );
+                if rc != 0 {
+                    break;
+                }
+                let name_s = String::from_utf16_lossy(&name[..name_len as usize]);
+                let data_s = if ty == REG_SZ {
+                    let len = data
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or((data_len as usize) / 2);
+                    String::from_utf16_lossy(&data[..len])
+                } else {
+                    String::new()
+                };
+                out.push((name_s, data_s));
+                idx += 1;
+            }
+            RegCloseKey(key);
+        }
+        out
+    }
+}
+
+/// State of a Windows service, e.g. the WinDivert driver. Native SCM call.
+#[cfg(windows)]
+pub fn service_state(name: &str) -> Option<String> {
+    win32::service_state(name)
 }
 
 #[cfg(not(windows))]
@@ -368,33 +714,79 @@ pub fn service_state(_name: &str) -> Option<String> {
     None
 }
 
+/// Stop and delete a Windows service (full uninstall only).
+#[cfg(windows)]
+pub fn service_stop_delete(name: &str) {
+    win32::service_stop_delete(name)
+}
+
+#[cfg(not(windows))]
+pub fn service_stop_delete(_name: &str) {}
+
 /// (pid, process name) of the process listening on `port`, if any.
 #[cfg(windows)]
 pub fn port_owner(port: u16) -> Option<(u32, String)> {
-    let out = hidden_command("netstat")
-        .args(["-ano", "-p", "tcp"])
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let needle = format!(":{port}");
-    for line in text.lines() {
-        let cols: Vec<&str> = line.split_whitespace().collect();
-        if cols.len() >= 5
-            && cols[0].eq_ignore_ascii_case("TCP")
-            && cols[1].ends_with(&needle)
-            && cols[3].eq_ignore_ascii_case("LISTENING")
-        {
-            let pid: u32 = cols[4].parse().ok()?;
-            let name = process_name(pid).unwrap_or_else(|| format!("PID {pid}"));
-            return Some((pid, name));
-        }
-    }
-    None
+    let pid = win32::tcp_listener_owner(port)?;
+    let name = process_name(pid).unwrap_or_else(|| format!("PID {pid}"));
+    Some((pid, name))
 }
 
 #[cfg(not(windows))]
 pub fn port_owner(_port: u16) -> Option<(u32, String)> {
     None
+}
+
+/// Default route as (adapter alias, gateway, MAC) for the network identity.
+#[cfg(windows)]
+pub fn default_route_info() -> Option<(String, String, String)> {
+    win32::default_route()
+}
+
+#[cfg(not(windows))]
+pub fn default_route_info() -> Option<(String, String, String)> {
+    None
+}
+
+/// Read a string value from HKCU. Native registry call.
+#[cfg(windows)]
+pub fn reg_get_hkcu(subkey: &str, value: &str) -> Option<String> {
+    win32::reg_get(subkey, value)
+}
+
+#[cfg(not(windows))]
+pub fn reg_get_hkcu(_subkey: &str, _value: &str) -> Option<String> {
+    None
+}
+
+/// Write a string value to HKCU.
+#[cfg(windows)]
+pub fn reg_set_hkcu_sz(subkey: &str, value: &str, data: &str) -> Result<(), String> {
+    win32::reg_set_sz(subkey, value, data)
+}
+
+#[cfg(not(windows))]
+pub fn reg_set_hkcu_sz(_subkey: &str, _value: &str, _data: &str) -> Result<(), String> {
+    Err("только Windows".into())
+}
+
+/// Delete a value from HKCU (best effort).
+#[cfg(windows)]
+pub fn reg_delete_hkcu(subkey: &str, value: &str) {
+    win32::reg_delete(subkey, value)
+}
+
+#[cfg(not(windows))]
+pub fn reg_delete_hkcu(_subkey: &str, _value: &str) {}
+
+/// Enumerate string values of an HKCU key.
+#[cfg(windows)]
+pub fn reg_enum_hkcu(subkey: &str) -> Vec<(String, String)> {
+    win32::reg_enum(subkey)
+}
+
+#[cfg(not(windows))]
+pub fn reg_enum_hkcu(_subkey: &str) -> Vec<(String, String)> {
+    Vec::new()
 }
 
 #[cfg(windows)]

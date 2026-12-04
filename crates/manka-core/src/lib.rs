@@ -8,6 +8,7 @@ pub mod args;
 pub mod autoselect;
 pub mod builtin;
 pub mod components;
+pub mod conflicts;
 pub mod doctor;
 pub mod history;
 pub mod http;

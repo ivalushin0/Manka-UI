@@ -1,9 +1,12 @@
 <script lang="ts">
   import Icon from "../lib/Icon.svelte";
   import Markdown from "../lib/Markdown.svelte";
+  import Modal from "../lib/Modal.svelte";
   import { store } from "../lib/store.svelte";
   import { api } from "../lib/api";
   import { locale, t } from "../lib/i18n.svelte";
+
+  let confirmUninstall = $state(false);
 
   const settings = $derived(store.settings);
   const repo = $derived(settings?.update_repo?.trim() ?? "");
@@ -378,9 +381,48 @@
       {t("settings.aboutText")}
     </div>
   </div>
+
+  <div class="card danger-zone">
+    <div class="card-title"><Icon name="trash" size={18} /> {t("settings.dangerZone")}</div>
+    <div class="small muted" style="line-height:1.6;margin-bottom:12px">
+      {t("settings.fullUninstallHint")}
+    </div>
+    <button class="btn danger" onclick={() => (confirmUninstall = true)} disabled={store.busy}>
+      <Icon name="trash" size={15} /> {t("settings.fullUninstall")}
+    </button>
+  </div>
 </div>
 
+{#if confirmUninstall}
+  <Modal
+    title={t("settings.fullUninstallTitle")}
+    subtitle={t("settings.fullUninstallSubtitle")}
+    onclose={() => (confirmUninstall = false)}
+  >
+    <div class="small muted" style="line-height:1.6">
+      {t("settings.fullUninstallText")}
+    </div>
+    <ul class="small muted" style="line-height:1.7;margin:10px 0 0;padding-left:18px">
+      <li>{t("settings.uninstallItem1")}</li>
+      <li>{t("settings.uninstallItem2")}</li>
+      <li>{t("settings.uninstallItem3")}</li>
+      <li>{t("settings.uninstallItem4")}</li>
+      <li>{t("settings.uninstallItem5")}</li>
+    </ul>
+    <div class="row" style="justify-content:flex-end;margin-top:16px">
+      <button class="btn" onclick={() => (confirmUninstall = false)}>{t("common.cancel")}</button>
+      <button class="btn danger" onclick={() => store.fullUninstall()} disabled={store.busy}>
+        <Icon name="trash" size={15} /> {t("settings.fullUninstallConfirm")}
+      </button>
+    </div>
+  </Modal>
+{/if}
+
 <style>
+  .danger-zone {
+    border-color: rgba(239, 68, 68, 0.35);
+  }
+
   .update-box {
     border: 1px solid rgba(34, 197, 94, 0.34);
     background: rgba(34, 197, 94, 0.06);

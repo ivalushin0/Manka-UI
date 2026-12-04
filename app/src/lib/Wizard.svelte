@@ -1,0 +1,309 @@
+<script lang="ts">
+  import Icon from "../lib/Icon.svelte";
+  import { store } from "../lib/store.svelte";
+  import { api } from "../lib/api";
+  import { t } from "../lib/i18n.svelte";
+  import type { ConflictItem } from "../lib/types";
+
+  const TOTAL = 4;
+  let step = $state(0);
+
+  // ---- step 1: environment scan
+  let scan = $state<ConflictItem[] | null>(null);
+  let scanning = $state(false);
+  let killing = $state<number | null>(null);
+
+  async function runScan() {
+    scanning = true;
+    try {
+      scan = await api.scanEnvironment();
+    } catch (e) {
+      store.fail(e);
+    } finally {
+      scanning = false;
+    }
+  }
+
+  async function kill(item: ConflictItem) {
+    if (!item.pid) return;
+    killing = item.pid;
+    try {
+      await api.killConflicting(item.pid);
+      store.notify(t("wizard.killed", { name: item.title }));
+      await runScan();
+    } catch (e) {
+      store.fail(e);
+    } finally {
+      killing = null;
+    }
+  }
+
+  // scan automatically when the step opens
+  let scanRequested = false;
+  $effect(() => {
+    if (step === 1 && !scanRequested) {
+      scanRequested = true;
+      void runScan();
+    }
+  });
+
+  // ---- step 2: components
+  const zapret = $derived(store.data?.components.find((c) => c.id === "zapret"));
+  const tgws = $derived(store.data?.components.find((c) => c.id === "tgws"));
+  const zapretProgress = $derived(store.progress.zapret ?? null);
+  const tgwsProgress = $derived(store.progress.tgws ?? null);
+
+  // ---- step 3: lists
+  let listsUpdated = $state(false);
+  async function updateLists() {
+    await store.updateLists();
+    listsUpdated = true;
+  }
+
+  const canFinishWithBypass = $derived(store.elevated && (zapret?.installed ?? false));
+</script>
+
+<div class="wizard-overlay">
+  <div class="wizard">
+    <div class="wizard-head">
+      <div class="brand-logo" style="width:42px;height:42px;font-size:22px;border-radius:13px">M</div>
+      <div class="grow">
+        <div style="font-weight:650;font-size:17px">{t("wizard.title")}</div>
+        <div class="small dim">{t("wizard.stepOf", { n: step + 1, total: TOTAL })}</div>
+      </div>
+      <div class="wizard-dots">
+        {#each Array.from({ length: TOTAL }, (_, i) => i) as i (i)}
+          <span class="wdot" class:on={i === step} class:done={i < step}></span>
+        {/each}
+      </div>
+    </div>
+
+    <div class="wizard-body">
+      {#if step === 0}
+        <div class="wizard-title">{t("wizard.welcomeTitle")}</div>
+        <p class="small muted" style="line-height:1.65">{t("wizard.welcomeText")}</p>
+        {#if store.elevated}
+          <div class="banner" style="border-color:rgba(34,197,94,.35);background:rgba(34,197,94,.07)">
+            <Icon name="check" size={18} />
+            <span class="grow small">{t("wizard.adminOk")}</span>
+          </div>
+        {:else}
+          <div class="banner bad">
+            <Icon name="shield" size={18} />
+            <span class="grow small">{t("wizard.adminWarning")}</span>
+          </div>
+        {/if}
+
+      {:else if step === 1}
+        <div class="wizard-title">{t("wizard.scanTitle")}</div>
+        <p class="small muted" style="line-height:1.65">{t("wizard.scanText")}</p>
+        {#if scanning}
+          <div class="small dim" style="padding:14px 0">{t("wizard.scanning")}</div>
+        {:else if scan}
+          {#if scan.length === 0}
+            <div class="banner" style="border-color:rgba(34,197,94,.35);background:rgba(34,197,94,.07)">
+              <Icon name="check" size={18} />
+              <span class="grow small">{t("wizard.scanClean")}</span>
+            </div>
+          {:else}
+            <div class="list" style="max-height:260px;overflow:auto">
+              {#each scan as item (item.id)}
+                <div class="list-item">
+                  <span class="dot" class:bad={item.severity === "fail"} class:warn={item.severity !== "fail"}></span>
+                  <div class="grow" style="min-width:0">
+                    <div class="name small">
+                      {item.title}
+                      <span class="badge muted" style="margin-left:6px">{t(`wizard.kind.${item.kind}`)}</span>
+                    </div>
+                    <div class="sub small">{item.detail}</div>
+                  </div>
+                  {#if item.pid}
+                    <button
+                      class="btn small danger"
+                      onclick={() => kill(item)}
+                      disabled={killing === item.pid || !store.elevated}
+                      title={store.elevated ? "" : t("wizard.killNeedsAdmin")}
+                    >
+                      {killing === item.pid ? "…" : t("wizard.kill")}
+                    </button>
+                  {/if}
+                </div>
+              {/each}
+            </div>
+          {/if}
+          <button class="btn small ghost" style="margin-top:10px" onclick={runScan} disabled={scanning}>
+            <Icon name="refresh" size={14} /> {t("wizard.rescan")}
+          </button>
+        {/if}
+
+      {:else if step === 2}
+        <div class="wizard-title">{t("wizard.componentsTitle")}</div>
+        <p class="small muted" style="line-height:1.65">{t("wizard.componentsText")}</p>
+
+        <div class="list">
+          <div class="list-item">
+            <span class="plate-icon"><Icon name="shield" size={17} /></span>
+            <div class="grow" style="min-width:0">
+              <div class="name small">Zapret 2 <span class="badge warn" style="margin-left:6px">{t("wizard.required")}</span></div>
+              <div class="sub small">{t("wizard.zapretDesc")}</div>
+              {#if zapretProgress}
+                <div class="progress" style="margin-top:8px"><span style="width:{zapretProgress.percent}%"></span></div>
+              {/if}
+            </div>
+            {#if zapret?.installed}
+              <span class="badge ok"><Icon name="check" size={13} /> {t("common.installed")}</span>
+            {:else}
+              <button class="btn small primary" onclick={() => store.installComponent("zapret")} disabled={store.busy || !!zapretProgress}>
+                <Icon name="download" size={14} /> {t("common.install")}
+              </button>
+            {/if}
+          </div>
+
+          <div class="list-item">
+            <span class="plate-icon"><Icon name="send" size={17} /></span>
+            <div class="grow" style="min-width:0">
+              <div class="name small">TG WS Proxy <span class="badge muted" style="margin-left:6px">{t("wizard.optional")}</span></div>
+              <div class="sub small">{t("wizard.tgwsDesc")}</div>
+              {#if tgwsProgress}
+                <div class="progress" style="margin-top:8px"><span style="width:{tgwsProgress.percent}%"></span></div>
+              {/if}
+            </div>
+            {#if tgws?.installed}
+              <span class="badge ok"><Icon name="check" size={13} /> {t("common.installed")}</span>
+            {:else}
+              <button class="btn small" onclick={() => store.installComponent("tgws")} disabled={store.busy || !!tgwsProgress}>
+                <Icon name="download" size={14} /> {t("common.install")}
+              </button>
+            {/if}
+          </div>
+        </div>
+
+      {:else}
+        <div class="wizard-title">{t("wizard.listsTitle")}</div>
+        <p class="small muted" style="line-height:1.65">{t("wizard.listsText")}</p>
+        <div class="row">
+          <button class="btn" onclick={updateLists} disabled={store.listsBusy}>
+            <Icon name="refresh" size={15} />
+            {store.listsBusy ? t("common.checking") : t("wizard.updateLists")}
+          </button>
+          {#if listsUpdated}
+            <span class="badge ok"><Icon name="check" size={13} /> OK</span>
+          {/if}
+        </div>
+        <p class="small dim" style="margin-top:10px">{t("wizard.listsSkipped")}</p>
+      {/if}
+    </div>
+
+    <div class="wizard-foot">
+      {#if step > 0}
+        <button class="btn ghost" onclick={() => (step -= 1)} disabled={store.busy}>{t("wizard.back")}</button>
+      {/if}
+      <span class="grow"></span>
+      {#if step === 0}
+        {#if !store.elevated}
+          <button class="btn" onclick={() => api.relaunchElevated()}>{t("app.relaunchAdmin")}</button>
+        {/if}
+        <button class="btn primary" onclick={() => (step = 1)}>{t("wizard.start")}</button>
+      {:else if step < TOTAL - 1}
+        {#if step === 1}
+          <button class="btn ghost" onclick={() => (step = 2)}>{t("wizard.skip")}</button>
+        {/if}
+        <button class="btn primary" onclick={() => (step += 1)} disabled={step === 2 && !zapret?.installed}>
+          {t("wizard.next")}
+        </button>
+      {:else}
+        {#if canFinishWithBypass}
+          <button class="btn primary" onclick={() => store.finishSetup(true)}>
+            <Icon name="power" size={15} /> {t("wizard.finish")}
+          </button>
+        {:else}
+          <button class="btn primary" onclick={() => store.finishSetup(false)}>{t("wizard.finishPlain")}</button>
+        {/if}
+      {/if}
+    </div>
+  </div>
+</div>
+
+<style>
+  .wizard-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    display: grid;
+    place-items: center;
+    background: rgba(5, 8, 15, 0.82);
+    backdrop-filter: blur(8px);
+  }
+
+  .wizard {
+    width: min(620px, calc(100vw - 48px));
+    max-height: calc(100vh - 60px);
+    display: flex;
+    flex-direction: column;
+    background: linear-gradient(180deg, #131b2b, #0d1420);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+  }
+
+  .wizard-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 18px 20px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+
+  .wizard-dots {
+    display: flex;
+    gap: 6px;
+  }
+
+  .wdot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--line);
+  }
+
+  .wdot.done {
+    background: var(--ok);
+  }
+
+  .wdot.on {
+    background: var(--accent);
+    box-shadow: 0 0 8px rgba(124, 92, 255, 0.8);
+  }
+
+  .wizard-body {
+    padding: 20px;
+    overflow: auto;
+  }
+
+  .wizard-title {
+    font-weight: 650;
+    font-size: 16px;
+    margin-bottom: 8px;
+  }
+
+  .wizard-foot {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 16px 20px;
+    border-top: 1px solid var(--line-soft);
+  }
+
+  .plate-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 11px;
+    display: grid;
+    place-items: center;
+    flex: none;
+    color: var(--accent-2);
+    background: rgba(34, 211, 238, 0.1);
+    border: 1px solid rgba(34, 211, 238, 0.22);
+  }
+</style>

@@ -120,6 +120,9 @@ pub fn open_logs_dir(state: State<'_, CoreState>) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// HKCU Run key without the prefix: the native helper is rooted at HKCU.
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
 #[tauri::command]
 pub fn set_autostart(state: State<'_, CoreState>, enabled: bool) -> Result<(), String> {
     apply_autostart(state.inner(), enabled)
@@ -179,29 +182,15 @@ Register-ScheduledTask -TaskName 'Manka' -Action $action -Trigger $trigger -Sett
                 .status();
             let task_ok = task.map(|s| s.success()).unwrap_or(false);
             if !task_ok {
-                let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-                let reg = manka_core::util::hidden_command("reg")
-                    .args(["add", key, "/v", "Manka", "/t", "REG_SZ", "/d", &exe, "/f"])
-                    .status()
-                    .map_err(|e| e.to_string())?;
-                if !reg.success() {
-                    return Err("Не удалось создать автозапуск".into());
-                }
+                // Run key via the native registry API — no console helper.
+                manka_core::util::reg_set_hkcu_sz(RUN_KEY, "Manka", &exe)?;
             }
         }
     } else {
         let _ = manka_core::util::hidden_command("schtasks")
             .args(["/Delete", "/TN", "Manka", "/F"])
             .status();
-        let _ = manka_core::util::hidden_command("reg")
-            .args([
-                "delete",
-                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
-                "/v",
-                "Manka",
-                "/f",
-            ])
-            .status();
+        manka_core::util::reg_delete_hkcu(RUN_KEY, "Manka");
     }
     let mut settings = settings_of(state);
     settings.autostart = enabled;
@@ -245,6 +234,118 @@ pub async fn emergency_stop(
     } else {
         "Всё остановлено".to_string()
     })
+}
+
+/// Remove Manka without a trace and launch the system uninstaller:
+/// processes → autostart (task + Run key) → system PAC → WinDivert driver →
+/// the whole data directory (components, lists, settings, logs) → NSIS
+/// uninstaller for the program files. Every system change Manka ever made is
+/// reverted to the pre-install state.
+#[tauri::command]
+pub async fn full_uninstall(
+    app: tauri::AppHandle,
+    state: State<'_, CoreState>,
+) -> Result<(), String> {
+    app_log(&state, "full uninstall requested");
+
+    // 1. stop engine/proxy and kill leftovers
+    crate::engine::stop_everything(&state).await;
+    if manka_core::util::is_elevated() {
+        manka_core::util::kill_stale_components(&state.paths.components());
+    }
+
+    // 2. autostart: scheduled task + Run key (apply_autostart removes both)
+    let _ = apply_autostart(&state, false);
+
+    // 3. system proxy (WhatsApp PAC) — only if it is ours
+    crate::whatsapp_media::revert_system_pac(&state);
+
+    // 4. WinDivert driver: winws registers it on demand; stop and delete the
+    // service entries so no kernel driver remains after uninstall (native SCM)
+    if manka_core::util::is_elevated() {
+        for svc in ["windivert", "windivert2"] {
+            manka_core::util::service_stop_delete(svc);
+        }
+    }
+
+    // 5. the whole data directory (components, lists, settings, logs) plus the
+    // pre-0.4 legacy location. Errors are ignored: a locked log must not
+    // abort the uninstall.
+    let root = state.paths.root().to_path_buf();
+    let legacy = root
+        .parent()
+        .map(|p| p.join("Manka"))
+        .filter(|p| p != &root);
+    let _ = std::fs::remove_dir_all(&root);
+    if let Some(legacy) = legacy {
+        let _ = std::fs::remove_dir_all(legacy);
+    }
+
+    // 6. system uninstaller removes the program files and shortcuts
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if let Some(uninstaller) = find_uninstaller(dir) {
+                let _ = std::process::Command::new(uninstaller).spawn();
+            }
+        }
+    }
+    app.exit(0);
+    #[allow(unreachable_code)]
+    Ok(())
+}
+
+/// The NSIS uninstaller name varies between Tauri versions; find it by glob.
+fn find_uninstaller(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    entries.flatten().map(|e| e.path()).find(|p| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.to_lowercase().starts_with("uninstall") && n.ends_with(".exe"))
+            .unwrap_or(false)
+    })
+}
+
+// ---------------------------------------------------------------- environment scan (wizard)
+
+/// Scan for other DPI tools and leftovers that would fight Manka. Read-only;
+/// the wizard offers per-item actions based on the result.
+#[tauri::command]
+pub async fn scan_environment(
+    state: State<'_, CoreState>,
+) -> Result<Vec<manka_core::conflicts::ConflictItem>, String> {
+    let paths = state.paths.clone();
+    let settings = settings_of(&state);
+    let engine_running = state.processes.engine_running().await;
+    tokio::task::spawn_blocking(move || {
+        manka_core::conflicts::scan(&paths, &settings, engine_running)
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Kill a conflicting process found by the scan. Input is validated against
+/// the known-tools list and must not be one of Manka's own components.
+#[tauri::command]
+pub fn kill_conflicting(state: State<'_, CoreState>, pid: u32) -> Result<(), String> {
+    if !manka_core::util::is_elevated() {
+        return Err("Нужны права администратора, чтобы завершить процесс".into());
+    }
+    let target = manka_core::util::find_processes(manka_core::conflicts::CONFLICTING)
+        .into_iter()
+        .find(|(p, _, _)| *p == pid)
+        .ok_or_else(|| "Процесс не найден — возможно, он уже завершён".to_string())?;
+    let root = state.paths.components().to_string_lossy().to_lowercase();
+    if !target.2.is_empty() && target.2.to_lowercase().starts_with(&root) {
+        return Err("Это процесс самой Manka — им управляет главное окно".into());
+    }
+    if !manka_core::util::terminate_pid(pid) {
+        return Err(format!("Не удалось завершить {} (PID {pid})", target.1));
+    }
+    app_log(
+        &state,
+        &format!("killed conflicting process {} (PID {pid})", target.1),
+    );
+    Ok(())
 }
 
 // ---------------------------------------------------------------- P2: lists / doctor / watchdog

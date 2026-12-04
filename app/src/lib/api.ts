@@ -63,6 +63,7 @@ export const api = {
   relaunchElevated: () => invoke("relaunch_elevated"),
   killOrphans: () => invoke<number>("kill_orphans"),
   emergencyStop: () => invoke<string>("emergency_stop"),
+  fullUninstall: () => invoke("full_uninstall"),
   openUrl: (url: string) => invoke("open_url", { url }),
   appUpdateCheck: () => invoke<AppUpdateInfo | null>("app_update_check"),
   appUpdateInstall: () => invoke("app_update_install"),
