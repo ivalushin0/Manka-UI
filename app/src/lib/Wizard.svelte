@@ -48,6 +48,9 @@
   });
 
   // ---- step 2: components
+  // Everything (program, data, components) lives in one install folder:
+  // the trusted-zone path is data_dir without the trailing `\data`.
+  const installDir = $derived((store.data?.data_dir ?? "").replace(/[\\/]data$/, ""));
   const zapret = $derived(store.data?.components.find((c) => c.id === "zapret"));
   const tgws = $derived(store.data?.components.find((c) => c.id === "tgws"));
   const zapretProgress = $derived(store.progress.zapret ?? null);
@@ -134,7 +137,7 @@
               <span class="grow small">
                 <b>{t("wizard.avTitle", { name: scan.antivirus })}</b>
                 <div style="margin-top:4px;line-height:1.5">{t("wizard.avText")}</div>
-                <div class="mono small" style="margin-top:6px;opacity:0.85">{t("wizard.avPaths")}</div>
+                <div class="mono small" style="margin-top:6px;opacity:0.85">{t("wizard.avPaths", { path: installDir })}</div>
               </span>
               <button class="btn small" onclick={() => api.openAntivirus().catch((e) => store.fail(e))}>
                 {t("wizard.avOpen")}

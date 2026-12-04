@@ -3,7 +3,8 @@
 Все файлы — UTF-8 JSON. Записи атомарные: временный файл рядом с целевым, затем
 `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` — крах посреди
 записи не оставляет ни обрезанный, ни пропавший файл.
-Корень данных — `%LOCALAPPDATA%\MankaData` (переопределяется `MANKA_DATA_DIR`).
+Корень данных — `<папка установки>\data` (по умолчанию `C:\Program Files\Manka\data`;
+переопределяется `MANKA_DATA_DIR`). Всё приложение и его данные живут в одной папке.
 Повреждённый `settings.json` не затирается молча: копия сохраняется рядом как
 `settings.corrupt-ГГГГММДД-ЧЧММСС.json`, событие пишется в `logs\app.log`.
 

@@ -1,6 +1,7 @@
 # Списки обхода
 
-Manka использует два текстовых списка в `%LOCALAPPDATA%\MankaData\lists`:
+Manka использует два текстовых списка в `<папка установки>\data\lists`
+(по умолчанию `C:\Program Files\Manka\data\lists`):
 
 ## `manka-hostlist.txt` — что требует обхода
 

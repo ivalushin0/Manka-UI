@@ -34,6 +34,24 @@ pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+/// Can the app create files in `dir`? Release builds keep all data inside the
+/// install folder (Program Files), which needs administrator rights — the
+/// shell uses this check to relaunch through UAC instead of silently failing
+/// to save settings and install components.
+pub fn dir_writable(dir: &Path) -> bool {
+    if fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(".manka-write-probe");
+    match fs::write(&probe, b"1") {
+        Ok(_) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 /// Atomically write a file: write to a sibling temp file, then replace the
 /// destination in one system call. On Windows this uses
 /// `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`, so a
@@ -429,6 +447,24 @@ mod win32 {
         }
     }
 
+    /// Stop a service (best effort). `winws` recreates WinDivert on demand,
+    /// so stopping never breaks anything permanently.
+    pub fn service_stop(name: &str) {
+        unsafe {
+            let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SERVICE_ALL_ACCESS);
+            if scm.is_null() {
+                return;
+            }
+            let svc = OpenServiceW(scm, wide(name).as_ptr(), SERVICE_ALL_ACCESS);
+            if !svc.is_null() {
+                let mut status: SERVICE_STATUS = std::mem::zeroed();
+                let _ = ControlService(svc, SERVICE_CONTROL_STOP, &mut status);
+                CloseServiceHandle(svc);
+            }
+            CloseServiceHandle(scm);
+        }
+    }
+
     /// Stop and delete a service (used by the full uninstall for WinDivert).
     pub fn service_stop_delete(name: &str) {
         unsafe {
@@ -722,6 +758,28 @@ pub fn service_stop_delete(name: &str) {
 
 #[cfg(not(windows))]
 pub fn service_stop_delete(_name: &str) {}
+
+/// Stop a Windows service (best effort).
+#[cfg(windows)]
+pub fn service_stop(name: &str) {
+    win32::service_stop(name)
+}
+
+#[cfg(not(windows))]
+pub fn service_stop(_name: &str) {}
+
+/// Stop both known WinDivert driver variants. Called right before replacing
+/// component files: a loaded driver keeps its own `.sys` locked (os error 32),
+/// and `winws` recreates the service on the next start anyway.
+#[cfg(windows)]
+pub fn stop_windivert_driver() {
+    for svc in ["windivert", "windivert2"] {
+        win32::service_stop(svc);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn stop_windivert_driver() {}
 
 /// (pid, process name) of the process listening on `port`, if any.
 #[cfg(windows)]

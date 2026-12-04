@@ -73,8 +73,9 @@ The app implements no network trickery itself: it orchestrates the official engi
 3. Press the **power button** on the home screen. If the strategy does not fit your network,
    open **Auto-selection** and press "Start".
 
-The installer puts the app in `%LOCALAPPDATA%\Manka` and keeps data separately in
-`%LOCALAPPDATA%\MankaData`. Uninstalling the app does not touch profiles, kits or components.
+The installer puts everything into the folder chosen during installation (default
+`C:\Program Files\Manka`): the app itself and a `data` folder next to it with components,
+lists, settings and logs. Nothing is scattered across the user profile.
 
 ## How it works
 
@@ -110,8 +111,8 @@ official repositories and verifies checksums; you can also build from source and
 **Kaspersky deletes files?** `winws2.exe` is publicly detected by Kaspersky as
 `Riskware`/`VHO:Win32.Sdum` because of the WinDivert driver, and the unsigned installer gets a
 zero reputation. Fix once: Kaspersky → Settings → Threats and Exclusions → trusted zone → add
-`C:\Program Files\Manka` and `%LOCALAPPDATA%\MankaData`; restore quarantined files and
-reinstall components. You can also report the false positive via
+`C:\Program Files\Manka` (the app and all its data live there — one folder is enough); restore
+quarantined files and reinstall components. You can also report the false positive via
 [Kaspersky VirusDesk](https://virusdesk.kaspersky.com).
 
 </details>
@@ -119,9 +120,11 @@ reinstall components. You can also report the false positive via
 <details>
 <summary><b>Data location</b></summary>
 
-`%LOCALAPPDATA%\MankaData` (override with `MANKA_DATA_DIR`): settings, presets, components,
-kits, lists, logs, auto-selection history, store snapshot. Copy the whole folder to move to
-another PC. See [docs/DATA.md](docs/DATA.md) for file formats.
+`<install folder>\data` (default `C:\Program Files\Manka\data`; override with
+`MANKA_DATA_DIR`): settings, presets, components, kits, lists, logs, auto-selection history,
+store snapshot. Data from the old `%LOCALAPPDATA%\MankaData` is migrated automatically on the
+first launch. Copy the whole folder to move to another PC. See
+[docs/DATA.md](docs/DATA.md) for file formats.
 
 </details>
 

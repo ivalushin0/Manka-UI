@@ -92,6 +92,21 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 let state = handle.state::<CoreState>();
                 let boot = settings_of(&state);
+                // Data lives inside the install folder (Program Files):
+                // writing there needs administrator rights. An unelevated
+                // start would fail to save settings and install components —
+                // relaunch through UAC right away.
+                if !manka_core::util::dir_writable(state.paths.root()) {
+                    if !manka_core::util::is_elevated() {
+                        app_log(&state, "install folder is not writable: relaunching with UAC");
+                        let _ = crate::commands::relaunch_elevated_impl(&state).await;
+                        return;
+                    }
+                    app_log(
+                        &state,
+                        "data directory is not writable even when elevated — check folder permissions",
+                    );
+                }
                 // WinDivert cannot attach without administrator rights. A
                 // non-elevated start used to log "autostart skipped" and leave
                 // the user with no bypass; relaunch through UAC instead.

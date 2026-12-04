@@ -37,6 +37,49 @@ fn zip_entry_name(name: &str) -> Option<PathBuf> {
     Some(out)
 }
 
+/// Create a file, retrying briefly on sharing violations. A loaded WinDivert
+/// driver keeps its own .sys locked; an antivirus may scan a fresh .exe. A
+/// short retry rides out the transient cases, and a still-locked file gets a
+/// human-readable message instead of a raw `os error 32`.
+fn create_file_locked_aware(path: &Path) -> Result<File, String> {
+    let mut last: Option<std::io::Error> = None;
+    for _ in 0..3 {
+        match File::create(path) {
+            Ok(f) => return Ok(f),
+            Err(e) => {
+                last = Some(e);
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+        }
+    }
+    let e = last.expect("at least one attempt");
+    let code = e.raw_os_error().unwrap_or(0);
+    Err(if matches!(code, 5 | 32 | 33) {
+        format!(
+            "Файл {} занят другим процессом (обход ещё работает или драйвер WinDivert загружен). \
+             Остановите обход и повторите установку; если файл держит зависший драйвер — перезагрузите ПК.",
+            path.display()
+        )
+    } else {
+        format!("не удалось записать {}: {e}", path.display())
+    })
+}
+
+/// Target directory for a component version. If a previous copy cannot be
+/// removed (locked files left by a crashed engine or a stuck WinDivert
+/// driver), a fresh sibling directory is used instead of writing into the
+/// locked one and failing mid-extraction.
+fn prepare_dest_dir(base: &Path, name: &str) -> PathBuf {
+    let mut dest = base.join(name);
+    if dest.exists() {
+        let _ = fs::remove_dir_all(&dest);
+        if dest.exists() {
+            dest = base.join(format!("{name}-r{}", crate::util::now_ms() / 1000));
+        }
+    }
+    dest
+}
+
 pub(crate) fn extract_zip(
     zip_path: &Path,
     dest: &Path,
@@ -72,7 +115,7 @@ pub(crate) fn extract_zip(
         if let Some(parent) = out.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let mut f = File::create(&out).map_err(|e| e.to_string())?;
+        let mut f = create_file_locked_aware(&out)?;
         let mut buf = [0u8; 64 * 1024];
         loop {
             let n = entry.read(&mut buf).map_err(|e| e.to_string())?;
@@ -189,20 +232,22 @@ pub async fn install_zapret(
         percent: 100,
     });
     let prefix = find_prefix(&zip_path, "zapret-winws/")?;
-    let dest = paths.component("zapret").join(&version);
-    if dest.exists() {
-        let _ = fs::remove_dir_all(&dest);
-    }
+    let dest = prepare_dest_dir(&paths.component("zapret"), &version);
     extract_zip(&zip_path, &dest, Some(&prefix))?;
     let exe = dest.join("winws2.exe");
     if !exe.exists() {
         return Err("в архиве не найден winws2.exe".into());
     }
+    let dir_name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&version)
+        .to_string();
     paths::write_current_full(
         paths,
         "zapret",
         &version,
-        &version,
+        &dir_name,
         Some(archive_sha),
         Some((&exe, &dest)),
     )
@@ -211,7 +256,7 @@ pub async fn install_zapret(
     // keep the current and the previous version only
     cleanup_versions(
         &paths.component("zapret"),
-        &version,
+        &dir_name,
         paths::read_current(paths, "zapret").and_then(|c| c.previous),
     );
 
@@ -372,24 +417,26 @@ pub async fn install_tgws(
         total: 0,
         percent: 100,
     });
-    let dest = paths.component("tgws").join(&release.tag);
-    if dest.exists() {
-        let _ = fs::remove_dir_all(&dest);
-    }
+    let dest = prepare_dest_dir(&paths.component("tgws"), &release.tag);
     extract_zip(&zip_path, &dest, None)?;
     let exe = find_exe_in(&dest).ok_or("В архиве не найден tg-ws-proxy.exe")?;
+    let dir_name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&release.tag)
+        .to_string();
     paths::write_current_full(
         paths,
         "tgws",
         &release.tag,
-        &release.tag,
+        &dir_name,
         Some(archive_sha),
         Some((&exe, &dest)),
     )
     .map_err(|e| e.to_string())?;
     cleanup_versions(
         &paths.component("tgws"),
-        &release.tag,
+        &dir_name,
         paths::read_current(paths, "tgws").and_then(|c| c.previous),
     );
     let _ = fs::remove_file(&zip_path);

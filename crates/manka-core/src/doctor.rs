@@ -289,17 +289,22 @@ pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
     // 5. драйвер WinDivert
     match util::service_state("windivert").or_else(|| util::service_state("windivert2")) {
         Some(state) => {
-            let status = if state.eq_ignore_ascii_case("RUNNING") {
-                "ok"
-            } else {
-                "warn"
+            // A driver running while no winws exists is stuck: it keeps its
+            // .sys locked (component reinstall fails with os error 32) and
+            // blocks a fresh engine start. Only a reboot releases it.
+            let busy = util::find_processes(&["winws.exe", "winws2.exe"])
+                .into_iter()
+                .any(|(_, _, p)| !p.is_empty());
+            let (status, detail) = match state.as_str() {
+                "RUNNING" if busy => ("ok", format!("состояние: {state}")),
+                "RUNNING" => (
+                    "warn",
+                    "драйвер запущен, но обход не работает — похоже, завис после сбоя; перезагрузите ПК"
+                        .to_string(),
+                ),
+                other => ("warn", format!("состояние: {other}")),
             };
-            r.push(
-                "windivert",
-                "Драйвер WinDivert",
-                status,
-                format!("состояние: {state}"),
-            );
+            r.push("windivert", "Драйвер WinDivert", status, detail);
         }
         None => r.push(
             "windivert",

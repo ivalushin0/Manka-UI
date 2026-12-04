@@ -4,8 +4,13 @@ use std::path::{Path, PathBuf};
 
 /// Where Manka keeps everything.
 ///
-/// Default: `%LOCALAPPDATA%\Manka`. `MANKA_DATA_DIR` overrides it (portable
-/// mode / tests). The Windows service will use `%ProgramData%\Manka`.
+/// Release builds keep **all** data next to the program: `<install folder>\data`
+/// (components, lists, settings, logs). Nothing is scattered across the user
+/// profile — the folder chosen during installation is the single place where
+/// Manka lives, and uninstalling it removes everything.
+///
+/// Dev builds (`cargo run`) keep `%LOCALAPPDATA%\MankaData` so they never
+/// write into `target/`. `MANKA_DATA_DIR` overrides both (portable mode/tests).
 #[derive(Clone, Debug)]
 pub struct Paths {
     root: PathBuf,
@@ -25,11 +30,24 @@ impl Paths {
         let base = std::env::var("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("."));
+
+        #[cfg(not(debug_assertions))]
+        let root = {
+            let install_dir = std::env::current_exe()
+                .ok()
+                .and_then(|exe| exe.parent().map(|p| p.to_path_buf()))
+                .unwrap_or_else(|| base.join("Manka"));
+            install_dir.join("data")
+        };
+        #[cfg(debug_assertions)]
         let root = base.join("MankaData");
-        // Older builds stored data in `%LOCALAPPDATA%\Manka`, which is also
-        // the NSIS per-user install directory. Move user data out of it so an
-        // uninstall never deletes components or profiles.
-        migrate_legacy_data(&base.join("Manka"), &root);
+
+        // One-time migration of the old layouts: 0.4.x kept data in
+        // `%LOCALAPPDATA%\MankaData`, pre-0.4 in `%LOCALAPPDATA%\Manka`.
+        // Release builds move it into the install folder; dev builds keep
+        // the current per-user location (the second call is then a no-op).
+        migrate_into(&base.join("MankaData"), &root);
+        migrate_into(&base.join("Manka"), &root);
         Self::new(root)
     }
 
@@ -221,34 +239,93 @@ pub fn read_current(paths: &Paths, id: &str) -> Option<ComponentCurrent> {
     crate::util::read_json(&paths.current_file(id))
 }
 
-/// One-time move of the pre-1.0 layout (`%LOCALAPPDATA%\Manka`) to
-/// `%LOCALAPPDATA%\MankaData`.
-fn migrate_legacy_data(legacy: &Path, root: &Path) {
-    if root.exists() || !legacy.join("settings.json").exists() {
+/// Move the contents of an old data directory into the new one. Files are
+/// renamed when both live on the same volume (instant even for hundreds of
+/// megabytes of components) and copied otherwise. An existing new location
+/// wins: migration never overwrites newer data.
+fn migrate_into(old: &Path, new: &Path) {
+    if old == new || !old.is_dir() || new.join("settings.json").exists() {
         return;
     }
-    if fs::create_dir_all(root).is_err() {
+    if fs::create_dir_all(new).is_err() {
         return;
     }
-    for name in [
-        "settings.json",
-        "presets.json",
-        "components",
-        "kits",
-        "lists",
-        "logs",
-        "results",
-        "store-index",
-        "tmp",
-    ] {
-        let src = legacy.join(name);
-        if !src.exists() {
-            continue;
-        }
-        let dst = root.join(name);
+    let Ok(entries) = fs::read_dir(old) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let src = entry.path();
+        let dst = new.join(entry.file_name());
         if dst.exists() {
             continue;
         }
-        let _ = fs::rename(&src, &dst);
+        if fs::rename(&src, &dst).is_ok() {
+            continue;
+        }
+        // different volume — copy then drop the source
+        if copy_dir(&src, &dst).is_ok() {
+            if src.is_dir() {
+                let _ = fs::remove_dir_all(&src);
+            } else {
+                let _ = fs::remove_file(&src);
+            }
+        }
+    }
+    // remove the old directory if everything moved out
+    let _ = fs::remove_dir_all(old);
+}
+
+fn copy_dir(src: &Path, dst: &Path) -> io::Result<()> {
+    if src.is_dir() {
+        fs::create_dir_all(dst)?;
+        for entry in fs::read_dir(src)? {
+            let entry = entry?;
+            copy_dir(&entry.path(), &dst.join(entry.file_name()))?;
+        }
+    } else {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(src, dst)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrate_moves_old_layout_into_new_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old");
+        let new = dir.path().join("new");
+        fs::create_dir_all(old.join("components")).unwrap();
+        fs::write(old.join("settings.json"), b"{}").unwrap();
+        fs::write(old.join("components").join("x.txt"), b"x").unwrap();
+
+        migrate_into(&old, &new);
+
+        assert!(new.join("settings.json").exists());
+        assert!(new.join("components").join("x.txt").exists());
+        assert!(
+            !old.exists(),
+            "old directory must be removed after migration"
+        );
+    }
+
+    #[test]
+    fn migrate_does_not_overwrite_existing_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old");
+        let new = dir.path().join("new");
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        fs::write(old.join("settings.json"), b"old").unwrap();
+        fs::write(new.join("settings.json"), b"new").unwrap();
+
+        migrate_into(&old, &new);
+
+        assert_eq!(fs::read(new.join("settings.json")).unwrap(), b"new");
     }
 }

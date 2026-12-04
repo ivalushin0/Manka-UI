@@ -458,8 +458,8 @@ const ru = {
   "wizard.kind.files": "файлы",
   "wizard.avTitle": "Обнаружен {name}",
   "wizard.avText":
-    "Kaspersky удаляет winws2.exe и драйвер WinDivert — а после «лечения» папки может снести всё приложение. До установки компонентов добавьте эти папки в «Доверенную зону» (Настройки → Угрозы и исключения):",
-  "wizard.avPaths": "C:\\Program Files\\Manka  ·  %LOCALAPPDATA%\\MankaData",
+    "Kaspersky удаляет winws2.exe и драйвер WinDivert — а после «лечения» папки может снести всё приложение. До установки компонентов добавьте папку установки в «Доверенную зону» (Настройки → Угрозы и исключения):",
+  "wizard.avPaths": "{path} — здесь программа, данные и компоненты. Добавьте эту папку целиком",
   "wizard.avOpen": "Открыть Kaspersky",
   "wizard.componentsTitle": "Компоненты",
   "wizard.componentsText": "Скачиваются только официальные сборки с GitHub, каждая проверяется по SHA256.",
@@ -941,8 +941,8 @@ const en: Record<Key, string> = {
   "wizard.kind.files": "files",
   "wizard.avTitle": "{name} detected",
   "wizard.avText":
-    "Kaspersky deletes winws2.exe and the WinDivert driver — after “disinfecting” the folder it may remove the whole app. Before installing components, add these folders to the trusted zone (Settings → Threats and Exclusions):",
-  "wizard.avPaths": "C:\\Program Files\\Manka  ·  %LOCALAPPDATA%\\MankaData",
+    "Kaspersky deletes winws2.exe and the WinDivert driver — after “disinfecting” the folder it may remove the whole app. Before installing components, add the install folder to the trusted zone (Settings → Threats and Exclusions):",
+  "wizard.avPaths": "{path} — the program, data and components live here. Add this whole folder",
   "wizard.avOpen": "Open Kaspersky",
   "wizard.componentsTitle": "Components",
   "wizard.componentsText": "Only official GitHub builds are downloaded; each one is verified by SHA256.",
@@ -1422,8 +1422,8 @@ const uk: Record<Key, string> = {
   "wizard.kind.files": "файли",
   "wizard.avTitle": "Виявлено {name}",
   "wizard.avText":
-    "Kaspersky видаляє winws2.exe і драйвер WinDivert — а після «лікування» папки може знести всю програму. До встановлення компонентів додайте ці папки до «Довіреної зони» (Налаштування → Загрози та виключення):",
-  "wizard.avPaths": "C:\\Program Files\\Manka  ·  %LOCALAPPDATA%\\MankaData",
+    "Kaspersky видаляє winws2.exe і драйвер WinDivert — а після «лікування» папки може знести всю програму. До встановлення компонентів додайте папку встановлення до «Довіреної зони» (Налаштування → Загрози та виключення):",
+  "wizard.avPaths": "{path} — тут програма, дані та компоненти. Додайте цю папку цілком",
   "wizard.avOpen": "Відкрити Kaspersky",
   "wizard.componentsTitle": "Компоненти",
   "wizard.componentsText": "Завантажуються лише офіційні збірки з GitHub, кожна перевіряється за SHA256.",

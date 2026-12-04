@@ -158,8 +158,8 @@ zapret-discord-youtube-alt 1.9.1 — установка и рендер аргу
 
 См. `docs/DATA.md`. Все записи — атомарные (`MoveFileExW` с `REPLACE_EXISTING|WRITE_THROUGH`),
 JSON в UTF-8; повреждённый `settings.json` бэкапится как `settings.corrupt-*.json`, а не
-затирается молча. Данные лежат в `%LOCALAPPDATA%\MankaData`; `%LOCALAPPDATA%\Manka` — каталог
-установки NSIS.
+затирается молча. Данные лежат рядом с программой, в `<папка установки>\data` (одна папка на
+всё); данные старого `%LOCALAPPDATA%\MankaData` переезжают туда при первом запуске.
 
 ## 8. Следующие шаги
 

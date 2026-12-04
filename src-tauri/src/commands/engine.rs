@@ -328,6 +328,22 @@ pub async fn install_component(
             if was_running {
                 state.processes.stop_engine(&engine_log).await;
             }
+            // Files being replaced must be unlocked: kill leftover winws
+            // processes (crash/AV) and stop an idle WinDivert driver — the
+            // driver keeps its own .sys open, which made reinstalling fail
+            // with 'os error 32'. A driver busy with a foreign tool is left
+            // alone (that tool would break); prepare_dest_dir then installs
+            // into a fresh directory instead of overwriting locked files.
+            let root = state.paths.components().to_string_lossy().to_lowercase();
+            let _ = manka_core::util::kill_orphan_engines(&state.paths.components());
+            let foreign_driver_user =
+                manka_core::util::find_processes(manka_core::conflicts::CONFLICTING)
+                    .into_iter()
+                    .any(|(_, _, p)| !p.is_empty() && !p.to_lowercase().starts_with(&root));
+            if !foreign_driver_user {
+                manka_core::util::stop_windivert_driver();
+                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            }
             let commit = components::latest_zapret_commit().await?;
             let version =
                 components::install_zapret(&state.paths, &commit, &progress, force).await?;
@@ -341,6 +357,7 @@ pub async fn install_component(
             if was_running {
                 state.processes.stop_proxy(&proxy_log).await;
             }
+            let _ = manka_core::util::kill_orphan_proxies(&state.paths.components());
             let release = components::latest_tgws_release().await?;
             components::install_tgws(&state.paths, &release, &progress, force).await?;
             if was_running {
