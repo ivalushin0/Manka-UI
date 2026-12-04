@@ -61,6 +61,7 @@ impl Paths {
             self.components(),
             self.kits(),
             self.lists(),
+            self.store_lists(),
             self.logs(),
             self.results(),
             self.store_index(),
@@ -101,6 +102,13 @@ impl Paths {
 
     pub fn lists(&self) -> PathBuf {
         self.root.join("lists")
+    }
+
+    /// Domain lists installed from the CDPI store. Keeping them apart from
+    /// `lists/` prevents `manka-exclude.txt`, `effective-hostlist.txt` and
+    /// Temporary files from being merged into the hostlist by accident.
+    pub fn store_lists(&self) -> PathBuf {
+        self.lists().join("store")
     }
 
     pub fn logs(&self) -> PathBuf {

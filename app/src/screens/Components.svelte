@@ -5,7 +5,7 @@
   import Markdown from "../lib/Markdown.svelte";
   import { store } from "../lib/store.svelte";
   import { api } from "../lib/api";
-  import { cleanMarkdown, fmtTime } from "../lib/utils";
+  import { cleanMarkdown, fmtBytes, fmtTime } from "../lib/utils";
   import { plural, t } from "../lib/i18n.svelte";
   import type { ComponentStatus, StoreItem } from "../lib/types";
 
@@ -17,25 +17,17 @@
   });
 
   const components = $derived(store.data?.components ?? []);
-  const dpiComponents = $derived(components.filter((c) => c.kind !== "proxy"));
-  const proxyComponents = $derived(components.filter((c) => c.kind === "proxy"));
-  const installedDpi = $derived(dpiComponents.filter((c) => c.installed));
-  const availableDpi = $derived(dpiComponents.filter((c) => !c.installed));
 
   let query = $state("");
   let kind = $state<"all" | "configlist" | "lsubscription">("all");
   let detail = $state<StoreItem | null>(null);
   let componentDetail = $state<ComponentStatus | null>(null);
 
-  const storeItems = $derived(store.storeItems.filter((i) => i.kind !== "component"));
-  // Из чужих движков оставляем только ByeDPI — его планируем поддержать.
-  // Остальные движки не нужны и скрыты.
-  const unsupported = $derived(
-    store.storeItems.filter(
-      (i) =>
-        i.kind === "component" &&
-        /byedpi|ciadpi/i.test(`${i.name} ${i.short_name} ${i.store_id}`),
-    ),
+  // Only the two kinds Manka can actually apply: strategy kits and domain
+  // lists. IP/hosts subscriptions and foreign engine components are filtered
+  // by the backend too, so the catalog cannot offer a dead Install button.
+  const storeItems = $derived(
+    store.storeItems.filter((i) => i.kind === "configlist" || i.kind === "lsubscription"),
   );
 
   const filtered = $derived.by(() => {
@@ -121,43 +113,41 @@
   }
 </script>
 
-{#snippet componentCard(c: ComponentStatus)}
+{#snippet componentRow(c: ComponentStatus)}
   {@const p = progressFor(c.id)}
-  <div class="card comp" class:installed={c.installed} class:available={!c.installed}>
-    <div class="card-title">
-      <span class="comp-icon" class:on={c.installed}>
-        <Icon name={c.id === "tgws" ? "send" : "shield"} size={20} />
-      </span>
-      <div class="grow" style="min-width:0">
-        <div>{c.name}</div>
-        <div class="small dim" style="font-weight:400">{note(c)}</div>
+  <div class="list-item comp-row">
+    <span class="comp-icon" class:on={c.installed}>
+      <Icon name={c.id === "tgws" ? "send" : "shield"} size={19} />
+    </span>
+    <div class="grow" style="min-width:0">
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <span class="name">{c.name}</span>
+        <span class="badge" class:ok={c.installed} class:muted={!c.installed}>
+          {c.installed ? version(c.version) : t("components.notInstalled")}
+        </span>
+        {#if c.installed}
+          <span class="badge" class:ok={!c.update_available} class:warn={c.update_available}>{checkLabel(c)}</span>
+        {/if}
       </div>
-      <span class="badge" class:ok={c.installed} class:muted={!c.installed}>
-        {c.installed ? version(c.version) : t("components.notInstalled")}
-      </span>
+      <div class="small dim" style="margin-top:3px;line-height:1.45">{note(c)}</div>
+
+      {#if p}
+        <div class="row-between small" style="margin:8px 0 5px">
+          <span>{p.stage}</span>
+          <span class="dim">{p.total ? `${p.percent}%` : fmtBytes(p.downloaded)}</span>
+        </div>
+        <div class="progress" style="margin-bottom:8px"><span style="width:{p.percent}%"></span></div>
+      {/if}
+
+      {#if c.update_available}
+        <div class="banner" style="padding:7px 10px;margin-top:8px">
+          <Icon name="download" size={15} />
+          <span class="grow small">{t("components.updateBanner", { version: c.latest ?? "" })}</span>
+        </div>
+      {/if}
     </div>
-    {#if c.installed}
-      <div style="margin-bottom:10px">
-        <span class="badge" class:ok={!c.update_available} class:warn={c.update_available}>{checkLabel(c)}</span>
-      </div>
-    {/if}
 
-    {#if p}
-      <div class="row-between small" style="margin-bottom:6px">
-        <span>{p.stage}</span>
-        <span class="dim">{p.percent}%</span>
-      </div>
-      <div class="progress" style="margin-bottom:12px"><span style="width:{p.percent}%"></span></div>
-    {/if}
-
-    {#if c.update_available}
-      <div class="banner" style="padding:8px 11px;margin-bottom:10px">
-        <Icon name="download" size={15} />
-        <span class="grow small">{t("components.updateBanner", { version: c.latest ?? "" })}</span>
-      </div>
-    {/if}
-
-    <div class="row">
+    <div class="row comp-actions">
       {#if !c.installed}
         <button class="btn primary" onclick={() => store.installComponent(c.id)} disabled={store.busy || !!p}>
           <Icon name="download" size={15} /> {t("common.install")}
@@ -197,33 +187,17 @@
     </div>
   </div>
 
-  <div class="section-label">{t("engines.installed")}</div>
-  {#if installedDpi.length}
-    <div class="grid-2">
-      {#each installedDpi as c (c.id)}
-        {@render componentCard(c)}
-      {/each}
-    </div>
-  {:else}
-    <div class="empty">
-      {t("components.noEngineEmpty")}
-    </div>
-  {/if}
-
-  {#if availableDpi.length}
-    <div class="section-label">{t("components.available")}</div>
-    <div class="grid-2">
-      {#each availableDpi as c (c.id)}
-        {@render componentCard(c)}
-      {/each}
-    </div>
-  {/if}
-
-  <div class="section-label">{t("engines.tgProxy")}</div>
-  <div class="grid-2">
-    {#each proxyComponents as c (c.id)}
-      {@render componentCard(c)}
-    {/each}
+  <div class="section-label">{t("components.status")}</div>
+  <div class="card comp-list">
+    {#if components.length}
+      <div class="list">
+        {#each components as c (c.id)}
+          {@render componentRow(c)}
+        {/each}
+      </div>
+    {:else}
+      <div class="empty">{t("components.noEngineEmpty")}</div>
+    {/if}
   </div>
 
   <div class="card">
@@ -254,16 +228,10 @@
       <span class="badge muted">{filtered.length}</span>
     </div>
 
-    {#if unsupported.length}
-      <div class="small dim" style="margin:-4px 0 10px;line-height:1.5">
-        {t("components.unsupportedNote")}
-      </div>
-    {/if}
-
     {#if storeProgress}
       <div class="row-between small" style="margin-bottom:6px">
         <span>{storeProgress.stage}</span>
-        <span class="dim">{storeProgress.percent}%</span>
+        <span class="dim">{storeProgress.total ? `${storeProgress.percent}%` : fmtBytes(storeProgress.downloaded)}</span>
       </div>
       <div class="progress" style="margin-bottom:12px"><span style="width:{storeProgress.percent}%"></span></div>
     {/if}
@@ -317,30 +285,6 @@
       </div>
     {/if}
   </div>
-
-  {#if unsupported.length}
-    <div class="card">
-      <div class="card-title">
-        <Icon name="package" size={17} /> {t("components.otherEngines")}
-        <span class="badge muted">{unsupported.length}</span>
-      </div>
-      <div class="small dim" style="margin-bottom:10px;line-height:1.5">
-        {t("components.otherNote")}
-      </div>
-      <div class="list">
-        {#each unsupported as item (item.store_id)}
-          <div class="list-item">
-            <div class="grow" style="min-width:0">
-              <div class="name">{item.short_name || item.name}</div>
-              <div class="sub">{item.developer || "CDPI"}</div>
-            </div>
-            <span class="badge muted">{t("components.unsupported")}</span>
-            <button class="btn small ghost" onclick={() => (detail = item)}>{t("components.details")}</button>
-          </div>
-        {/each}
-      </div>
-    </div>
-  {/if}
 
   {#if store.data?.kits?.length}
     <div class="card">
@@ -462,8 +406,29 @@
 {/if}
 
 <style>
-  .comp .card-title {
+  .comp-list {
+    padding: 6px;
+  }
+
+  .comp-row {
     align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .comp-actions {
+    margin-left: auto;
+    flex: none;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  @media (max-width: 980px) {
+    .comp-actions {
+      width: 100%;
+      margin-left: 46px;
+      justify-content: flex-start;
+    }
   }
 
   .comp-icon {
@@ -482,15 +447,6 @@
     color: var(--accent-2);
     border-color: rgba(34, 211, 238, 0.35);
     background: rgba(34, 211, 238, 0.08);
-  }
-
-  .comp.available {
-    border-style: dashed;
-    background: rgba(10, 15, 24, 0.45);
-  }
-
-  .comp.available .comp-icon {
-    color: var(--muted);
   }
 
   .section-label {

@@ -49,7 +49,10 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                     );
                     settings.network_key = detected.clone();
                     settings.last_watchdog_check = 0;
-                    settings.watchdog_fail_streak = watchdog::AUTOFIX_STREAK.saturating_sub(1);
+                    // Check immediately, but require two degraded readings
+                    // before replacing a strategy. One noisy probe should not
+                    // start a full autoselect.
+                    settings.watchdog_fail_streak = 0;
                     settings.last_watchdog_fix = 0;
                     let _ = persist_settings(&state, &settings);
                     let applied = crate::engine::apply_saved_network_profile(&state).is_some();
@@ -130,6 +133,11 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             // after it survives a re-check; otherwise roll back.
             if settings.watchdog_recheck_at > 0 {
                 run_post_fix_recheck(&app, &state, &settings, now).await;
+                // The recheck updated last_watchdog_check in the shared state;
+                // do not immediately run a second regular check in the same
+                // tick using the stale snapshot. That double-check was one of
+                // the ways auto-fix turned into a loop.
+                continue;
             }
 
             // ---- watchdog schedule
@@ -193,6 +201,11 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             let mut s = settings_of(&state);
             s.last_watchdog_check = report.checked_at;
             if report.checked {
+                // The last measured availability belongs to the active
+                // strategy, whichever component measured it. Home and Doctor
+                // then show the same number as the watchdog toast.
+                s.last_check = report.checked_at;
+                s.last_check_rate = report.percent as i64;
                 if report.healthy {
                     s.watchdog_fail_streak = 0;
                     if let Some(active) = s.active_strategy(s.engine).cloned() {
@@ -256,7 +269,7 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             let prev_active = repository::active(&state.paths, &settings, settings.engine);
             let request = AutoRequest {
                 engines: vec![settings.engine],
-                targets: settings.all_targets(),
+                targets: manka_core::target_urls(&settings, settings.autoselect_full),
                 full: false,
                 include_store: settings.autoselect_include_store,
                 requests: settings.autoselect_requests,
@@ -331,6 +344,10 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                         s.engine = saved.engine;
                         s.last_check = manka_core::util::now_ms();
                         s.last_check_rate = best.percent as i64;
+                        // The scheduled recheck below is the next health
+                        // check. Do not let the regular watchdog run first.
+                        s.last_watchdog_check = now;
+                        s.watchdog_fail_streak = 0;
                         s.watchdog_prev_strategy = rollback_id;
                         s.watchdog_applied_strategy = saved.id.clone();
                         s.watchdog_recheck_at = now + watchdog::RECHECK_DELAY_MS;
@@ -506,7 +523,7 @@ async fn run_post_fix_recheck(
         s.watchdog_recheck_at = 0;
         let _ = persist_settings(state, &s);
     }
-    let healthy = if state.processes.engine_running().await {
+    let (healthy, percent) = if state.processes.engine_running().await {
         let report = watchdog::check(settings).await;
         let _ = app.emit("watchdog", &report);
         app_log(
@@ -516,19 +533,24 @@ async fn run_post_fix_recheck(
                 report.healthy, report.percent
             ),
         );
-        report.healthy
+        (report.healthy, Some(report.percent))
     } else {
         app_log(state, "watchdog: post-fix recheck — engine is down");
-        false
+        (false, None)
     };
     if healthy {
         let mut s = settings_of(state);
         s.last_known_good = applied.clone();
+        s.last_watchdog_check = now;
+        s.last_check = now;
+        if let Some(percent) = percent {
+            s.last_check_rate = percent as i64;
+        }
         if !s.network_key.is_empty() && s.network_key != network::UNKNOWN {
             let name = repository::by_id(&state.paths, &applied)
                 .map(|x| x.name)
                 .unwrap_or_else(|| applied.clone());
-            let percent = s.last_check_rate.max(0) as u32;
+            let profile_percent = percent.unwrap_or(s.last_check_rate.max(0) as u32);
             s.network_profiles.insert(
                 s.network_key.clone(),
                 NetworkProfile {
@@ -536,7 +558,7 @@ async fn run_post_fix_recheck(
                     engine: s.engine.id().to_string(),
                     strategy_id: applied,
                     strategy_name: name,
-                    percent,
+                    percent: profile_percent,
                     updated_at: now,
                 },
             );
@@ -561,6 +583,8 @@ async fn rollback_strategy(app: &tauri::AppHandle, state: &CoreState) {
     s.watchdog_prev_strategy.clear();
     s.watchdog_applied_strategy.clear();
     s.watchdog_recheck_at = 0;
+    s.last_watchdog_check = manka_core::util::now_ms();
+    s.watchdog_fail_streak = 0;
     let _ = persist_settings(state, &s);
     let name = repository::by_id(&state.paths, &prev)
         .map(|x| x.name)

@@ -69,7 +69,10 @@ export interface Settings {
   autoselect_requests: number;
   autoselect_timeout: number;
   autoselect_stop_after_perfect: number;
+  /** @deprecated targets now drives both autoselect and the watchdog */
   autoselect_targets: string[];
+  /** Settings schema for one-time migrations. */
+  settings_version?: number;
   last_check: number;
   last_check_rate: number;
 

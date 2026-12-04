@@ -116,6 +116,20 @@ pub fn rebuild_effective(paths: &Paths) -> std::io::Result<u32> {
     if let Ok(text) = fs::read_to_string(remote_list_file(paths)) {
         normalize(&text, &mut domains);
     }
+    // Lists installed from the store are plain domain files. They used to be
+    // written to `lists/<store-id>.txt` and never read by the engine, so the
+    // UI said "installed" while nothing changed.
+    if let Ok(entries) = fs::read_dir(paths.store_lists()) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("txt") {
+                continue;
+            }
+            if let Ok(text) = fs::read_to_string(&path) {
+                normalize(&text, &mut domains);
+            }
+        }
+    }
     if let Ok(text) = fs::read_to_string(tgws_domains_file(paths)) {
         normalize(&text, &mut domains);
     }
@@ -332,6 +346,29 @@ mod tests {
         assert!(text.contains("x.com"));
         // effective file is preferred once it exists
         assert_eq!(effective_hostlist(&paths), effective_hostlist_file(&paths));
+    }
+
+    #[test]
+    fn rebuild_merges_store_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        fs::create_dir_all(paths.store_lists()).unwrap();
+        fs::write(paths.hostlist_file(), "youtube.com\n").unwrap();
+        fs::write(
+            paths.store_lists().join("SNZEFL041.txt"),
+            "blocked.example\n# comment\nyoutube.com\n",
+        )
+        .unwrap();
+        let n = rebuild_effective(&paths).unwrap();
+        assert_eq!(n, 2);
+        let text = fs::read_to_string(effective_hostlist_file(&paths)).unwrap();
+        assert!(text.contains("blocked.example"));
+        assert!(text.contains("youtube.com"));
+        // A non-txt file in the store folder must never leak into the list.
+        fs::write(paths.store_lists().join("notes.md"), "evil.example\n").unwrap();
+        rebuild_effective(&paths).unwrap();
+        let text = fs::read_to_string(effective_hostlist_file(&paths)).unwrap();
+        assert!(!text.contains("evil.example"));
     }
 
     #[test]

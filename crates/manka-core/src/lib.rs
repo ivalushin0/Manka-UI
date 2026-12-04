@@ -135,3 +135,51 @@ pub fn group_urls(ids: &[String]) -> Vec<String> {
     out.dedup();
     out
 }
+
+fn push_unique(out: &mut Vec<String>, url: &str) {
+    if !out.iter().any(|u| u == url) {
+        out.push(url.to_string());
+    }
+}
+
+/// The single source of truth for probe targets. Autoselect, the watchdog and
+/// the UI must measure the same URLs, otherwise the same strategy legitimately
+/// scores 76% in one place and 85% in another. `full` probes every URL of the
+/// selected group; quick mode uses the two most representative URLs, except
+/// YouTube where the main page, a thumbnail and the API are all required for
+/// playback.
+///
+/// Telegram Web is skipped while the MTProto proxy is enabled: those endpoints
+/// are blocked at the IP level and no DPI strategy can fix them.
+pub fn target_urls(settings: &Settings, full: bool) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for (id, _, urls) in TARGET_GROUPS {
+        if !settings.targets.iter().any(|x| x == id) {
+            continue;
+        }
+        if *id == "telegram" && settings.tgws_enabled {
+            continue;
+        }
+        if full {
+            for &url in urls.iter() {
+                push_unique(&mut out, url);
+            }
+        } else if *id == "youtube" {
+            // main page + thumbnail + API: the full playback path
+            for idx in [0usize, 1, 4] {
+                if let Some(url) = urls.get(idx) {
+                    push_unique(&mut out, url);
+                }
+            }
+        } else {
+            for &url in urls.iter().take(2) {
+                push_unique(&mut out, url);
+            }
+        }
+    }
+    let custom_limit = if full { usize::MAX } else { 2 };
+    for url in settings.custom_target_urls().into_iter().take(custom_limit) {
+        push_unique(&mut out, &url);
+    }
+    out
+}

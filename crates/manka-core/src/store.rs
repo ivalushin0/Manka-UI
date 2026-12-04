@@ -137,6 +137,14 @@ pub fn items(paths: &Paths) -> Vec<StoreItem> {
                 continue;
             };
             let kind = str_field(&obj, "type");
+            // Manka consumes domain lists (`lsubscription`) and strategy kits
+            // (`configlist`). IP sets (`isubscription`), hosts subscriptions
+            // (`hsubscription`) and CDPI engine components are not applied by
+            // its runner; showing an Install button for them only produced a
+            // "type is not supported" error. Re:filter IP was the visible case.
+            if kind != "configlist" && kind != "lsubscription" {
+                continue;
+            }
             let name = str_field(&obj, "name");
             let short_name = {
                 let s = str_field(&obj, "short_name");
@@ -215,8 +223,9 @@ pub fn items_with_installed(paths: &Paths) -> Vec<StoreItem> {
     for item in &mut items {
         item.installed_version = installed.get(&item.store_id).cloned();
         if item.installed_version.is_none() && item.kind == "lsubscription" {
-            let f = paths.lists().join(format!("{}.txt", item.store_id));
-            if f.exists() {
+            let current = paths.store_lists().join(format!("{}.txt", item.store_id));
+            let legacy = paths.lists().join(format!("{}.txt", item.store_id));
+            if current.exists() || legacy.exists() {
                 item.installed_version = Some("installed".into());
             }
         }
@@ -282,9 +291,18 @@ pub async fn latest_release(item: &StoreItem) -> Result<Release, String> {
     if let Some(pref) = &item.preferred_file {
         assets_ensure_preferred(&mut choices, pref);
     }
-    let pick = choices
-        .iter()
-        .find(|(name, _, _)| name.ends_with(".zip"))
+    // The store entry names the exact asset it wants (`domains_all.lst`,
+    // `ipsum.lst`). Prefer it over "any zip in the release": Re:filter ships
+    // several lists in one release, and choosing a zip (or the wrong list)
+    // would install a different thing than the user selected.
+    let preferred = item.preferred_file.as_deref();
+    let pick = preferred
+        .and_then(|pref| {
+            choices
+                .iter()
+                .find(|(name, _, _)| name == pref || name.starts_with(pref))
+        })
+        .or_else(|| choices.iter().find(|(name, _, _)| name.ends_with(".zip")))
         .or_else(|| choices.first())
         .ok_or_else(|| format!("В релизе {repo} {tag} нет файлов"))?;
     Ok(Release {
@@ -335,8 +353,8 @@ pub async fn install_item(
     }
 
     if item.kind == "lsubscription" {
-        fs::create_dir_all(paths.lists()).map_err(|e| e.to_string())?;
-        let dest = paths.lists().join(format!("{store_id}.txt"));
+        fs::create_dir_all(paths.store_lists()).map_err(|e| e.to_string())?;
+        let dest = paths.store_lists().join(format!("{store_id}.txt"));
         if file.extension().and_then(|e| e.to_str()) == Some("zip") {
             let dir = temp.join(format!("list-{store_id}"));
             extract_zip(&file, &dir, None)?;
@@ -352,6 +370,9 @@ pub async fn install_item(
             fs::copy(&file, &dest).map_err(|e| e.to_string())?;
         }
         let _ = fs::remove_file(&file);
+        // The engine reads effective-hostlist.txt, not the store file. Rebuild
+        // it now so the list is actually applied on the next bypass start.
+        crate::lists::rebuild_effective(paths).map_err(|e| e.to_string())?;
         return Ok(release.tag);
     }
 
@@ -395,10 +416,15 @@ pub fn remove_kit(paths: &Paths, store_id: &str) -> Result<(), String> {
     if dir.exists() {
         fs::remove_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let list = paths.lists().join(format!("{store_id}.txt"));
-    if list.exists() {
-        let _ = fs::remove_file(list);
+    for list in [
+        paths.store_lists().join(format!("{store_id}.txt")),
+        paths.lists().join(format!("{store_id}.txt")),
+    ] {
+        if list.exists() {
+            let _ = fs::remove_file(list);
+        }
     }
+    let _ = crate::lists::rebuild_effective(paths);
     Ok(())
 }
 

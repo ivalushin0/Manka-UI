@@ -8,7 +8,9 @@
   const settings = $derived(store.settings);
   const auto = $derived(store.auto);
 
-  const selected = $derived(settings?.autoselect_targets ?? []);
+  // One target list for the whole app. Settings → Targets and this page edit
+  // the same groups; the watchdog probes exactly what autoselect probed.
+  const selected = $derived(settings?.targets ?? []);
 
   let expandedResults = $state<Set<string>>(new Set());
   let expandedHistory = $state<Set<string>>(new Set());
@@ -20,7 +22,7 @@
   function toggleTarget(id: string) {
     if (!settings) return;
     const next = selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id];
-    store.saveSettings({ autoselect_targets: next });
+    store.saveSettings({ targets: next });
   }
 
   function resultKey(r: { strategy_id: string; engine: string }): string {

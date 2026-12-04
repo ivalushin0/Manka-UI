@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use manka_core::model::{Engine, ProcessStatus};
-use manka_core::{args, network, repository, watchdog};
+use manka_core::{args, network, repository};
 
 use crate::state::{app_log, persist_settings, settings_of, CoreState};
 
@@ -18,10 +18,10 @@ pub(crate) fn apply_saved_network_profile(state: &CoreState) -> Option<String> {
     if changed {
         settings.network_key = key.clone();
         // A network switch is strong evidence that the old strategy is stale:
-        // check on the next background tick and let one degraded probe start
-        // an immediate re-pick instead of waiting for the 2-hour cooldown.
+        // check on the next background tick. Two consecutive degraded checks
+        // are still required, so one failed probe does not start a re-pick.
         settings.last_watchdog_check = 0;
-        settings.watchdog_fail_streak = manka_core::watchdog::AUTOFIX_STREAK.saturating_sub(1);
+        settings.watchdog_fail_streak = 0;
         settings.last_watchdog_fix = 0;
     }
 
@@ -66,7 +66,9 @@ pub(crate) fn prepare_startup_check(state: &CoreState) {
         return;
     }
     settings.last_watchdog_check = 0;
-    settings.watchdog_fail_streak = watchdog::AUTOFIX_STREAK.saturating_sub(1);
+    // Check right away, but do not treat one failed probe as a verdict: two
+    // consecutive degraded checks are required before a full autoselect.
+    settings.watchdog_fail_streak = 0;
     let _ = persist_settings(state, &settings);
 }
 

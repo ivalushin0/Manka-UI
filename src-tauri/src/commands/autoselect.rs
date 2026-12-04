@@ -29,7 +29,7 @@ pub async fn probe_targets(
 pub async fn auto_start(
     app: tauri::AppHandle,
     state: State<'_, CoreState>,
-    request: AutoRequest,
+    mut request: AutoRequest,
 ) -> Result<AutoState, String> {
     let _guard = state
         .auto_lock
@@ -43,6 +43,16 @@ pub async fn auto_start(
     }
     state.cancel.store(false, Ordering::Relaxed);
     let settings = settings_of(&state);
+    // One target list for autoselect and the watchdog. The UI only selects
+    // groups; quick/full decides how many URLs of each selected group are
+    // probed. This cannot be left to two independent lists of URLs, or the
+    // same strategy gets two different scores.
+    request.targets = manka_core::target_urls(&settings, request.full);
+    // The watchdog uses these same values. Taking them from settings (not
+    // from the request) keeps a stale open page from measuring differently.
+    request.requests = settings.autoselect_requests.max(1);
+    request.timeout_sec = settings.autoselect_timeout.max(2);
+    request.stop_after_perfect = settings.autoselect_stop_after_perfect;
     // candidates come from the repository (builtin+store+user) plus the
     // machine catalogue that `autoselect::candidates` adds per engine
     let strategies = repository::all(&state.paths);
@@ -124,8 +134,17 @@ pub async fn auto_apply(
     settings.set_active(candidate.engine, &saved.id);
     settings.engine = candidate.engine;
     settings.enabled = true;
-    settings.last_check = manka_core::util::now_ms();
+    let now = manka_core::util::now_ms();
+    settings.last_check = now;
     settings.last_check_rate = candidate.percent as i64;
+    // A user-chosen autoselect winner must not be re-judged by the watchdog
+    // on the very next background tick. Give it one full interval; otherwise
+    // "autoselect says 100%, watchdog says 85% and replaces it" happens again.
+    settings.last_watchdog_check = now;
+    settings.watchdog_fail_streak = 0;
+    settings.watchdog_recheck_at = 0;
+    settings.watchdog_prev_strategy.clear();
+    settings.watchdog_applied_strategy.clear();
     if manka_core::network::is_usable(&settings.network_key) {
         settings.network_profiles.insert(
             settings.network_key.clone(),

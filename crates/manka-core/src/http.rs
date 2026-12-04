@@ -28,10 +28,14 @@ pub type ProgressFn<'a> = &'a (dyn Fn(Progress) + Send + Sync);
 pub fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .user_agent(USER_AGENT)
+        .connect_timeout(std::time::Duration::from_secs(20))
         .timeout(std::time::Duration::from_secs(300))
-        // downloads stay on rustls explicitly: only probes need the
-        // Windows-native fingerprint (see probe.rs)
-        .use_rustls_tls()
+        // Use Schannel (native-tls) for downloads as well. The rustls
+        // fingerprint is not what GitHub/browsers send, and on some providers
+        // the codeload connection opened but never delivered a byte — the
+        // Zapret component download sat at 0% forever. Schannel matches the
+        // browser that can download the same archive.
+        .use_native_tls()
         .build()
         .expect("http client")
 }
@@ -103,6 +107,7 @@ pub async fn download(
     let mut file = File::create(dest).map_err(|e| e.to_string())?;
     let mut downloaded: u64 = 0;
     let mut last_pct: u32 = 101;
+    let mut last_report_bytes: u64 = 0;
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|e| format!("{url}: {e}"))?;
         downloaded += chunk.len() as u64;
@@ -118,8 +123,18 @@ pub async fn download(
         } else {
             0
         };
-        if pct != last_pct {
+        // Codeload answers without Content-Length. Reporting percent-only
+        // progress then never updated after the first chunk, so the UI looked
+        // frozen at "0 bytes". With an unknown total, tick every 512 KiB and
+        // let the UI render the downloaded byte count.
+        let report = if total > 0 {
+            pct != last_pct
+        } else {
+            downloaded.saturating_sub(last_report_bytes) >= 512 * 1024
+        };
+        if report {
             last_pct = pct;
+            last_report_bytes = downloaded;
             progress(Progress {
                 id: id.to_string(),
                 stage: stage.to_string(),
@@ -128,6 +143,15 @@ pub async fn download(
                 percent: pct,
             });
         }
+    }
+    if downloaded != last_report_bytes {
+        progress(Progress {
+            id: id.to_string(),
+            stage: stage.to_string(),
+            downloaded,
+            total,
+            percent: if total > 0 { 100 } else { 0 },
+        });
     }
     file.flush().map_err(|e| e.to_string())?;
     Ok(())

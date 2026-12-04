@@ -176,6 +176,9 @@ pub async fn save_settings(
         settings.tgws_secret = Settings::default().tgws_secret;
     }
     settings.tgws_port = settings.tgws_port.clamp(1024, 65535);
+    // Keep the deprecated autoselect target list in sync and stamp the schema
+    // so a later downgrade/upgrade does not re-run the one-time migration.
+    settings.migrate();
     let old = settings_of(&state);
     // Restart the engine when the *rendered command line* changes, not just
     // on engine switch: bypass_scope, block_quic, fake_sni and strategy
@@ -259,6 +262,13 @@ pub async fn set_active_strategy(
     settings.set_active(strategy.engine, &id);
     settings.engine = strategy.engine;
     settings.remember_network_strategy(&id, &strategy.name, strategy.engine, 0);
+    // The user just chose this strategy. Give it a full watchdog interval
+    // before the background check can question the choice.
+    settings.last_watchdog_check = manka_core::util::now_ms();
+    settings.watchdog_fail_streak = 0;
+    settings.watchdog_recheck_at = 0;
+    settings.watchdog_prev_strategy.clear();
+    settings.watchdog_applied_strategy.clear();
     persist_settings(&state, &settings)?;
     if settings.enabled {
         let _ = bring_engine_up(&state).await;
@@ -438,6 +448,11 @@ pub async fn restore_known_good(
     settings.set_active(strategy.engine, &id);
     settings.engine = strategy.engine;
     settings.remember_network_strategy(&id, &strategy.name, strategy.engine, 0);
+    settings.last_watchdog_check = manka_core::util::now_ms();
+    settings.watchdog_fail_streak = 0;
+    settings.watchdog_recheck_at = 0;
+    settings.watchdog_prev_strategy.clear();
+    settings.watchdog_applied_strategy.clear();
     persist_settings(&state, &settings)?;
     if settings.enabled {
         bring_engine_up(&state).await?;

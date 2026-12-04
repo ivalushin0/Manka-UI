@@ -233,6 +233,7 @@ const ru = {
 
   // ---- components
   "components.subtitle": "Движки, Telegram-прокси и наборы стратегий из магазина CDPI",
+  "components.status": "Состояние компонентов",
   "components.checkingUpdates": "Проверяю обновления…",
   "components.checkedAt": "Проверено {time}",
   "components.checkUpdates": "Проверить обновления",
@@ -721,6 +722,7 @@ const en: Record<Key, string> = {
   "auto.collapseHistory": "Collapse history",
 
   "components.subtitle": "Engines, Telegram proxy and strategy bundles from the CDPI store",
+  "components.status": "Component status",
   "components.checkingUpdates": "Checking for updates…",
   "components.checkedAt": "Checked {time}",
   "components.checkUpdates": "Check for updates",
@@ -1202,6 +1204,7 @@ const uk: Record<Key, string> = {
   "auto.collapseHistory": "Згорнути історію",
 
   "components.subtitle": "Рушії, Telegram-проксі та набори стратегій із магазину CDPI",
+  "components.status": "Стан компонентів",
   "components.checkingUpdates": "Перевіряю оновлення…",
   "components.checkedAt": "Перевірено {time}",
   "components.checkUpdates": "Перевірити оновлення",

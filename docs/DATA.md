@@ -23,6 +23,7 @@
   "start_minimized": true,            // запуск сразу в трей
   "close_to_tray": true,
   "debug_logs": false,
+  "settings_version": 1,              // one-time migrations; missing = 0
 
   "tgws_enabled": false,
   "tgws_port": 1443,
@@ -33,14 +34,14 @@
   "tgws_dc_ips": "2:149.154.167.220, 4:149.154.167.220",
   "tgws_extra": "",
 
-  "targets": ["youtube", "discord", "general"],
+  "targets": ["youtube", "discord", "general", "instagram", "facebook", "tiktok", "cdn"],
   "custom_targets": "example.com",
   "autoselect_full": false,
   "autoselect_include_store": true,
   "autoselect_requests": 2,
   "autoselect_timeout": 8,
   "autoselect_stop_after_perfect": 2,
-  "autoselect_targets": ["youtube", "discord"],
+  "autoselect_targets": ["youtube", "discord", "general", "instagram", "facebook", "tiktok", "cdn"], // legacy mirror of targets
 
   "last_check": 0,
   "last_check_rate": -1,
@@ -105,6 +106,13 @@
 - `{sni}` — `settings.fake_sni`;
 - `$LOCALCONDITION(flag==true ? ... : ...)`;
 - `$EMPTY` — пустая строка.
+
+## lists/store/<store_id>.txt
+
+Domain lists installed from the CDPI store. `rebuild_effective` merges them
+into `lists/effective-hostlist.txt`; the engine never reads the store file
+directly. `lists/<store_id>.txt` is the pre-0.5.1 location and is still read
+for migration/removal, but new installs write into `lists/store/`.
 
 ## components/<id>/current.json
 

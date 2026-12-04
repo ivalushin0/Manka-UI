@@ -19,10 +19,11 @@ pub const CONTROL_URLS: &[&str] = &["https://www.gstatic.com/generate_204", "htt
 
 /// Success rate at or above which the strategy is considered healthy.
 /// Probing goes through the same DPI filters as the browser, so demanding
-/// 100% would flap on every single lost packet. The real gate is per-group
-/// below: a strategy that keeps YouTube alive must not be re-picked just
-/// because Discord or Instagram are blocked at the IP level on this ISP.
-pub const HEALTHY_PERCENT: u32 = 50;
+/// 100% would flap on every single lost packet. Unavailable groups are listed
+/// in the report but are not a hard gate: a strategy that keeps YouTube alive
+/// must not be re-picked just because Discord or Instagram are blocked at the
+/// IP level on this ISP.
+pub const HEALTHY_PERCENT: u32 = 60;
 /// Consecutive degraded checks required before auto-fix may run.
 pub const AUTOFIX_STREAK: u32 = 2;
 /// Minimum pause between auto-fix runs. A full autoselect keeps the engine
@@ -34,12 +35,6 @@ pub const MIN_FIX_PERCENT: u32 = 50;
 pub const MIN_IMPROVEMENT: u32 = 20;
 /// Delay of the post-fix verification check.
 pub const RECHECK_DELAY_MS: i64 = 5 * 60_000;
-
-/// How many URLs of one target group the watchdog probes. Two representative
-/// URLs per group are enough to notice a dead strategy without hammering the
-/// network every interval.
-const URLS_PER_GROUP: usize = 2;
-const MAX_TARGETS: usize = 10;
 
 /// Subresources without which YouTube does not actually play. A strategy can
 /// score 85% overall while `youtubei.googleapis.com` is dead — the site opens,
@@ -98,36 +93,12 @@ pub fn is_worth_applying_ranked(
     is_worth_applying(best_percent, current_percent)
 }
 
-/// Probe targets: a couple of URLs per selected group plus up to two custom
-/// ones. Never the alphabetical first-N of the merged list, which used to
-/// bias the check towards whichever group sorted first.
+/// Probe the same targets as autoselect. This used to be a separate list with
+/// a hard cap of 10 URLs, so the watchdog measured 85% for a strategy that
+/// autoselect had scored 76%, and the two features fought each other. The
+/// shared builder also keeps Telegram out while the MTProto proxy is enabled.
 pub fn targets(settings: &Settings) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for (id, _, urls) in crate::TARGET_GROUPS {
-        if !settings.targets.iter().any(|t| t == id) {
-            continue;
-        }
-        // Telegram web/API are blocked at the IP level and are restored by the
-        // MTProto proxy, not by a DPI desync. Including them here would mark
-        // every strategy as degraded forever.
-        if *id == "telegram" && settings.tgws_enabled {
-            continue;
-        }
-        if *id == "youtube" {
-            // main page + API + thumbnail: the full playback path
-            for idx in [0usize, 1, 4] {
-                if let Some(url) = urls.get(idx) {
-                    out.push((*url).to_string());
-                }
-            }
-        } else {
-            out.extend(urls.iter().take(URLS_PER_GROUP).map(|u| u.to_string()));
-        }
-    }
-    out.extend(settings.custom_target_urls().into_iter().take(2));
-    out.dedup();
-    out.truncate(MAX_TARGETS);
-    out
+    crate::target_urls(settings, settings.autoselect_full)
 }
 
 /// Probe a small target set through the running engine. Cheap by design:
@@ -143,9 +114,12 @@ pub async fn check(settings: &Settings) -> WatchdogReport {
             ..Default::default()
         };
     }
-    // Two requests per URL: a single lost packet must not read as a dead
-    // strategy. Timeout stays short so a full check takes seconds, not minutes.
-    let sites = probe::check_sites(&targets, 2, 5, 6).await;
+    // Use the same request count and timeout as autoselect. Otherwise the same
+    // strategy is scored against a different reality in the two screens. The
+    // UI already bounds these values; max(1) protects an old settings file.
+    let requests = settings.autoselect_requests.max(1);
+    let timeout = settings.autoselect_timeout.max(2);
+    let sites = probe::check_sites(&targets, requests, timeout, 8).await;
     let (percent, _) = probe::score(&sites);
     let ok: u32 = sites.iter().map(|s| s.ok).sum();
     let total: u32 = sites.iter().map(|s| s.total).sum();
@@ -186,18 +160,29 @@ pub async fn check(settings: &Settings) -> WatchdogReport {
             failed_groups.push(title);
         }
     }
+    // An unavailable group is not automatically a broken strategy: Instagram,
+    // Facebook and Discord voice are often blocked at the IP level, where no
+    // DPI desync can help. Treat them as information, not as a reason to tear
+    // down a strategy that keeps YouTube and the rest of the internet alive.
+    // The hard gates are aggregate success, YouTube's critical resources and
+    // the never-blocked control sites.
     let groups_ok = failed_groups.is_empty();
-    // Control sites are never blocked, so they also catch a strategy that
-    // keeps YouTube alive but breaks ordinary Google traffic.
     let control_ok = control_reachable().await;
 
-    if percent >= HEALTHY_PERCENT && critical_ok && groups_ok && control_ok {
+    if percent >= HEALTHY_PERCENT && critical_ok && control_ok {
         return WatchdogReport {
             checked: true,
             healthy: true,
             percent,
             control_ok: true,
-            detail: format!("{ok}/{total} запросов успешно"),
+            detail: if groups_ok {
+                format!("{ok}/{total} запросов успешно")
+            } else {
+                format!(
+                    "{ok}/{total} запросов успешно; недоступны: {}",
+                    failed_groups.join(", ")
+                )
+            },
             checked_at: crate::util::now_ms(),
         };
     }
@@ -209,7 +194,7 @@ pub async fn check(settings: &Settings) -> WatchdogReport {
     let group_note = if groups_ok {
         String::new()
     } else {
-        format!(" Полностью недоступны: {}.", failed_groups.join(", "))
+        format!(" Недоступные группы: {}.", failed_groups.join(", "))
     };
     WatchdogReport {
         checked: true,
@@ -260,16 +245,28 @@ mod tests {
 
     #[test]
     fn targets_cover_each_group_and_youtube_api() {
-        let s = Settings::default(); // youtube + discord + general
+        let s = Settings::default(); // every group except Telegram
         let t = targets(&s);
-        // YouTube contributes main page, thumbnail and API; the other groups 2.
-        assert_eq!(t.len(), 7);
+        assert!(t.len() >= 10);
         assert!(t.iter().any(|u| u == "https://www.youtube.com/"));
         assert!(t.iter().any(|u| u.contains("youtubei.googleapis.com")));
         assert!(t.iter().any(|u| u.contains("discord")));
-        assert!(t
-            .iter()
-            .any(|u| u.contains("rutracker") || u.contains("instagram")));
+        assert!(t.iter().any(|u| u.contains("rutracker")));
+        assert!(t.iter().any(|u| u.contains("instagram")));
+        assert!(t.iter().any(|u| u.contains("facebook")));
+        assert!(t.iter().any(|u| u.contains("tiktok")));
+        assert!(t.iter().any(|u| u.contains("cloudflare")));
+        assert!(!t.iter().any(|u| u.contains("telegram")));
+    }
+
+    #[test]
+    fn full_mode_probes_more_urls_than_quick_mode() {
+        let s = Settings::default();
+        let quick = targets(&s);
+        let mut full_settings = s.clone();
+        full_settings.autoselect_full = true;
+        let full = targets(&full_settings);
+        assert!(full.len() > quick.len());
     }
 
     #[test]

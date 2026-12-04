@@ -418,6 +418,16 @@ pub async fn watchdog_check_now(
     let report = manka_core::watchdog::check(&settings).await;
     let mut s = settings_of(&state);
     s.last_watchdog_check = report.checked_at;
+    if report.checked {
+        s.last_check = report.checked_at;
+        s.last_check_rate = report.percent as i64;
+        if report.healthy {
+            s.watchdog_fail_streak = 0;
+            if let Some(active) = s.active_strategy(s.engine).cloned() {
+                s.last_known_good = active;
+            }
+        }
+    }
     let _ = persist_settings(&state, &s);
     app_log(
         &state,

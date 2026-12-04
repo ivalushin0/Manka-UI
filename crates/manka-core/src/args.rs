@@ -97,6 +97,19 @@ fn norm_dir(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
 }
 
+/// Paths substituted into a template may contain spaces (the default install
+/// folder is `C:\Program Files\Manka`). A plain `split` would cut
+/// `--lua-init=@C:/Program Files/...` at the first space and winws2 then looks
+/// for `/cygdrive/c/Program`. Replace spaces in substituted paths with a
+/// private sentinel, split the command line, and restore them inside the
+/// resulting argv tokens. Winws2 accepts an argument that contains spaces when
+/// it arrives as one token; it cannot reconstruct a token split in two.
+const PATH_SPACE: char = '\u{1}';
+
+fn guard_path_spaces(value: &str) -> String {
+    value.replace(' ', "\u{1}")
+}
+
 fn condition_regex() -> Regex {
     Regex::new(
         r"\$LOCALCONDITION\(\s*([A-Za-z0-9_]+)\s*==\s*(true|false)\s*\?\s*([^:)]*?)\s*:\s*([^)]*?)\s*\)",
@@ -256,19 +269,32 @@ pub fn render(
         engine
     };
 
+    let kit_guarded = guard_path_spaces(&kit);
+    let engine_guarded = guard_path_spaces(&engine_path);
+    let lua_guarded = guard_path_spaces(&format!("{engine_path}/lua"));
+    let fake_guarded = guard_path_spaces(&format!("{engine_path}/files"));
+    let lists_guarded = guard_path_spaces(&norm_dir(&paths.lists()));
+    let exclude_guarded = guard_path_spaces(&norm_dir(&paths.exclude_list()));
+
     line = line
-        .replace("$GETCURRENTDIR()", &kit)
-        .replace("%~dp0", &format!("{kit}/"))
-        .replace("$KIT", &kit)
-        .replace("$ENGINE", &engine_path)
-        .replace("$LUA", &format!("{engine_path}/lua"))
-        .replace("$FAKE", &format!("{engine_path}/files"))
-        .replace("$LISTS", &norm_dir(&paths.lists()))
-        .replace("$EXCLUDE", &norm_dir(&paths.exclude_list()))
+        .replace("$GETCURRENTDIR()", &kit_guarded)
+        .replace("%~dp0", &format!("{kit_guarded}/"))
+        .replace("$KIT", &kit_guarded)
+        .replace("$ENGINE", &engine_guarded)
+        .replace("$LUA", &lua_guarded)
+        .replace("$FAKE", &fake_guarded)
+        .replace("$LISTS", &lists_guarded)
+        .replace("$EXCLUDE", &exclude_guarded)
         .replace("{sni}", &settings.fake_sni)
         .replace("$EMPTY", "");
 
     let mut args = split(&line);
+    // Put the real spaces back now that the token boundaries are fixed.
+    for arg in &mut args {
+        if arg.contains(PATH_SPACE) {
+            *arg = arg.replace(PATH_SPACE, " ");
+        }
+    }
     args.retain(|a| {
         !a.is_empty() && !a.starts_with("--ssid-filter") && !a.starts_with("--nlm-filter")
     });
@@ -521,6 +547,41 @@ mod tests {
         assert!(r.args.iter().any(|a| a == "--payload=tls_client_hello"));
         // no unresolved placeholders left
         assert!(!r.args.iter().any(|a| a.contains('%') && a.contains("%")));
+    }
+
+    #[test]
+    fn render_keeps_paths_with_spaces_in_one_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().join("Manka Data"));
+        std::fs::create_dir_all(paths.lists()).unwrap();
+        std::fs::write(paths.hostlist_file(), "youtube.com\n").unwrap();
+        let engine = paths.root().join("Program Files/Manka/zapret");
+        let strategy = Strategy::new(
+            "spaces",
+            Engine::Zapret2,
+            "spaces",
+            "--lua-init=@$LUA/zapret-lib.lua --hostlist=$LISTS/effective-hostlist.txt",
+        );
+        let settings = Settings {
+            bypass_scope: "all".into(),
+            block_quic: false,
+            ..Default::default()
+        };
+        let rendered = render(&strategy, &settings, &paths, Some(&engine), None).unwrap();
+        // The whole path stayed one argv token. Before the fix it was split at
+        // "Program", and winws2 failed with "LUA file '/cygdrive/c/Program'".
+        assert!(rendered.args.iter().any(|a| {
+            a.starts_with("--lua-init=@")
+                && a.contains("Program Files")
+                && a.ends_with("/lua/zapret-lib.lua")
+        }));
+        assert!(rendered.args.iter().any(|a| {
+            a.starts_with("--hostlist=")
+                && a.contains("Manka Data")
+                && a.ends_with("/effective-hostlist.txt")
+        }));
+        // The log/command-line rendering quotes a token with spaces.
+        assert!(rendered.command_line.contains("\"--lua-init=@"));
     }
 
     #[test]

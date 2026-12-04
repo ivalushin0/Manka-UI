@@ -17,7 +17,18 @@ fn default_port() -> u16 {
 }
 
 fn default_targets() -> Vec<String> {
-    vec!["youtube".into(), "discord".into(), "general".into()]
+    // All probe groups except Telegram Web. Telegram is restored by the
+    // MTProto proxy, not by a DPI desync, so selecting it by default only
+    // makes every strategy look degraded.
+    vec![
+        "youtube".into(),
+        "discord".into(),
+        "general".into(),
+        "instagram".into(),
+        "facebook".into(),
+        "tiktok".into(),
+        "cdn".into(),
+    ]
 }
 
 fn default_requests() -> u32 {
@@ -156,6 +167,10 @@ pub struct Settings {
     /// installations are auto-marked completed at startup when the engine is
     /// already present.
     pub setup_completed: bool,
+    /// Settings schema. Missing in pre-0.5.1 files; field-level default 0
+    /// distinguishes an upgrade from a fresh install (whose Default is 1).
+    #[serde(default)]
+    pub settings_version: u32,
 }
 
 impl Default for Settings {
@@ -222,8 +237,22 @@ impl Default for Settings {
             theme: default_theme(),
             close_to_tray: true,
             setup_completed: false,
+            settings_version: SETTINGS_SCHEMA,
         }
     }
+}
+
+/// Bump when `Settings::migrate` needs to run for the new build.
+const SETTINGS_SCHEMA: u32 = 1;
+
+/// Old builds shipped a narrow target set. An existing settings file that
+/// still uses it should get the new "all except Telegram" default; a custom
+/// selection is left alone.
+fn is_legacy_target_set(ids: &[String]) -> bool {
+    !ids.is_empty()
+        && ids
+            .iter()
+            .all(|id| matches!(id.as_str(), "youtube" | "discord" | "general"))
 }
 
 impl Settings {
@@ -235,7 +264,12 @@ impl Settings {
         if file.exists() {
             match std::fs::read_to_string(&file) {
                 Ok(text) => match serde_json::from_str::<Settings>(&text) {
-                    Ok(settings) => return settings,
+                    Ok(mut settings) => {
+                        if settings.migrate() {
+                            let _ = settings.save(paths);
+                        }
+                        return settings;
+                    }
                     Err(e) => {
                         let backup = file.with_extension(format!(
                             "corrupt-{}.json",
@@ -264,6 +298,29 @@ impl Settings {
 
     pub fn save(&self, paths: &Paths) -> std::io::Result<()> {
         crate::util::write_json(&paths.settings_file(), self)
+    }
+
+    /// Apply one-time migrations and keep the legacy `autoselect_targets`
+    /// field in sync with `targets`. There is one target list in the UI now:
+    /// the watchdog and autoselect must not measure different groups.
+    pub fn migrate(&mut self) -> bool {
+        let mut changed = false;
+        if self.settings_version < SETTINGS_SCHEMA {
+            if self.targets.is_empty() || is_legacy_target_set(&self.targets) {
+                self.targets = default_targets();
+            }
+            if self.autoselect_targets.is_empty() || is_legacy_target_set(&self.autoselect_targets)
+            {
+                self.autoselect_targets = self.targets.clone();
+            }
+            self.settings_version = SETTINGS_SCHEMA;
+            changed = true;
+        }
+        if self.autoselect_targets != self.targets {
+            self.autoselect_targets = self.targets.clone();
+            changed = true;
+        }
+        changed
     }
 
     pub fn active_strategy(&self, engine: Engine) -> Option<&String> {
@@ -537,6 +594,56 @@ mod tests {
             text.lines().filter(|l| l.trim() == "youtube.com").count(),
             1
         );
+    }
+
+    #[test]
+    fn default_targets_cover_all_groups_except_telegram() {
+        let s = Settings::default();
+        assert!(s.targets.contains(&"youtube".into()));
+        assert!(s.targets.contains(&"discord".into()));
+        assert!(s.targets.contains(&"instagram".into()));
+        assert!(s.targets.contains(&"facebook".into()));
+        assert!(s.targets.contains(&"tiktok".into()));
+        assert!(s.targets.contains(&"cdn".into()));
+        assert!(!s.targets.contains(&"telegram".into()));
+        assert_eq!(s.targets, s.autoselect_targets);
+    }
+
+    #[test]
+    fn missing_schema_deserializes_as_old() {
+        let mut value = serde_json::to_value(Settings::default()).unwrap();
+        value.as_object_mut().unwrap().remove("settings_version");
+        let s: Settings = serde_json::from_value(value).unwrap();
+        assert_eq!(s.settings_version, 0);
+    }
+
+    #[test]
+    fn migration_expands_legacy_target_subset() {
+        let mut s = Settings {
+            settings_version: 0,
+            targets: vec!["youtube".into(), "discord".into()],
+            autoselect_targets: vec!["youtube".into(), "discord".into()],
+            ..Default::default()
+        };
+        assert!(s.migrate());
+        assert!(s.targets.contains(&"tiktok".into()));
+        assert!(!s.targets.contains(&"telegram".into()));
+        assert_eq!(s.targets, s.autoselect_targets);
+        assert_eq!(s.settings_version, SETTINGS_SCHEMA);
+        // A second run is a no-op.
+        assert!(!s.migrate());
+    }
+
+    #[test]
+    fn migration_keeps_custom_target_selection() {
+        let mut s = Settings {
+            settings_version: 0,
+            targets: vec!["youtube".into(), "tiktok".into()],
+            ..Default::default()
+        };
+        s.migrate();
+        assert_eq!(s.targets, vec!["youtube", "tiktok"]);
+        assert_eq!(s.autoselect_targets, s.targets);
     }
 
     #[test]

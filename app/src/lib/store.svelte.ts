@@ -516,8 +516,9 @@ class Store {
     this.autoBusy = true;
     this.auto = null;
     try {
-      const ids = s.autoselect_targets.length ? s.autoselect_targets : s.targets;
-      const targets = s.autoselect_full ? this.targetsFor(ids) : this.quickTargetsFor(ids);
+      // The backend resolves targets from settings.targets and autoselect_full.
+      // Autoselect and the watchdog must not build two different URL lists.
+      const targets: string[] = [];
       this.auto = await api.autoStart({
         engines: [s.engine],
         targets,
@@ -538,13 +539,6 @@ class Store {
   targetsFor(ids: string[]): string[] {
     const groups = this.data?.target_groups ?? [];
     const grouped = groups.filter((g) => ids.includes(g.id)).flatMap((g) => g.urls);
-    return [...new Set([...grouped, ...this.customTargets()])];
-  }
-
-  /** Quick runs check the two most representative URLs per group (plus custom ones). */
-  quickTargetsFor(ids: string[]): string[] {
-    const groups = this.data?.target_groups ?? [];
-    const grouped = groups.filter((g) => ids.includes(g.id)).flatMap((g) => g.urls.slice(0, 2));
     return [...new Set([...grouped, ...this.customTargets()])];
   }
 
