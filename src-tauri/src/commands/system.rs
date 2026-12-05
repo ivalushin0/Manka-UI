@@ -123,6 +123,8 @@ pub fn show_main(app: AppHandle, screen: Option<String>) -> Result<(), String> {
             "auto",
             "components",
             "telegram",
+            "warp",
+            "monitor",
             "doctor",
             "settings",
             "logs",

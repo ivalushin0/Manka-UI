@@ -42,6 +42,12 @@ export interface NetworkProfile {
   updated_at: number;
 }
 
+export interface AppRule {
+  path: string;
+  name: string;
+  enabled: boolean;
+}
+
 export interface Settings {
   enabled: boolean;
   engine: Engine;
@@ -51,6 +57,12 @@ export interface Settings {
   fake_sni: string;
   block_quic: boolean;
   discord_voice: boolean;
+  game_filter_mode: "off" | "tcp" | "udp" | "all";
+  game_filter_tcp: string;
+  game_filter_udp: string;
+  ipset_enabled: boolean;
+  app_rules_enabled: boolean;
+  app_rules: AppRule[];
   autostart: boolean;
   start_minimized: boolean;
   /** "list" — по списку доменов; "all" — весь TLS/HTTP-трафик */
@@ -302,6 +314,30 @@ export interface AutoRequest {
 export interface TgwsCheck {
   ok: boolean;
   output: string;
+}
+
+export interface RunningApp {
+  name: string;
+  path: string;
+}
+
+export interface ProcessTraffic {
+  pid: number;
+  name: string;
+  path: string;
+  down_bps: number;
+  up_bps: number;
+  total_down: number;
+  total_up: number;
+}
+
+export interface TrafficSnapshot {
+  at: number;
+  download_bps: number;
+  upload_bps: number;
+  total_down: number;
+  total_up: number;
+  processes: ProcessTraffic[];
 }
 
 export interface WarpStatus {

@@ -11,9 +11,97 @@ use crate::engine::{bring_engine_up, start_proxy_impl};
 use crate::state::{app_log, persist_settings, settings_of, CoreState};
 use crate::tray::refresh_tray;
 
+fn rules_running(rules: &[manka_core::settings::AppRule]) -> bool {
+    let procs = manka_core::util::list_processes();
+    rules.iter().filter(|r| r.enabled).any(|rule| {
+        let path = rule.path.trim();
+        if path.is_empty() {
+            return false;
+        }
+        procs.iter().any(|(_, name, proc_path)| {
+            proc_path.eq_ignore_ascii_case(path)
+                || (proc_path.is_empty() && name.eq_ignore_ascii_case(&rule.name))
+        })
+    })
+}
+
+/// Application rules: while at least one selected program is running, keep the
+/// bypass on; when the last one exits, restore the state it had before. This is
+/// deliberately an automation, not per-process packet filtering: stock winws
+/// cannot select packets by process, and Manka does not ship a modified
+/// WinDivert engine. The UI says so.
+fn spawn_app_rule_watcher(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut was_running = false;
+        let mut auto_enabled = false;
+        let mut previous_enabled = false;
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let state = app.state::<CoreState>();
+            let settings = settings_of(&state);
+            if !settings.app_rules_enabled || settings.app_rules.is_empty() {
+                was_running = false;
+                if auto_enabled {
+                    auto_enabled = false;
+                    let mut next = settings_of(&state);
+                    next.enabled = previous_enabled;
+                    let _ = persist_settings(&state, &next);
+                    if previous_enabled {
+                        if manka_core::util::is_elevated() {
+                            let _ = bring_engine_up(&state).await;
+                        }
+                    } else {
+                        let _ = crate::engine::bring_engine_down(&state).await;
+                    }
+                    let _ = app.emit("status-changed", ());
+                }
+                continue;
+            }
+            let Ok(_guard) = state.auto_lock.try_lock() else {
+                continue;
+            };
+            let running = rules_running(&settings.app_rules);
+            if running && !was_running {
+                was_running = true;
+                if !settings.enabled {
+                    previous_enabled = settings.enabled;
+                    if manka_core::util::is_elevated() {
+                        app_log(&state, "app rules: matched process, enabling bypass");
+                        match bring_engine_up(&state).await {
+                            Ok(_) => auto_enabled = true,
+                            Err(e) => {
+                                app_log(&state, &format!("app rules: engine start failed: {e}"))
+                            }
+                        }
+                        let _ = app.emit("status-changed", ());
+                    }
+                }
+            } else if !running && was_running {
+                was_running = false;
+                if auto_enabled {
+                    auto_enabled = false;
+                    let mut next = settings_of(&state);
+                    next.enabled = previous_enabled;
+                    let _ = persist_settings(&state, &next);
+                    if previous_enabled {
+                        if manka_core::util::is_elevated() {
+                            let _ = bring_engine_up(&state).await;
+                        }
+                    } else {
+                        let _ = crate::engine::bring_engine_down(&state).await;
+                    }
+                    app_log(&state, "app rules: process exited, restoring bypass state");
+                    let _ = app.emit("status-changed", ());
+                }
+            }
+        }
+    });
+}
+
 /// Background loop: scheduled list refresh, process supervision (restart of
 /// dead engine/proxy) and the conservative self-healing watchdog.
 pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
+    spawn_app_rule_watcher(app.clone());
     tauri::async_runtime::spawn(async move {
         let mut last_cf_refresh = manka_core::util::now_ms();
         // Supervisor backoff state. Kept in memory on purpose: an app restart

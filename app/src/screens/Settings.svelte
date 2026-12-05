@@ -5,14 +5,23 @@
   import { store } from "../lib/store.svelte";
   import { api } from "../lib/api";
   import { locale, t } from "../lib/i18n.svelte";
+  import type { RunningApp } from "../lib/types";
 
-  type Tab = "general" | "bypass" | "network" | "updates" | "system";
+  type Tab = "general" | "bypass" | "apps" | "network" | "updates" | "system";
   let tab = $state<Tab>("general");
   let confirmUninstall = $state(false);
+  let ipsetText = $state("");
+  let ipsetBusy = $state(false);
+  let ipsetLoaded = $state(false);
+  let runningApps = $state<RunningApp[]>([]);
+  let appChoice = $state("");
+  let appsBusy = $state(false);
+  let appsLoaded = $state(false);
 
   const tabs = $derived<{ id: Tab; label: string; icon: string }[]>([
     { id: "general", label: t("settings.tabGeneral"), icon: "sliders" },
     { id: "bypass", label: t("settings.tabBypass"), icon: "shield" },
+    { id: "apps", label: t("settings.tabApps"), icon: "gamepad" },
     { id: "network", label: t("settings.tabNetwork"), icon: "globe" },
     { id: "updates", label: t("settings.tabUpdates"), icon: "download" },
     { id: "system", label: t("settings.tabSystem"), icon: "info" },
@@ -43,6 +52,78 @@
       store.fail(e);
     }
   }
+
+  async function loadIpset() {
+    try {
+      ipsetText = await api.ipsetGet();
+      ipsetLoaded = true;
+    } catch (e) {
+      store.fail(e);
+    }
+  }
+
+  async function saveIpset() {
+    ipsetBusy = true;
+    try {
+      const count = await api.ipsetSave(ipsetText);
+      ipsetLoaded = true;
+      store.notify(t("settings.ipsetSaved", { count }));
+    } catch (e) {
+      store.fail(e);
+    } finally {
+      ipsetBusy = false;
+    }
+  }
+
+  async function buildIpset(kind: string) {
+    ipsetBusy = true;
+    try {
+      ipsetText = await api.ipsetBuild(kind);
+      ipsetLoaded = true;
+      store.notify(t("settings.ipsetBuilt"));
+    } catch (e) {
+      store.fail(e);
+    } finally {
+      ipsetBusy = false;
+    }
+  }
+
+  async function loadRunningApps() {
+    appsBusy = true;
+    try {
+      runningApps = await api.runningApps();
+      appsLoaded = true;
+      if (!runningApps.some((a) => a.path === appChoice)) appChoice = runningApps[0]?.path ?? "";
+    } catch (e) {
+      store.fail(e);
+    } finally {
+      appsBusy = false;
+    }
+  }
+
+  function addAppRule() {
+    if (!appChoice || !settings) return;
+    const app = runningApps.find((a) => a.path === appChoice);
+    if (!app) return;
+    if (settings.app_rules.some((r) => r.path.toLowerCase() === app.path.toLowerCase())) {
+      store.notify(t("settings.appAlreadyAdded"));
+      return;
+    }
+    void store.saveSettings({
+      app_rules: [...settings.app_rules, { name: app.name, path: app.path, enabled: true }],
+    });
+    store.notify(t("settings.appAdded", { name: app.name }));
+  }
+
+  function removeAppRule(path: string) {
+    if (!settings) return;
+    void store.saveSettings({ app_rules: settings.app_rules.filter((r) => r.path !== path) });
+  }
+
+  $effect(() => {
+    if (tab === "bypass" && !ipsetLoaded) void loadIpset();
+    if (tab === "apps" && !appsLoaded && !appsBusy) void loadRunningApps();
+  });
 </script>
 
 <div class="page">
@@ -164,6 +245,87 @@
   </div>
 
   <div class="card">
+    <div class="card-title"><Icon name="gamepad" size={18} /> {t("settings.gameFilter")}</div>
+    <div class="small muted" style="margin-bottom:12px;line-height:1.55">
+      {t("settings.gameFilterDesc")}
+    </div>
+    <div class="grid-2">
+      <label class="field">
+        {t("settings.gameFilterMode")}
+        <select
+          value={settings?.game_filter_mode ?? "off"}
+          onchange={(e) =>
+            store.saveSettings({
+              game_filter_mode: (e.target as HTMLSelectElement).value as "off" | "tcp" | "udp" | "all",
+            })}
+        >
+          <option value="off">{t("settings.gameFilterOff")}</option>
+          <option value="tcp">{t("settings.gameFilterTcp")}</option>
+          <option value="udp">{t("settings.gameFilterUdp")}</option>
+          <option value="all">{t("settings.gameFilterAll")}</option>
+        </select>
+      </label>
+      <div></div>
+      <label class="field">
+        {t("settings.gameFilterTcpRange")}
+        <input
+          type="text"
+          value={settings?.game_filter_tcp ?? "1024-65535"}
+          onchange={(e) => store.saveSettings({ game_filter_tcp: (e.target as HTMLInputElement).value })}
+        />
+      </label>
+      <label class="field">
+        {t("settings.gameFilterUdpRange")}
+        <input
+          type="text"
+          value={settings?.game_filter_udp ?? "1024-65535"}
+          onchange={(e) => store.saveSettings({ game_filter_udp: (e.target as HTMLInputElement).value })}
+        />
+      </label>
+    </div>
+    <div class="small dim" style="margin-top:10px;line-height:1.55">
+      {t("settings.gameFilterNote")}
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title"><Icon name="globe" size={18} /> {t("settings.ipset")}</div>
+    <div class="small muted" style="margin-bottom:12px;line-height:1.55">
+      {t("settings.ipsetDesc")}
+    </div>
+    <label class="check" style="margin-bottom:12px">
+      <input
+        type="checkbox"
+        checked={settings?.ipset_enabled ?? false}
+        onchange={(e) => store.saveSettings({ ipset_enabled: (e.target as HTMLInputElement).checked })}
+      />
+      {t("settings.ipsetEnable")}
+    </label>
+    <textarea
+      style="min-height:150px;font-family:'Cascadia Mono',Consolas,monospace;font-size:12px"
+      placeholder={t("settings.ipsetPlaceholder")}
+      bind:value={ipsetText}
+    ></textarea>
+    <div class="row" style="margin-top:10px;flex-wrap:wrap">
+      <button class="btn small" onclick={saveIpset} disabled={ipsetBusy}>
+        <Icon name="check" size={14} /> {t("settings.ipsetSave")}
+      </button>
+      <button class="btn small ghost" onclick={() => buildIpset("discord")} disabled={ipsetBusy}>
+        <Icon name="download" size={14} /> {t("settings.ipsetBuildDiscord")}
+      </button>
+      <button class="btn small ghost" onclick={() => buildIpset("youtube")} disabled={ipsetBusy}>
+        <Icon name="download" size={14} /> {t("settings.ipsetBuildYoutube")}
+      </button>
+      <span class="small dim" style="margin-left:auto">
+        {ipsetText.trim() ? t("settings.ipsetLines", { count: ipsetText.split("\n").filter((l) => l.trim() && !l.trim().startsWith("#")).length }) : t("settings.ipsetEmpty")}
+      </span>
+    </div>
+    <div class="small dim" style="margin-top:8px;line-height:1.55">
+      {t("settings.ipsetNote")}
+    </div>
+  </div>
+
+  <div class="card">
     <div class="card-title"><Icon name="bolt" size={18} /> {t("settings.diagTargets")}</div>
     <div class="row">
       {#each store.data?.target_groups ?? [] as g (g.id)}
@@ -180,6 +342,59 @@
         onchange={(e) => store.saveSettings({ custom_targets: (e.target as HTMLTextAreaElement).value })}
       ></textarea>
     </label>
+  </div>
+  {/if}
+
+  {#if tab === "apps"}
+  <div class="card">
+    <div class="card-title"><Icon name="gamepad" size={18} /> {t("settings.apps")}</div>
+    <div class="small muted" style="margin-bottom:12px;line-height:1.55">
+      {t("settings.appsDesc")}
+    </div>
+    <label class="check">
+      <input
+        type="checkbox"
+        checked={settings?.app_rules_enabled ?? false}
+        onchange={(e) => store.saveSettings({ app_rules_enabled: (e.target as HTMLInputElement).checked })}
+      />
+      {t("settings.appsEnable")}
+    </label>
+
+    {#if settings?.app_rules.length}
+      <div class="list" style="margin-top:14px">
+        {#each settings.app_rules as rule (rule.path)}
+          <div class="list-item">
+            <span class="badge muted">{rule.name || "app"}</span>
+            <span class="grow small mono ellipsis" title={rule.path}>{rule.path}</span>
+            <button class="btn small ghost" onclick={() => removeAppRule(rule.path)}>
+              <Icon name="trash" size={14} />
+            </button>
+          </div>
+        {/each}
+      </div>
+    {:else}
+      <div class="empty" style="margin-top:14px">{t("settings.appsEmpty")}</div>
+    {/if}
+
+    <div class="row" style="margin-top:14px;align-items:flex-end">
+      <label class="field grow">
+        {t("settings.appsAdd")}
+        <select bind:value={appChoice} disabled={appsBusy || runningApps.length === 0}>
+          {#each runningApps as app (app.path)}
+            <option value={app.path}>{app.name} — {app.path}</option>
+          {/each}
+        </select>
+      </label>
+      <button class="btn" onclick={addAppRule} disabled={appsBusy || !appChoice}>
+        <Icon name="check" size={14} /> {t("settings.appsAddButton")}
+      </button>
+      <button class="btn small ghost" onclick={loadRunningApps} disabled={appsBusy}>
+        <Icon name="refresh" size={14} />
+      </button>
+    </div>
+    <div class="small dim" style="margin-top:10px;line-height:1.55">
+      {t("settings.appsNote")}
+    </div>
   </div>
   {/if}
 
@@ -501,6 +716,12 @@
     color: white;
     background: linear-gradient(135deg, rgba(124, 92, 255, 0.32), rgba(34, 211, 238, 0.12));
     box-shadow: inset 0 0 0 1px rgba(124, 92, 255, 0.35);
+  }
+
+  .ellipsis {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .danger-zone {

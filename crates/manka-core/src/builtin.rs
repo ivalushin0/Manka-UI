@@ -99,6 +99,9 @@ pub fn builtin() -> Vec<Strategy> {
         &["youtube"],
     ));
 
+    // ---- Flowseal port (direct, built in; no runtime repository download)
+    out.extend(crate::flowseal::strategies());
+
     // ---- legacy Zapret (winws.exe)
     out.push(strategy(
         "builtin-z1-fake-multisplit",

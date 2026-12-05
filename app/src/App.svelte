@@ -12,6 +12,7 @@
   import Components from "./screens/Components.svelte";
   import Telegram from "./screens/Telegram.svelte";
   import Warp from "./screens/Warp.svelte";
+  import Monitor from "./screens/Monitor.svelte";
   import SettingsScreen from "./screens/Settings.svelte";
   import Logs from "./screens/Logs.svelte";
   import Doctor from "./screens/Doctor.svelte";
@@ -28,6 +29,7 @@
       { id: "components", label: t("nav.components"), icon: "package" },
       { id: "telegram", label: t("nav.telegram"), icon: "send" },
       { id: "warp", label: t("nav.warp"), icon: "cloud" },
+      { id: "monitor", label: t("nav.monitor"), icon: "activity" },
       { id: "doctor", label: t("nav.doctor"), icon: "stethoscope" },
       { id: "logs", label: t("nav.logs"), icon: "terminal" },
         { id: "settings", label: t("nav.settings"), icon: "sliders" },
@@ -146,6 +148,7 @@
             "components",
             "telegram",
             "warp",
+            "monitor",
             "doctor",
             "settings",
             "logs",
@@ -290,6 +293,8 @@
           <Telegram />
         {:else if store.screen === "warp"}
           <Warp />
+        {:else if store.screen === "monitor"}
+          <Monitor />
         {:else if store.screen === "doctor"}
           <Doctor />
         {:else if store.screen === "settings"}

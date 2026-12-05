@@ -75,6 +75,24 @@ fn default_true() -> bool {
     true
 }
 
+fn default_game_ports() -> String {
+    "1024-65535".into()
+}
+
+fn default_game_off() -> String {
+    "off".into()
+}
+
+/// A program that should keep the bypass enabled while it is running.
+/// `path` is the canonical executable path; `name` is only for the UI.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppRule {
+    pub path: String,
+    pub name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -95,6 +113,25 @@ pub struct Settings {
     /// blackholed voice/stream IP.
     #[serde(default = "default_true")]
     pub discord_voice: bool,
+    /// off | tcp | udp | all. Widens WinDivert capture to the high game
+    /// ports and adds the matching desync profile. Off by default: a wide
+    /// UDP filter can interfere with games that do not need help.
+    #[serde(default = "default_game_off")]
+    pub game_filter_mode: String,
+    #[serde(default = "default_game_ports")]
+    pub game_filter_tcp: String,
+    #[serde(default = "default_game_ports")]
+    pub game_filter_udp: String,
+    /// Apply the extra IP-list profiles (`--ipset`) for resources that are
+    /// blocked by address rather than by domain.
+    #[serde(default)]
+    pub ipset_enabled: bool,
+    /// Automation rules: turn the bypass on while one of these programs is
+    /// running and restore the previous state afterwards.
+    #[serde(default)]
+    pub app_rules_enabled: bool,
+    #[serde(default)]
+    pub app_rules: Vec<AppRule>,
     pub autostart: bool,
     pub start_minimized: bool,
     /// "list" — обход только для доменов из manka-hostlist.txt (+ внешних
@@ -194,6 +231,12 @@ impl Default for Settings {
             fake_sni: "www.google.com".into(),
             block_quic: true,
             discord_voice: true,
+            game_filter_mode: "off".into(),
+            game_filter_tcp: default_game_ports(),
+            game_filter_udp: default_game_ports(),
+            ipset_enabled: false,
+            app_rules_enabled: false,
+            app_rules: Vec::new(),
             autostart: false,
             start_minimized: true,
             bypass_scope: default_scope(),

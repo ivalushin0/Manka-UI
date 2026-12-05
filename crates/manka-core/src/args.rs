@@ -59,6 +59,15 @@ pub fn join(args: &[String]) -> String {
 }
 
 /// Normalise a port list: "80, 443,50000-50100" -> "80,443,50000-50100".
+fn clean_port_range(value: &str) -> Option<String> {
+    let normalized = ports(value);
+    if normalized.is_empty() {
+        None
+    } else {
+        Some(normalized)
+    }
+}
+
 pub fn ports(value: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     for item in value.split([',', ' ', ';']) {
@@ -428,12 +437,96 @@ pub fn render(
     } else {
         Some(crate::lists::effective_hostlist(paths))
     };
-    let args = inject_hostlist(
+    let mut args = inject_hostlist(
         args,
         hostlist.as_deref(),
         settings.block_quic,
         strategy.engine,
     );
+    // Game filter and IPSet are overlay profiles. They are appended after
+    // hostlist injection on purpose: an IP-range profile must not receive a
+    // domain hostlist, otherwise the IP bypass stops working.
+    if strategy.engine == Engine::Zapret2 {
+        let ipset = crate::lists::ipset_file(paths);
+        let ipset_usable =
+            settings.ipset_enabled && ipset.metadata().map(|m| m.len() > 0).unwrap_or(false);
+        let strategy_has_ipset = args.iter().any(|a| a.starts_with("--ipset="));
+        let ipset_arg = ipset_usable.then(|| format!("--ipset={}", norm_dir(&ipset)));
+
+        let game_tcp = clean_port_range(&settings.game_filter_tcp);
+        let game_udp = clean_port_range(&settings.game_filter_udp);
+        let game_mode = settings.game_filter_mode.as_str();
+        let game_tcp_on = matches!(game_mode, "tcp" | "all") && game_tcp.is_some();
+        let game_udp_on = matches!(game_mode, "udp" | "all") && game_udp.is_some();
+
+        if game_tcp_on || game_udp_on {
+            let mut widen = |key: &str, extra: Option<&String>| {
+                let Some(extra) = extra else { return };
+                let prefix = format!("{key}=");
+                if let Some(arg) = args.iter_mut().find(|a| a.starts_with(&prefix)) {
+                    let rest = arg.strip_prefix(&prefix).unwrap_or("");
+                    if !rest.split(',').any(|p| p == extra) {
+                        *arg = if rest.is_empty() {
+                            format!("{prefix}{extra}")
+                        } else {
+                            format!("{prefix}{rest},{extra}")
+                        };
+                    }
+                } else {
+                    args.push(format!("{prefix}{extra}"));
+                }
+            };
+            widen(tcp_key, game_tcp_on.then(|| game_tcp.as_ref().unwrap()));
+            widen(udp_key, game_udp_on.then(|| game_udp.as_ref().unwrap()));
+        }
+
+        if game_tcp_on {
+            let range = game_tcp.as_deref().unwrap_or_default();
+            args.push("--new".into());
+            args.push(format!("--filter-tcp={range}"));
+            if let Some(ipset) = &ipset_arg {
+                args.push(ipset.clone());
+            }
+            args.push("--payload=all".into());
+            args.push(
+                "--lua-desync=multisplit:pos=1:seqovl=568:seqovl_pattern=fake_default_tls".into(),
+            );
+        }
+        if game_udp_on {
+            let range = game_udp.as_deref().unwrap_or_default();
+            args.push("--new".into());
+            args.push(format!("--filter-udp={range}"));
+            if let Some(ipset) = &ipset_arg {
+                args.push(ipset.clone());
+            }
+            args.push("--payload=all".into());
+            args.push(
+                "--lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=12:payload=all"
+                    .into(),
+            );
+        }
+
+        if let Some(ipset) = ipset_arg {
+            // Only add the IP profiles when the strategy itself does not
+            // already carry its own --ipset (some CDPI kits do). The game
+            // profiles above also use --ipset, so check the original args.
+            if !strategy_has_ipset {
+                args.push("--new".into());
+                args.push("--filter-udp=443".into());
+                args.push(ipset.clone());
+                args.push("--payload=quic_initial".into());
+                args.push("--lua-desync=fake:blob=fake_default_quic:repeats=6".into());
+                args.push("--new".into());
+                args.push("--filter-tcp=80,443,8443".into());
+                args.push(ipset);
+                args.push("--payload=tls_client_hello,http_req".into());
+                args.push(
+                    "--lua-desync=multisplit:pos=1:seqovl=568:seqovl_pattern=fake_default_tls"
+                        .into(),
+                );
+            }
+        }
+    }
     let mut cleaned: Vec<String> = Vec::with_capacity(args.len());
     for a in args {
         if a == "--new"
@@ -772,6 +865,66 @@ mod tests {
         assert!(rendered.args.iter().any(|a| {
             a == "--lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=6"
         }));
+    }
+
+    #[test]
+    fn render_adds_game_filter_and_ipset_profiles() {
+        let (_dir, paths) = fixture();
+        std::fs::write(crate::lists::ipset_file(&paths), "203.0.113.0/24\n").unwrap();
+        let strategy = Strategy::new(
+            "game",
+            Engine::Zapret2,
+            "game",
+            "--wf-tcp-out=443 --wf-udp-out=443 --filter-tcp=443 --filter-l7=tls --payload=tls_client_hello --lua-desync=fake",
+        );
+        let settings = Settings {
+            bypass_scope: "all".into(),
+            block_quic: false,
+            discord_voice: false,
+            game_filter_mode: "all".into(),
+            game_filter_tcp: "1024-65535".into(),
+            game_filter_udp: "1024-65535".into(),
+            ipset_enabled: true,
+            ..Default::default()
+        };
+        let rendered = render(&strategy, &settings, &paths, None, None).unwrap();
+        assert!(rendered
+            .args
+            .iter()
+            .any(|a| a == "--wf-tcp-out=443,1024-65535"));
+        assert!(rendered
+            .args
+            .iter()
+            .any(|a| a == "--wf-udp-out=443,1024-65535"));
+        assert!(rendered.args.iter().any(|a| a == "--filter-tcp=1024-65535"));
+        assert!(rendered.args.iter().any(|a| a == "--filter-udp=1024-65535"));
+        assert!(
+            rendered
+                .args
+                .iter()
+                .filter(|a| a.starts_with("--ipset="))
+                .count()
+                >= 3
+        );
+        assert!(rendered
+            .args
+            .iter()
+            .any(|a| a == "--filter-tcp=80,443,8443"));
+    }
+
+    #[test]
+    fn every_flowseal_strategy_renders() {
+        let (_dir, paths) = fixture();
+        let settings = Settings::default();
+        for strategy in crate::builtin::builtin()
+            .into_iter()
+            .filter(|s| s.id.starts_with("flowseal-"))
+        {
+            let rendered = render(&strategy, &settings, &paths, None, None)
+                .unwrap_or_else(|e| panic!("{}: {e}", strategy.name));
+            assert!(rendered.args.iter().any(|a| a.starts_with("--wf-tcp-out=")));
+            assert!(rendered.args.iter().any(|a| a.starts_with("--wf-udp-out=")));
+        }
     }
 
     #[test]

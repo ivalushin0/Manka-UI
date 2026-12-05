@@ -363,6 +363,20 @@ pub fn terminate_pid(_pid: u32) -> bool {
 /// (pid, name, exe path) of running processes whose image name is in `names`.
 /// Used by the Doctor to find conflicting DPI tools.
 #[cfg(windows)]
+/// Every process visible to the current user. Used by the traffic monitor.
+#[cfg(windows)]
+pub fn list_processes() -> Vec<(u32, String, String)> {
+    proc32::list()
+        .into_iter()
+        .map(|p| (p.pid, p.name, p.path))
+        .collect()
+}
+
+#[cfg(not(windows))]
+pub fn list_processes() -> Vec<(u32, String, String)> {
+    Vec::new()
+}
+
 pub fn find_processes(names: &[&str]) -> Vec<(u32, String, String)> {
     if names.is_empty() {
         return Vec::new();

@@ -26,6 +26,7 @@ export type Screen =
   | "components"
   | "telegram"
   | "warp"
+  | "monitor"
   | "doctor"
   | "settings"
   | "logs";

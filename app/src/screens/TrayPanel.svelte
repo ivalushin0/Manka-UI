@@ -11,11 +11,10 @@
   const active = $derived(store.activeStrategy);
   const engine = $derived(store.data?.engine);
   const tgws = $derived(store.data?.components.find((c) => c.id === "tgws"));
+  const warp = $derived(store.data?.components.find((c) => c.id === "warp"));
   const proxyOn = $derived(store.data?.proxy.running ?? false);
+  const warpOn = $derived(store.warp?.connected ?? false);
   const engineName = $derived(settings?.engine === "zapret2" ? "Zapret 2" : "Zapret 1");
-  const scopeText = $derived(
-    settings?.bypass_scope === "all" ? t("home.scopeAll") : t("home.scopeList"),
-  );
   const stateText = $derived(
     store.engineRunning
       ? t("home.stateOn")
@@ -50,6 +49,10 @@
     await store.toggleProxy();
   }
 
+  async function toggleWarp() {
+    await store.toggleWarp();
+  }
+
   async function openMain(screen?: string) {
     try {
       await api.showMain(screen);
@@ -68,7 +71,9 @@
 
   onMount(() => {
     const offs: (() => void)[] = [];
-    void store.init();
+    void store.init().then(() => {
+      if (store.warpInstalled && !store.warp) void store.refreshWarp();
+    });
     void listen("status-changed", () => void store.refresh()).then((off) => offs.push(off));
     const timer = window.setInterval(() => void store.refreshStatus(), 3000);
     void getCurrentWindow()
@@ -112,19 +117,6 @@
   </div>
 
   <div class="toggles">
-    <button
-      class="toggle"
-      onclick={toggleInternet}
-      disabled={store.busy || (!store.elevated && !store.engineRunning)}
-    >
-      <span class="toggle-icon"><Icon name="shield" size={17} /></span>
-      <span class="grow" style="min-width:0">
-        <span class="toggle-title">{t("tray.internet")}</span>
-        <span class="small dim clamp">{engineName} · {scopeText}</span>
-      </span>
-      <span class="switch" class:on={store.engineRunning}><span></span></span>
-    </button>
-
     {#if store.telegramInstalled}
       <button class="toggle" onclick={toggleTelegram} disabled={store.busy || !tgws?.installed}>
         <span class="toggle-icon tg"><Icon name="send" size={17} /></span>
@@ -137,6 +129,25 @@
         <span class="switch" class:on={proxyOn}><span></span></span>
       </button>
     {/if}
+
+    {#if warp?.installed}
+      <button class="toggle" onclick={toggleWarp} disabled={store.warpBusy}>
+        <span class="toggle-icon warp"><Icon name="cloud" size={17} /></span>
+        <span class="grow" style="min-width:0">
+          <span class="toggle-title">Cloudflare WARP</span>
+          <span class="small dim clamp">
+            {store.warpBusy
+              ? warpOn
+                ? t("warp.disconnecting")
+                : t("warp.connecting")
+              : warpOn
+                ? t("warp.connected")
+                : t("warp.disconnected")}
+          </span>
+        </span>
+        <span class="switch" class:on={warpOn}><span></span></span>
+      </button>
+    {/if}
   </div>
 
   <div class="actions">
@@ -146,6 +157,9 @@
     <div class="quick">
       <button class="btn small ghost" onclick={() => openMain("auto")}>
         <Icon name="wand" size={14} /> {t("tray.pick")}
+      </button>
+      <button class="btn small ghost" onclick={() => openMain("monitor")}>
+        <Icon name="activity" size={14} /> {t("nav.monitor")}
       </button>
       <button class="btn small ghost" onclick={() => openMain("settings")}>
         <Icon name="sliders" size={14} /> {t("tray.settings")}
@@ -303,6 +317,12 @@
     border-color: rgba(34, 211, 238, 0.22);
   }
 
+  .toggle-icon.warp {
+    color: #ffc47a;
+    background: rgba(245, 158, 11, 0.1);
+    border-color: rgba(245, 158, 11, 0.24);
+  }
+
   .toggle-title {
     display: block;
     font-size: 12.5px;
@@ -361,8 +381,15 @@
 
   .quick {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .quick .btn {
+    padding-left: 6px;
+    padding-right: 6px;
+    font-size: 11px;
+    gap: 4px;
   }
 
   .foot {

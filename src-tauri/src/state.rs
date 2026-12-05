@@ -1,6 +1,7 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
+use manka_core::monitor::MonitorState;
 use manka_core::paths::Paths;
 use manka_core::runner::ProcessManager;
 use manka_core::settings::Settings;
@@ -11,6 +12,7 @@ pub struct CoreState {
     pub processes: ProcessManager,
     pub cancel: AtomicBool,
     pub auto_lock: tokio::sync::Mutex<()>,
+    pub monitor: Mutex<MonitorState>,
     /// Last picture painted into the tray, so the polling watcher only redraws
     /// the icon/menu when something actually changed.
     pub(crate) tray: Mutex<Option<TraySnapshot>>,

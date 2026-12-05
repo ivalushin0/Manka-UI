@@ -20,6 +20,12 @@
   "fake_sni": "www.google.com",
   "block_quic": true,
   "discord_voice": true,              // UDP voice/STUN profile for Discord
+  "game_filter_mode": "off",          // off | tcp | udp | all
+  "game_filter_tcp": "1024-65535",
+  "game_filter_udp": "1024-65535",
+  "ipset_enabled": false,             // lists/ipset-all.txt
+  "app_rules_enabled": false,
+  "app_rules": [{ "path": "C:\\...\\Discord.exe", "name": "Discord.exe", "enabled": true }],
   "autostart": false,
   "start_minimized": true,            // запуск сразу в трей
   "close_to_tray": true,

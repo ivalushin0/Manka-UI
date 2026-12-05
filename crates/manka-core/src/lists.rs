@@ -63,6 +63,12 @@ pub fn effective_hostlist_file(paths: &Paths) -> PathBuf {
     paths.lists().join("effective-hostlist.txt")
 }
 
+/// CIDR list used by the optional `--ipset` profiles. The user can paste it
+/// or build it from DNS names; it is never downloaded behind their back.
+pub fn ipset_file(paths: &Paths) -> PathBuf {
+    paths.lists().join("ipset-all.txt")
+}
+
 /// The hostlist the engine should actually use: the merged file when it
 /// exists, otherwise the built-in one.
 pub fn effective_hostlist(paths: &Paths) -> PathBuf {
