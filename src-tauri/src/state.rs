@@ -12,6 +12,10 @@ pub struct CoreState {
     pub processes: ProcessManager,
     pub cancel: AtomicBool,
     pub auto_lock: tokio::sync::Mutex<()>,
+    /// Full hostlist health check: separate from autoselect so it can run
+    /// while the engine is up and be cancelled independently.
+    pub list_check_cancel: AtomicBool,
+    pub list_check_lock: tokio::sync::Mutex<()>,
     pub monitor: Mutex<MonitorState>,
     /// Last picture painted into the tray, so the polling watcher only redraws
     /// the icon/menu when something actually changed.

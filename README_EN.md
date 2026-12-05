@@ -40,6 +40,7 @@ The app implements no network trickery itself: it orchestrates the official engi
 0.7.0 brings the unified **Pick & fix** screen: one auto-selection run chooses a
 global strategy and automatically moves services such as Discord and X/LinkedIn
 into dedicated profiles. Components and logs now live in Settings.
+0.7.1 adds a full domain-list health check in **Settings → Bypass**.
 
 ## Features
 
@@ -56,6 +57,18 @@ into dedicated profiles. Components and logs now live in Settings.
 | ✈️ **Telegram proxy** | Local MTProto proxy on `127.0.0.1:1443`, `tg://` link, Cloudflare route check. Independent of the bypass. |
 | 🗂 **Tray and autostart** | Close to tray, grey icon when the bypass is down, Task Scheduler autostart without a UAC prompt. |
 | 🌍 **Three UI languages** | Русский, English, українська. |
+
+## What's new in 0.7.1
+
+- **Full domain-list check.** Settings → Bypass → Domain lists shows how many
+  domains are bypassed and how many stay direct. Quick checks 500 domains; full
+  walks the whole `effective-hostlist` (about 81,000 entries) with progress and
+  a Stop button.
+- **Clear errors.** Domains without DNS are separated from network/TLS failures
+  and hidden by default — they are usually dead sites. Real failures can be
+  added to Services and get a targeted strategy with one click.
+- **Nothing is rebuilt.** Existing strategies, profiles and lists stay as they
+  are; the check only reads the list and reports.
 
 ## What's new in 0.7.0
 

@@ -7,9 +7,11 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use serde::Serialize;
+use futures_util::StreamExt;
+use serde::{Deserialize, Serialize};
 
 use crate::http;
 use crate::paths::Paths;
@@ -280,6 +282,235 @@ pub async fn update(paths: &Paths, settings: &Settings) -> ListsReport {
     // even when the regular list update failed.
     let _ = refresh_tgws_domains(paths).await;
     report
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct ListsStatus {
+    pub hostlist: u32,
+    pub effective: u32,
+    pub exclude: u32,
+    pub scope: String,
+    pub last_update: i64,
+    pub hostlist_path: String,
+    pub exclude_path: String,
+    pub effective_path: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct HostFailure {
+    pub domain: String,
+    pub error: String,
+    /// dns | timeout | tls | connect | network
+    #[serde(default)]
+    pub kind: String,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct HostlistCheckProgress {
+    pub checked: u32,
+    pub total: u32,
+    pub failed: u32,
+    pub dns_failed: u32,
+    pub skipped_excluded: u32,
+    pub cancelled: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct HostlistCheckReport {
+    pub started_at: i64,
+    pub finished_at: i64,
+    pub total: u32,
+    pub checked: u32,
+    pub failed: u32,
+    #[serde(default)]
+    pub dns_failed: u32,
+    pub skipped_excluded: u32,
+    pub cancelled: bool,
+    pub failures: Vec<HostFailure>,
+}
+
+fn count_domains(path: &Path) -> u32 {
+    fs::read_to_string(path)
+        .map(|text| parse_domain_lines(&text).len() as u32)
+        .unwrap_or(0)
+}
+
+pub fn status(paths: &Paths, settings: &Settings) -> ListsStatus {
+    ListsStatus {
+        hostlist: count_domains(&paths.hostlist_file()),
+        effective: count_domains(&effective_hostlist_file(paths)),
+        exclude: count_domains(&paths.exclude_list()),
+        scope: settings.bypass_scope.clone(),
+        last_update: settings.last_lists_update,
+        hostlist_path: paths.hostlist_file().to_string_lossy().to_string(),
+        exclude_path: paths.exclude_list().to_string_lossy().to_string(),
+        effective_path: effective_hostlist_file(paths).to_string_lossy().to_string(),
+    }
+}
+
+fn parse_domain_lines(text: &str) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let exact = line.starts_with('^');
+        let mut domain = line
+            .trim_start_matches('^')
+            .trim_start_matches("*.")
+            .to_lowercase();
+        while domain.ends_with('.') {
+            domain.pop();
+        }
+        if domain.is_empty()
+            || domain.len() > 253
+            || !domain.contains('.')
+            || domain.contains(char::is_whitespace)
+        {
+            continue;
+        }
+        if domain
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        {
+            out.push((domain, exact));
+        }
+    }
+    out
+}
+
+fn exclude_covers(domain: &str, exclude: &[(String, bool)]) -> bool {
+    exclude.iter().any(|(blocked, exact)| {
+        if *exact {
+            domain == blocked
+        } else {
+            domain == blocked || domain.ends_with(&format!(".{blocked}"))
+        }
+    })
+}
+
+fn domains_for_check(
+    paths: &Paths,
+    include_excluded: bool,
+    limit: Option<u32>,
+) -> Result<(Vec<String>, u32), String> {
+    let file = effective_hostlist_file(paths);
+    let mut text = fs::read_to_string(&file)
+        .map_err(|e| format!("Не удалось прочитать {}: {e}", file.display()))?;
+    let mut set: BTreeSet<String> = parse_domain_lines(&text)
+        .into_iter()
+        .map(|(domain, _)| domain)
+        .collect();
+    if set.is_empty() {
+        rebuild_effective(paths).map_err(|e| format!("Не удалось собрать список: {e}"))?;
+        text = fs::read_to_string(&file)
+            .map_err(|e| format!("Не удалось прочитать {}: {e}", file.display()))?;
+        set = parse_domain_lines(&text)
+            .into_iter()
+            .map(|(domain, _)| domain)
+            .collect();
+    }
+    let excluded = fs::read_to_string(paths.exclude_list())
+        .map(|t| parse_domain_lines(&t))
+        .unwrap_or_default();
+    let mut out: Vec<String> = Vec::new();
+    let mut skipped = 0u32;
+    for domain in set {
+        if !include_excluded && exclude_covers(&domain, &excluded) {
+            skipped += 1;
+            continue;
+        }
+        out.push(domain);
+    }
+    if let Some(limit) = limit.filter(|n| *n > 0) {
+        let limit = limit as usize;
+        if out.len() > limit {
+            let step = (out.len() / limit).max(1);
+            out = out.into_iter().step_by(step).take(limit).collect();
+        }
+    }
+    Ok((out, skipped))
+}
+
+/// Probe every domain from the effective hostlist. A domain is considered
+/// reachable when TLS and the HTTP response complete and up to 24 KB of the
+/// body can be read; this catches both an SNI block and the 16–20 KB freeze.
+pub async fn check_effective<F>(
+    paths: &Paths,
+    limit: Option<u32>,
+    timeout_sec: u32,
+    include_excluded: bool,
+    cancel: &AtomicBool,
+    progress: F,
+) -> Result<HostlistCheckReport, String>
+where
+    F: Fn(&HostlistCheckProgress) + Send + Sync,
+{
+    let (domains, skipped_excluded) = domains_for_check(paths, include_excluded, limit)?;
+    if domains.is_empty() {
+        return Err("Список доменов пуст".into());
+    }
+    let total = domains.len() as u32;
+    let client = crate::probe::client(timeout_sec.max(2));
+    let mut report = HostlistCheckReport {
+        started_at: crate::util::now_ms(),
+        total,
+        skipped_excluded,
+        ..Default::default()
+    };
+    progress(&HostlistCheckProgress {
+        total,
+        skipped_excluded,
+        ..Default::default()
+    });
+
+    let mut cancelled = false;
+    for chunk in domains.chunks(256) {
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        let results = futures_util::stream::iter(chunk.iter().cloned())
+            .map(|domain| {
+                let client = client.clone();
+                async move {
+                    let result = crate::probe::check_reachable(&client, &domain).await;
+                    (domain, result)
+                }
+            })
+            .buffer_unordered(64)
+            .collect::<Vec<_>>()
+            .await;
+        for (domain, result) in results {
+            if let Err(error) = result {
+                if error.kind == "dns" {
+                    report.dns_failed += 1;
+                }
+                report.failures.push(HostFailure {
+                    domain,
+                    error: error.message,
+                    kind: error.kind,
+                });
+            }
+        }
+        report.checked += chunk.len() as u32;
+        report.failed = report.failures.len() as u32;
+        progress(&HostlistCheckProgress {
+            checked: report.checked,
+            total,
+            failed: report.failed,
+            dns_failed: report.dns_failed,
+            skipped_excluded,
+            cancelled: false,
+        });
+    }
+    report.cancelled = cancelled;
+    report.finished_at = crate::util::now_ms();
+    let report_file = paths.results().join("hostlist-check.json");
+    crate::util::write_json(&report_file, &report)
+        .map_err(|e| format!("Не удалось сохранить отчёт: {e}"))?;
+    Ok(report)
 }
 
 #[cfg(test)]

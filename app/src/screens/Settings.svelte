@@ -7,6 +7,7 @@
   import { store } from "../lib/store.svelte";
   import { api } from "../lib/api";
   import { locale, t } from "../lib/i18n.svelte";
+  import { fmtTime } from "../lib/utils";
   import type { RunningApp } from "../lib/types";
 
   type Tab = "general" | "bypass" | "apps" | "network" | "components" | "updates" | "logs" | "system";
@@ -19,6 +20,30 @@
   let appChoice = $state("");
   let appsBusy = $state(false);
   let appsLoaded = $state(false);
+
+  let checkModal = $state(false);
+  let includeExcluded = $state(false);
+  let failureQuery = $state("");
+  let showAllFailures = $state(false);
+  let hideDns = $state(true);
+
+  const checkPc = $derived(
+    store.listCheck && store.listCheck.total
+      ? Math.round((store.listCheck.checked / store.listCheck.total) * 100)
+      : 0,
+  );
+  const listFailures = $derived.by(() => {
+    let list = store.listCheckReport?.failures ?? [];
+    if (hideDns) list = list.filter((f) => f.kind !== "dns");
+    const q = failureQuery.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (f) => f.domain.includes(q) || f.error.toLowerCase().includes(q),
+    );
+  });
+  const shownFailures = $derived(
+    showAllFailures ? listFailures : listFailures.slice(0, 100),
+  );
 
   const tabs = $derived<{ id: Tab; label: string; icon: string }[]>([
     { id: "general", label: t("settings.tabGeneral"), icon: "sliders" },
@@ -125,7 +150,13 @@
   }
 
   $effect(() => {
-    if (tab === "bypass" && !ipsetLoaded) void loadIpset();
+    if (tab === "bypass") {
+      if (!ipsetLoaded) void loadIpset();
+      if (!store.listsStatus) void store.loadListsStatus();
+      if (!store.listCheckReport && !store.listCheckBusy) {
+        void store.loadListCheckReport();
+      }
+    }
     if (tab === "apps" && !appsLoaded && !appsBusy) void loadRunningApps();
   });
 </script>
@@ -277,6 +308,138 @@
         {t("settings.discordVoiceDesc")}
       </div>
     </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title"><Icon name="layers" size={18} /> {t("lists.title")}</div>
+    <div class="small muted" style="line-height:1.55">{t("lists.subtitle")}</div>
+
+    {#if store.listsStatus}
+      <div class="kv" style="margin-top:12px">
+        <span class="k">{t("lists.bypass")}</span>
+        <span>
+          <b>{store.listsStatus.effective}</b> {t("lists.domains")} ·
+          {store.listsStatus.scope === "all" ? t("lists.scopeAll") : t("lists.scopeList")}
+        </span>
+        <span class="k">{t("lists.exclude")}</span>
+        <span>
+          <b>{store.listsStatus.exclude}</b> {t("lists.domains")} ·
+          {t("lists.excludeHint")}
+        </span>
+      </div>
+      <div class="small dim mono wrap" style="margin-top:8px;font-size:11px">
+        {store.listsStatus.effective_path}
+      </div>
+    {:else}
+      <div class="small dim" style="margin-top:10px">{t("common.loading")}</div>
+    {/if}
+
+    <div class="row" style="margin-top:12px;flex-wrap:wrap">
+      <button class="btn primary" onclick={() => (checkModal = true)} disabled={store.listCheckBusy}>
+        <Icon name="activity" size={15} /> {t("lists.checkAll")}
+      </button>
+      <button class="btn" onclick={() => store.updateLists()} disabled={store.listsBusy}>
+        <Icon name="refresh" size={15} />
+        {store.listsBusy ? t("components.refreshing") : t("settings.updateNow")}
+      </button>
+      <button class="btn ghost" onclick={() => api.openListsDir()}>
+        <Icon name="external" size={14} /> {t("lists.openFolder")}
+      </button>
+    </div>
+
+    {#if store.listCheckBusy && store.listCheck}
+      <div style="margin-top:14px">
+        <div class="row-between small">
+          <span>
+            {t("lists.checkRunning", {
+              checked: store.listCheck.checked,
+              total: store.listCheck.total,
+            })}
+          </span>
+          <span class="dim">{checkPc}%</span>
+        </div>
+        <div class="progress" style="margin-top:6px">
+          <span style="width:{checkPc}%"></span>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <span class="small dim">
+            {t("lists.failedCount", { count: store.listCheck.failed })}
+          </span>
+          <button class="btn small danger" style="margin-left:auto" onclick={() => store.cancelListCheck()}>
+            <Icon name="stop" size={14} /> {t("common.stop")}
+          </button>
+        </div>
+      </div>
+    {/if}
+
+    {#if store.listCheckReport}
+      <div class="banner" class:bad={store.listCheckReport.failed > 0} style="margin-top:14px">
+        <Icon name={store.listCheckReport.failed ? "info" : "check"} size={18} />
+        <span class="grow">
+          {store.listCheckReport.cancelled
+            ? t("lists.checkCancelled")
+            : t("lists.checkResult", {
+                checked: store.listCheckReport.checked,
+                total: store.listCheckReport.total,
+                failed: store.listCheckReport.failed,
+              })}
+          {#if store.listCheckReport.dns_failed}
+            · {t("lists.dnsCount", { count: store.listCheckReport.dns_failed })}
+          {/if}
+          {#if store.listCheckReport.skipped_excluded}
+            · {t("lists.skipped", { count: store.listCheckReport.skipped_excluded })}
+          {/if}
+          {#if store.listCheckReport.finished_at}
+            · {fmtTime(store.listCheckReport.finished_at)}
+          {/if}
+        </span>
+      </div>
+
+      {#if store.listCheckReport.failures.length}
+        <div class="row" style="margin-top:10px;flex-wrap:wrap">
+          <div class="search" style="max-width:360px">
+            <Icon name="search" size={14} />
+            <input type="text" placeholder={t("lists.searchPh")} bind:value={failureQuery} />
+          </div>
+          <label class="check small">
+            <input type="checkbox" bind:checked={hideDns} />
+            {t("lists.hideDns")}
+          </label>
+          <span class="badge bad">{listFailures.length}</span>
+        </div>
+        <div class="list" style="margin-top:8px;max-height:320px;overflow:auto">
+          {#each shownFailures as f (f.domain)}
+            <div class="list-item">
+              <span class="mono grow ellipsis" title={f.domain}>{f.domain}</span>
+              {#if f.kind === "dns"}<span class="badge muted">DNS</span>{/if}
+              <span class="small ellipsis" style="color:var(--bad-ink);max-width:40%" title={f.error}>
+                {f.error}
+              </span>
+              {#if f.kind !== "dns"}
+                <button class="btn small" onclick={() => store.addFailureService(f)}>
+                  {t("lists.addService")}
+                </button>
+              {/if}
+            </div>
+          {/each}
+        </div>
+        {#if listFailures.length > 100}
+          <div class="row" style="margin-top:8px;justify-content:center">
+            <button class="btn small ghost" onclick={() => (showAllFailures = !showAllFailures)}>
+              {showAllFailures
+                ? t("lists.showLess")
+                : t("lists.showAll", { count: listFailures.length })}
+            </button>
+          </div>
+        {/if}
+      {:else}
+        <div class="empty" style="margin-top:10px">
+          {store.listCheckReport.failures.length && hideDns
+            ? t("lists.onlyDns")
+            : t("lists.noFailures")}
+        </div>
+      {/if}
+    {/if}
   </div>
 
   <div class="card">
@@ -695,6 +858,48 @@
   </div>
   {/if}
 </div>
+
+{#if checkModal}
+  <Modal
+    title={t("lists.checkTitle")}
+    subtitle={t("lists.bypass")}
+    onclose={() => (checkModal = false)}
+  >
+    <div class="small muted" style="line-height:1.6">
+      {t("lists.checkText", { count: store.listsStatus?.effective ?? 0 })}
+    </div>
+    <label class="check" style="margin-top:12px">
+      <input type="checkbox" bind:checked={includeExcluded} />
+      {t("lists.includeExcluded")}
+    </label>
+    <div class="row" style="margin-top:16px;flex-wrap:wrap">
+      <button
+        class="btn primary"
+        onclick={() => {
+          checkModal = false;
+          void store.startListCheck(500, includeExcluded);
+        }}
+      >
+        <Icon name="bolt" size={15} /> {t("lists.checkQuick")}
+      </button>
+      <button
+        class="btn"
+        onclick={() => {
+          checkModal = false;
+          void store.startListCheck(null, includeExcluded);
+        }}
+      >
+        <Icon name="activity" size={15} /> {t("lists.checkFull")}
+      </button>
+      <button class="btn ghost" onclick={() => (checkModal = false)}>
+        {t("common.cancel")}
+      </button>
+    </div>
+    <div class="small dim" style="margin-top:10px;line-height:1.5">
+      {t("lists.checkFullHint")}
+    </div>
+  </Modal>
+{/if}
 
 {#if confirmUninstall}
   <Modal

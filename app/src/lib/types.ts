@@ -371,6 +371,45 @@ export interface AutoScope {
   domains: string[];
 }
 
+export interface ListsStatus {
+  hostlist: number;
+  effective: number;
+  exclude: number;
+  scope: string;
+  last_update: number;
+  hostlist_path: string;
+  exclude_path: string;
+  effective_path: string;
+}
+
+export interface HostFailure {
+  domain: string;
+  error: string;
+  /** dns | timeout | tls | connect | network */
+  kind: string;
+}
+
+export interface HostlistCheckProgress {
+  checked: number;
+  total: number;
+  failed: number;
+  dns_failed: number;
+  skipped_excluded: number;
+  cancelled: boolean;
+}
+
+export interface HostlistCheckReport {
+  started_at: number;
+  finished_at: number;
+  total: number;
+  checked: number;
+  failed: number;
+  dns_failed: number;
+  skipped_excluded: number;
+  cancelled: boolean;
+  failures: HostFailure[];
+}
+
 export interface TgwsCheck {
   ok: boolean;
   output: string;

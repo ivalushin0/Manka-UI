@@ -162,6 +162,15 @@ pub fn open_logs_dir(state: State<'_, CoreState>) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+pub fn open_lists_dir(state: State<'_, CoreState>) -> Result<(), String> {
+    std::process::Command::new("explorer")
+        .arg(state.paths.lists())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// HKCU Run key without the prefix: the native helper is rooted at HKCU.
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 

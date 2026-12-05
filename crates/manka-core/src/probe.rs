@@ -259,6 +259,88 @@ pub async fn check_sites(
     indexed.into_iter().map(|(_, r)| r).collect()
 }
 
+#[derive(Clone, Debug)]
+pub struct ReachError {
+    pub message: String,
+    pub kind: String,
+}
+
+fn truncate_utf8(text: &mut String, max: usize) {
+    if text.len() <= max {
+        return;
+    }
+    let mut end = max;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.truncate(end);
+}
+
+fn error_text(e: &reqwest::Error) -> String {
+    use std::error::Error;
+    let mut text = e.to_string();
+    let mut source = e.source();
+    // Some reqwest/hyper error chains contain a loop. Walking them without a
+    // depth limit froze the whole hostlist check on the first failed domain.
+    for _ in 0..6 {
+        let Some(cause) = source else { break };
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+        if text.len() > 240 {
+            break;
+        }
+    }
+    truncate_utf8(&mut text, 240);
+    text
+}
+
+fn reach_error(e: reqwest::Error) -> ReachError {
+    let message = error_text(&e);
+    let low = message.to_ascii_lowercase();
+    let kind = if low.contains("dns")
+        || low.contains("resolve")
+        || low.contains("lookup")
+        || low.contains("no such host")
+    {
+        "dns"
+    } else if e.is_timeout() {
+        "timeout"
+    } else if low.contains("tls")
+        || low.contains("certificate")
+        || low.contains("handshake")
+        || low.contains("schannel")
+    {
+        "tls"
+    } else if e.is_connect() {
+        "connect"
+    } else {
+        "network"
+    };
+    ReachError {
+        message,
+        kind: kind.to_string(),
+    }
+}
+
+/// Lightweight reachability probe for the full hostlist check: TLS plus an
+/// HTTP response. The body is deliberately not read: a single peer that sends
+/// headers and then stalls would freeze the whole 81k-domain run. Deep media
+/// checks stay in autoselect, where the target set is small.
+pub async fn check_reachable(client: &Client, domain: &str) -> Result<(), ReachError> {
+    let url = format!("https://{domain}/");
+    let resp = client
+        .get(&url)
+        .header("Connection", "close")
+        .header("Accept-Encoding", "identity")
+        .send()
+        .await
+        .map_err(reach_error)?;
+    let _ = resp.status();
+    drop(resp);
+    Ok(())
+}
+
 async fn once(client: &Client, url: &str) -> Result<(u16, u64), String> {
     let mut resp = client
         .get(url)
@@ -293,9 +375,7 @@ async fn once(client: &Client, url: &str) -> Result<(u16, u64), String> {
 
 fn short_err(e: reqwest::Error) -> String {
     let mut text = e.to_string();
-    if text.len() > 160 {
-        text.truncate(160);
-    }
+    truncate_utf8(&mut text, 160);
     text
 }
 
@@ -320,6 +400,14 @@ pub fn score(results: &[SiteResult]) -> (u32, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn truncation_keeps_utf8_boundary() {
+        let mut text = "ошибка".repeat(100);
+        truncate_utf8(&mut text, 20);
+        assert!(text.len() <= 20);
+        assert!(text.chars().all(|c| c.is_alphabetic()));
+    }
 
     #[test]
     fn score_aggregates() {

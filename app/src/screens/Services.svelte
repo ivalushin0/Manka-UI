@@ -303,6 +303,9 @@
       <div class="card-title">
         <Icon name="shield" size={17} /> {t("services.commonTitle")}
         <span class="badge muted">{commonRows.length}</span>
+        <button class="btn small ghost" style="margin-left:auto" onclick={() => store.openSettings("bypass")}>
+          <Icon name="activity" size={14} /> {t("lists.checkAll")}
+        </button>
       </div>
       <div class="small muted" style="line-height:1.55;margin-bottom:12px">
         {t("services.commonSubtitle")}

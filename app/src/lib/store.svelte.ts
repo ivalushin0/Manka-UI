@@ -7,6 +7,10 @@ import type {
   AutoState,
   CandidateResult,
   DoctorReport,
+  HostFailure,
+  HostlistCheckProgress,
+  HostlistCheckReport,
+  ListsStatus,
   ServiceChoice,
   Engine,
   ListsReport,
@@ -113,6 +117,10 @@ class Store {
   doctorBusy = $state(false);
   doctorExporting = $state(false);
   listsBusy = $state(false);
+  listsStatus = $state<ListsStatus | null>(null);
+  listCheck = $state<HostlistCheckProgress | null>(null);
+  listCheckReport = $state<HostlistCheckReport | null>(null);
+  listCheckBusy = $state(false);
   watchdogBusy = $state(false);
 
   private noticeTimer: number | undefined;
@@ -851,6 +859,89 @@ class Store {
     }
   }
 
+  async loadListsStatus() {
+    try {
+      this.listsStatus = await api.listsStatus();
+    } catch {
+      /* older backend or transient failure */
+    }
+  }
+
+  async loadListCheckReport() {
+    try {
+      this.listCheckReport = await api.hostlistCheckLoad();
+    } catch {
+      this.listCheckReport = null;
+    }
+  }
+
+  async startListCheck(limit: number | null, includeExcluded = true) {
+    if (this.listCheckBusy) return;
+    this.listCheckBusy = true;
+    this.listCheckReport = null;
+    this.listCheck = {
+      checked: 0,
+      total: 0,
+      failed: 0,
+      dns_failed: 0,
+      skipped_excluded: 0,
+      cancelled: false,
+    };
+    try {
+      const report = await api.hostlistCheckStart({
+        limit,
+        timeout_sec: 5,
+        include_excluded: includeExcluded,
+      });
+      this.listCheckReport = report;
+      this.notify(
+        report.cancelled
+          ? t("store.listCheckCancelled")
+          : t("store.listCheckDone", { failed: report.failed }),
+      );
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      this.listCheckBusy = false;
+      this.listCheck = null;
+      await this.loadListsStatus();
+    }
+  }
+
+  async cancelListCheck() {
+    try {
+      await api.hostlistCheckCancel();
+      this.notify(t("store.listCheckStopping"));
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  async addFailureService(failure: HostFailure) {
+    const s = this.settings;
+    if (!s) return;
+    const domain = failure.domain.trim().toLowerCase();
+    if (!domain) return;
+    if (s.custom_services.some((c) => c.domains.includes(domain))) {
+      this.notify(t("store.failureServiceExists", { name: domain }));
+      return;
+    }
+    await this.saveSettings({
+      custom_services: [
+        ...s.custom_services,
+        {
+          id: `site-${Date.now().toString(36)}`,
+          name: domain,
+          url: `https://${domain}/`,
+          targets: [`https://${domain}/`],
+          domains: [domain],
+          created_at: Date.now(),
+        },
+      ],
+    });
+    this.notify(t("store.failureServiceAdded", { name: domain }));
+  }
+
   async watchdogCheckNow() {
     this.watchdogBusy = true;
     try {
@@ -895,6 +986,17 @@ class Store {
   onListsUpdated(report: ListsReport) {
     this.notify(t("store.listsUpdated", { count: report.domains }));
     void this.refresh();
+    void this.loadListsStatus();
+  }
+
+  onListCheckProgress(progress: HostlistCheckProgress) {
+    this.listCheck = progress;
+  }
+
+  onListCheckDone(report: HostlistCheckReport) {
+    this.listCheckReport = report;
+    this.listCheckBusy = false;
+    this.listCheck = null;
   }
 }
 

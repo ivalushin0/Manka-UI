@@ -13,7 +13,7 @@
   import Monitor from "./screens/Monitor.svelte";
   import SettingsScreen from "./screens/Settings.svelte";
   import Doctor from "./screens/Doctor.svelte";
-  import type { AutoState, Progress } from "./lib/types";
+  import type { AutoState, HostlistCheckProgress, HostlistCheckReport, Progress } from "./lib/types";
   import { api } from "./lib/api";
   import { applyTheme } from "./lib/theme";
   import { locale, t } from "./lib/i18n.svelte";
@@ -150,6 +150,12 @@
         await listen<Progress>("component-progress", (e) => store.onProgress(e.payload)),
         await listen<Progress>("store-progress", (e) => store.onProgress(e.payload)),
         await listen<AutoState>("auto-progress", (e) => store.onAuto(e.payload)),
+        await listen<HostlistCheckProgress>("list-check-progress", (e) =>
+          store.onListCheckProgress(e.payload),
+        ),
+        await listen<HostlistCheckReport>("list-check-done", (e) =>
+          store.onListCheckDone(e.payload),
+        ),
         await listen<{ downloaded: number; total: number | null }>("app-update-progress", (e) =>
           store.onAppUpdateProgress(e.payload),
         ),
