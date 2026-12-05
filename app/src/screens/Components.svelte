@@ -281,7 +281,7 @@
                 <div class="sub desc-preview">{preview(item.description)}</div>
               {/if}
               {#if item.warning}
-                <div class="small" style="color:#fcd58b;margin-top:6px">{item.warning}</div>
+                <div class="small" style="color:var(--warn-ink);margin-top:6px">{item.warning}</div>
               {/if}
             </div>
             <div class="row store-actions" style="flex:none">
@@ -458,7 +458,7 @@
     border-radius: 11px;
     display: grid;
     place-items: center;
-    background: #0f1727;
+    background: var(--inset-bg);
     color: var(--dim);
     border: 1px solid var(--line-soft);
     flex: none;
@@ -466,8 +466,8 @@
 
   .comp-icon.on {
     color: var(--accent-2);
-    border-color: rgba(34, 211, 238, 0.35);
-    background: rgba(34, 211, 238, 0.08);
+    border-color: var(--accent-2-line);
+    background: var(--accent-2-soft);
   }
 
   .section-label {

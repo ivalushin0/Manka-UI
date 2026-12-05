@@ -206,7 +206,7 @@
               {/if}
               <div>
                 <div class="small dim" style="margin-bottom:5px">{t("strategies.args")}</div>
-                <div class="mono wrap" style="max-height:140px;overflow:auto;color:#9fb0cf">{s.template}</div>
+                <div class="mono wrap" style="max-height:140px;overflow:auto;color:var(--code-text)">{s.template}</div>
               </div>
             </div>
           {/if}

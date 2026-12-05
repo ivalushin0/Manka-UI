@@ -110,8 +110,8 @@
     gap: 12px;
     padding: 12px 14px;
     border: 1px solid var(--line-soft);
-    border-radius: 12px;
-    background: rgba(15, 21, 34, 0.55);
+    border-radius: 14px;
+    background: var(--panel-bg);
   }
 
   .check-icon {
@@ -125,17 +125,17 @@
 
   .check-icon.ok {
     color: var(--ok);
-    background: rgba(34, 197, 94, 0.12);
+    background: color-mix(in srgb, var(--ok) 12%, transparent);
   }
 
   .check-icon.warn {
-    color: var(--warn, #f59e0b);
-    background: rgba(245, 158, 11, 0.12);
+    color: var(--warn);
+    background: color-mix(in srgb, var(--warn) 12%, transparent);
   }
 
   .check-icon.fail {
-    color: var(--err, #ef4444);
-    background: rgba(239, 68, 68, 0.12);
+    color: var(--bad);
+    background: color-mix(in srgb, var(--bad) 12%, transparent);
   }
 
   .check-title {

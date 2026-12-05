@@ -104,7 +104,15 @@ pub fn targets(settings: &Settings) -> Vec<String> {
 /// Probe a small target set through the running engine. Cheap by design:
 /// two requests per URL, short timeouts, at most [`MAX_TARGETS`] URLs.
 pub async fn check(settings: &Settings) -> WatchdogReport {
-    let targets = targets(settings);
+    // Use the same request count and timeout as autoselect. Otherwise the same
+    // strategy is scored against a different reality in the two screens. The
+    // UI already bounds these values; max(1) protects an old settings file.
+    let requests = settings.autoselect_requests.max(1);
+    let timeout = settings.autoselect_timeout.max(2);
+    let mut targets = targets(settings);
+    if targets.iter().any(|u| u.contains("youtube.com")) {
+        targets.extend(probe::youtube_video_targets(timeout).await);
+    }
     if targets.is_empty() {
         return WatchdogReport {
             checked: false,
@@ -114,22 +122,23 @@ pub async fn check(settings: &Settings) -> WatchdogReport {
             ..Default::default()
         };
     }
-    // Use the same request count and timeout as autoselect. Otherwise the same
-    // strategy is scored against a different reality in the two screens. The
-    // UI already bounds these values; max(1) protects an old settings file.
-    let requests = settings.autoselect_requests.max(1);
-    let timeout = settings.autoselect_timeout.max(2);
     let sites = probe::check_sites(&targets, requests, timeout, 8).await;
     let (percent, _) = probe::score(&sites);
     let ok: u32 = sites.iter().map(|s| s.ok).sum();
     let total: u32 = sites.iter().map(|s| s.total).sum();
-    let critical_ok = CRITICAL_URLS.iter().all(|url| {
+    let pages_ok = CRITICAL_URLS.iter().all(|url| {
         sites
             .iter()
             .find(|s| s.url == *url)
             .map(|s| s.ok > 0)
             .unwrap_or(true)
     });
+    let video: Vec<&crate::model::SiteResult> = sites
+        .iter()
+        .filter(|s| s.url.contains("googlevideo.com") && s.url.contains("/generate_204"))
+        .collect();
+    let video_ok = video.is_empty() || video.iter().any(|s| s.ok > 0);
+    let critical_ok = pages_ok && video_ok;
 
     // A group is "alive" when at least one of its probed URLs answers. A
     // provider may block Discord/Instagram at the IP level while YouTube works

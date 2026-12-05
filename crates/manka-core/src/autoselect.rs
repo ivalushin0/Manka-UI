@@ -132,7 +132,7 @@ fn probe_targets(settings: &Settings, request: &AutoRequest) -> Vec<String> {
 /// answered. If YouTube is not among the selected targets, every strategy is
 /// fine from this point of view.
 fn critical_ok(sites: &[SiteResult]) -> bool {
-    [
+    let pages_ok = [
         "https://www.youtube.com/",
         "https://youtubei.googleapis.com/",
     ]
@@ -143,7 +143,16 @@ fn critical_ok(sites: &[SiteResult]) -> bool {
             .find(|s| s.url == *url)
             .map(|s| s.ok > 0)
             .unwrap_or(true)
-    })
+    });
+    // If the run has real `rr*.googlevideo.com` edges, at least one must
+    // answer: YouTube picks another edge when one is blocked, so requiring
+    // every discovered host would reject a strategy that actually plays.
+    let video: Vec<&SiteResult> = sites
+        .iter()
+        .filter(|s| s.url.contains("googlevideo.com") && s.url.contains("/generate_204"))
+        .collect();
+    let video_ok = video.is_empty() || video.iter().any(|s| s.ok > 0);
+    pages_ok && video_ok
 }
 
 /// Existing presets: the active strategy, Manka's built-ins and the store kits.
@@ -650,6 +659,25 @@ mod tests {
         let best = s.best().unwrap();
         assert_eq!(best.percent, 80);
         assert!(best.critical_ok);
+    }
+
+    #[test]
+    fn video_edge_is_critical() {
+        let site = |url: &str, ok: u32| SiteResult {
+            url: url.into(),
+            ok,
+            total: 1,
+            avg_ms: 100,
+            status: Some(if ok > 0 { 204 } else { 0 }),
+            bytes: 0,
+            error: None,
+        };
+        let page = site("https://www.youtube.com/", 1);
+        let api = site("https://youtubei.googleapis.com/", 1);
+        let video_ok = site("https://rr1---sn-test.googlevideo.com/generate_204", 1);
+        let video_bad = site("https://rr1---sn-test.googlevideo.com/generate_204", 0);
+        assert!(critical_ok(&[page.clone(), api.clone(), video_ok]));
+        assert!(!critical_ok(&[page, api, video_bad]));
     }
 
     #[test]

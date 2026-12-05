@@ -84,7 +84,10 @@ pub const TARGET_GROUPS: &[(&str, &str, &[&str])] = &[
             "https://www.instagram.com/",
             "https://i.instagram.com/",
             "https://static.cdninstagram.com/",
-            "https://scontent.cdninstagram.com/",
+            // Real image bytes, not just the host root: a 404 on `/` used to
+            // count as success and hid a broken media path.
+            "https://static.cdninstagram.com/rsrc.php/yO/r/Ny6hrBVLYjl.webp",
+            "https://static.cdninstagram.com/rsrc.php/yR/r/92ZsVHNkyvf.webp",
             "https://graph.facebook.com/",
         ],
     ),

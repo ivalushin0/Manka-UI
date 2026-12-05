@@ -366,9 +366,9 @@
   }
 
   .logview {
-    background: #060a12;
+    background: var(--log-bg);
     border: 1px solid var(--line-soft);
-    border-radius: 12px;
+    border-radius: 14px;
     height: min(52vh, 560px);
     overflow: auto;
     font-family: "Cascadia Mono", Consolas, monospace;
@@ -381,35 +381,35 @@
     display: flex;
     gap: 10px;
     padding: 1px 12px;
-    color: #aab7cf;
+    color: var(--log-text);
     border-left: 2px solid transparent;
     content-visibility: auto;
     contain-intrinsic-size: auto 18px;
   }
 
   .logline:hover {
-    background: rgba(124, 92, 255, 0.06);
+    background: var(--accent-soft);
   }
 
   .logline.lvl-error {
-    color: #ffc2c2;
-    background: rgba(239, 68, 68, 0.07);
-    border-left-color: #ef4444;
+    color: var(--bad-ink);
+    background: color-mix(in srgb, var(--bad) 7%, transparent);
+    border-left-color: var(--bad);
   }
   .logline.lvl-warn {
-    color: #fcd58b;
-    background: rgba(245, 158, 11, 0.055);
-    border-left-color: #f59e0b;
+    color: var(--warn-ink);
+    background: color-mix(in srgb, var(--warn) 6%, transparent);
+    border-left-color: var(--warn);
   }
   .logline.lvl-info {
-    color: #b7c3da;
+    color: var(--log-text);
   }
   .logline.lvl-info .ts {
-    color: #64748b;
+    color: var(--log-ts);
   }
 
   .ln {
-    color: #35425a;
+    color: var(--log-line);
     min-width: 42px;
     text-align: right;
     user-select: none;
@@ -417,7 +417,7 @@
   }
 
   .ts {
-    color: #5d6b84;
+    color: var(--log-ts);
     flex: none;
     user-select: none;
   }

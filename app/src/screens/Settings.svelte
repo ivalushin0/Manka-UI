@@ -195,6 +195,37 @@
       </select>
     </label>
   </div>
+
+  <div class="card">
+    <div class="card-title"><Icon name="sun" size={18} /> {t("settings.appearance")}</div>
+    <div class="theme-grid">
+      <button
+        class="theme-choice"
+        class:on={(settings?.theme ?? "dark") !== "light"}
+        onclick={() => store.saveSettings({ theme: "dark" })}
+      >
+        <span class="theme-preview dark"><span></span><span></span><span></span></span>
+        <span class="theme-copy">
+          <b>{t("settings.themeDark")}</b>
+          <small>{t("settings.themeDarkDesc")}</small>
+        </span>
+        {#if (settings?.theme ?? "dark") !== "light"}<Icon name="check" size={16} />{/if}
+      </button>
+      <button
+        class="theme-choice"
+        class:on={settings?.theme === "light"}
+        onclick={() => store.saveSettings({ theme: "light" })}
+      >
+        <span class="theme-preview light"><span></span><span></span><span></span></span>
+        <span class="theme-copy">
+          <b>{t("settings.themeLight")}</b>
+          <small>{t("settings.themeLightDesc")}</small>
+        </span>
+        {#if settings?.theme === "light"}<Icon name="check" size={16} />{/if}
+      </button>
+    </div>
+    <div class="small muted" style="margin-top:10px">{t("settings.themeDesc")}</div>
+  </div>
   {/if}
 
   {#if tab === "bypass"}
@@ -686,8 +717,8 @@
     flex-wrap: wrap;
     padding: 4px;
     border: 1px solid var(--line-soft);
-    border-radius: 12px;
-    background: #0f1727;
+    border-radius: 999px;
+    background: var(--panel-bg-2);
     width: fit-content;
     max-width: 100%;
   }
@@ -700,7 +731,7 @@
     background: transparent;
     color: var(--muted);
     padding: 7px 12px;
-    border-radius: 9px;
+    border-radius: 999px;
     cursor: pointer;
     font-size: 12.5px;
     font-weight: 600;
@@ -709,13 +740,125 @@
 
   .settings-tabs button:hover {
     color: var(--text);
-    background: rgba(124, 92, 255, 0.08);
+    background: var(--accent-soft);
   }
 
   .settings-tabs button.on {
-    color: white;
-    background: linear-gradient(135deg, rgba(124, 92, 255, 0.32), rgba(34, 211, 238, 0.12));
-    box-shadow: inset 0 0 0 1px rgba(124, 92, 255, 0.35);
+    color: var(--text);
+    background: var(--accent-soft-2);
+    box-shadow: inset 0 0 0 1px var(--accent-line);
+  }
+
+  .theme-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .theme-choice {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--line-soft);
+    border-radius: 16px;
+    background: var(--panel-bg);
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+    transition: 0.16s ease;
+  }
+
+  .theme-choice:hover {
+    border-color: var(--accent-line);
+    background: var(--hover);
+  }
+
+  .theme-choice.on {
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
+    box-shadow: inset 0 0 0 1px var(--accent-line);
+  }
+
+  .theme-choice > :global(svg) {
+    margin-left: auto;
+    flex: none;
+    color: var(--accent);
+  }
+
+  .theme-preview {
+    width: 58px;
+    height: 42px;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    padding: 7px;
+    border-radius: 10px;
+    border: 1px solid var(--line-soft);
+  }
+
+  .theme-preview span {
+    display: block;
+    height: 4px;
+    border-radius: 999px;
+  }
+
+  .theme-preview.dark {
+    background: linear-gradient(135deg, #141925, #0d1017);
+  }
+
+  .theme-preview.dark span:nth-child(1) {
+    width: 70%;
+    background: #d0bcff;
+  }
+
+  .theme-preview.dark span:nth-child(2) {
+    width: 45%;
+    background: #8bd8ff;
+  }
+
+  .theme-preview.dark span:nth-child(3) {
+    width: 58%;
+    background: #4b536a;
+  }
+
+  .theme-preview.light {
+    background: linear-gradient(135deg, #fffdf9, #f1ece3);
+  }
+
+  .theme-preview.light span:nth-child(1) {
+    width: 70%;
+    background: #00696b;
+  }
+
+  .theme-preview.light span:nth-child(2) {
+    width: 45%;
+    background: #0e7490;
+  }
+
+  .theme-preview.light span:nth-child(3) {
+    width: 58%;
+    background: #cfc5b6;
+  }
+
+  .theme-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .theme-copy b {
+    font-size: 12.5px;
+  }
+
+  .theme-copy small {
+    color: var(--muted);
+    font-size: 10.5px;
+    line-height: 1.35;
   }
 
   .ellipsis {
@@ -725,13 +868,13 @@
   }
 
   .danger-zone {
-    border-color: rgba(239, 68, 68, 0.35);
+    border-color: color-mix(in srgb, var(--bad) 35%, transparent);
   }
 
   .update-box {
-    border: 1px solid rgba(34, 197, 94, 0.34);
-    background: rgba(34, 197, 94, 0.06);
-    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--good) 34%, transparent);
+    background: color-mix(in srgb, var(--good) 6%, transparent);
+    border-radius: 14px;
     padding: 14px;
     margin-bottom: 16px;
   }
@@ -740,8 +883,8 @@
     max-height: 190px;
     overflow: auto;
     padding: 10px 12px;
-    border-radius: 9px;
-    background: rgba(6, 10, 18, 0.55);
+    border-radius: 12px;
+    background: var(--inset-bg);
     border: 1px solid var(--line-soft);
   }
 </style>

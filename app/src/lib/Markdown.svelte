@@ -228,7 +228,7 @@
   .md :global(a) {
     color: var(--accent-2);
     text-decoration: none;
-    border-bottom: 1px solid rgba(34, 211, 238, 0.35);
+    border-bottom: 1px solid var(--accent-2-line);
     cursor: pointer;
   }
 
@@ -239,19 +239,19 @@
   .md :global(code) {
     font-family: "Cascadia Mono", Consolas, monospace;
     font-size: 11.5px;
-    background: #0b1220;
+    background: var(--code-bg);
     border: 1px solid var(--line-soft);
     border-radius: 6px;
     padding: 1px 5px;
-    color: #c7d5f4;
+    color: var(--code-text);
   }
 
   .md :global(blockquote) {
     margin: 8px 0;
     padding: 8px 12px;
-    border-left: 3px solid rgba(124, 92, 255, 0.55);
-    background: rgba(124, 92, 255, 0.07);
-    border-radius: 0 8px 8px 0;
+    border-left: 3px solid var(--accent-line);
+    background: var(--accent-soft);
+    border-radius: 0 10px 10px 0;
     color: var(--muted);
   }
 
@@ -265,14 +265,14 @@
   .md-code {
     margin: 8px 0 12px;
     padding: 11px 13px;
-    background: #070b13;
+    background: var(--code-bg);
     border: 1px solid var(--line-soft);
-    border-radius: 10px;
+    border-radius: 12px;
     overflow: auto;
     font-family: "Cascadia Mono", Consolas, monospace;
     font-size: 11.5px;
     line-height: 1.55;
-    color: #b7c3da;
+    color: var(--code-text);
     white-space: pre-wrap;
   }
 
@@ -296,7 +296,7 @@
   }
 
   .md :global(th) {
-    background: rgba(124, 92, 255, 0.1);
+    background: var(--accent-soft);
     color: var(--text);
     font-weight: 600;
   }

@@ -52,7 +52,7 @@
     position: fixed;
     inset: 0;
     z-index: 100;
-    background: rgba(4, 7, 14, 0.72);
+    background: var(--overlay);
     backdrop-filter: blur(5px);
     display: grid;
     place-items: center;
@@ -65,10 +65,10 @@
     max-height: calc(100vh - 64px);
     display: flex;
     flex-direction: column;
-    background: linear-gradient(180deg, #182133, #111827);
-    border: 1px solid #2b3a58;
-    border-radius: 18px;
-    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+    background: var(--card-grad);
+    border: 1px solid var(--window-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow), 0 30px 80px rgba(0, 0, 0, 0.28);
     animation: pop 0.16s ease;
   }
 
@@ -81,7 +81,7 @@
     align-items: flex-start;
     gap: 16px;
     padding: 20px 22px 16px;
-    border-bottom: 1px solid #1e2a41;
+    border-bottom: 1px solid var(--line-soft);
   }
 
   h3 {

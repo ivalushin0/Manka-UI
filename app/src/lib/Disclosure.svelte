@@ -35,16 +35,16 @@
 <style>
   .disclosure {
     border: 1px solid var(--line-soft);
-    border-radius: 12px;
-    background: rgba(15, 21, 34, 0.55);
+    border-radius: 14px;
+    background: var(--panel-bg);
     overflow: hidden;
     transition: border-color 0.15s ease, background 0.15s ease;
   }
 
   .disclosure.open,
   .disclosure:hover {
-    border-color: #2a3a59;
-    background: rgba(17, 25, 41, 0.8);
+    border-color: var(--accent-line);
+    background: var(--hover);
   }
 
   .head {

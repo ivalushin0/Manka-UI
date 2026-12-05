@@ -2,15 +2,19 @@
 //! the first 64 KiB of the body, which catches the "freeze after 16–20 KB"
 //! kind of blocking.
 
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use futures_util::{stream, StreamExt};
+use regex::Regex;
 use reqwest::redirect::Policy;
 use reqwest::Client;
 
 use crate::model::SiteResult;
 
 const LIMIT: u64 = 64 * 1024;
+const YOUTUBE_WATCH: &str = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+const VIDEO_CACHE_MS: i64 = 3_600_000;
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 
@@ -30,6 +34,64 @@ pub fn client(timeout_sec: u32) -> Client {
         .use_native_tls()
         .build()
         .expect("probe client")
+}
+
+/// `rr*.googlevideo.com` hosts are the actual video CDN. They are not in the
+/// static target list because YouTube rotates them, and a strategy can pass
+/// youtube.com while every video edge is blackholed. Fetch one watch page and
+/// reuse the discovered hosts for an hour.
+static VIDEO_CACHE: OnceLock<Mutex<(i64, Vec<String>)>> = OnceLock::new();
+
+pub async fn youtube_video_targets(timeout_sec: u32) -> Vec<String> {
+    let now = crate::util::now_ms();
+    let cache = VIDEO_CACHE.get_or_init(|| Mutex::new((0, Vec::new())));
+    let cached = cache.lock().ok().map(|c| c.1.clone()).unwrap_or_default();
+    if let Ok(c) = cache.lock() {
+        if now - c.0 < VIDEO_CACHE_MS && !c.1.is_empty() {
+            return c.1.clone();
+        }
+    }
+
+    let client = Client::builder()
+        .user_agent(UA)
+        .timeout(Duration::from_secs(timeout_sec.max(1) as u64))
+        .redirect(Policy::limited(5))
+        .use_native_tls()
+        .build()
+        .expect("youtube page client");
+    let html = match client.get(YOUTUBE_WATCH).send().await {
+        Ok(resp) if resp.status().is_success() => resp.text().await.ok(),
+        _ => None,
+    };
+    let Some(html) = html else {
+        // Keep the last known hosts: a transient page failure must not remove
+        // the only video check from autoselect/watchdog.
+        return cached;
+    };
+
+    let re =
+        Regex::new(r"(?i)rr[0-9]+---sn-[a-z0-9-]+\.googlevideo\.com").expect("video host regex");
+    let mut hosts: Vec<String> = Vec::new();
+    for m in re.find_iter(&html) {
+        let host = m.as_str().to_ascii_lowercase();
+        if !hosts.iter().any(|h| h == &host) {
+            hosts.push(host);
+        }
+        if hosts.len() >= 2 {
+            break;
+        }
+    }
+    let urls: Vec<String> = hosts
+        .into_iter()
+        .map(|h| format!("https://{h}/generate_204"))
+        .collect();
+    if urls.is_empty() {
+        return cached;
+    }
+    if let Ok(mut c) = cache.lock() {
+        *c = (now, urls.clone());
+    }
+    urls
 }
 
 /// Probe every URL `requests` times with at most `concurrency` URLs at once.
@@ -97,6 +159,12 @@ async fn once(client: &Client, url: &str) -> Result<(u16, u64), String> {
         .await
         .map_err(short_err)?;
     let status = resp.status().as_u16();
+    // `generate_204` is used for the real YouTube video edge. A 400/404 from
+    // an edge that accepts TCP but cannot serve video must not count as a
+    // working video path.
+    if url.ends_with("/generate_204") && status != 204 {
+        return Err(format!("HTTP {status}"));
+    }
     let declared = resp.content_length();
     let mut read = 0u64;
     while read < LIMIT {

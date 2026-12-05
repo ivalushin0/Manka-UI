@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Manka · M3 Expressive · Signal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wght@8..144,300..800&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --primary:#8bd8ff; --on-primary:#00344a; --primary-container:#164b63; --on-primary-container:#d4f3ff;
+    --secondary:#d0bcff; --secondary-container:#4d3a8f; --on-secondary-container:#f1e9ff;
+    --tertiary:#ffb86b; --surface:#0b0d10; --surface-1:#12161b; --surface-2:#1a2027; --surface-3:#232b35;
+    --on-surface:#eef2f6; --on-surface-variant:#9aa6b2; --outline:#343e4a; --outline-soft:#232b34;
+    --success:#8bd8ff;
+    --font:"Roboto Flex","Segoe UI",system-ui,sans-serif;
+    --spring:cubic-bezier(.2,1.35,.35,1);
+    --ease:cubic-bezier(.2,.8,.2,1);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;min-width:1180px}
+  body{
+    margin:0;font-family:var(--font);color:var(--on-surface);
+    background:
+      linear-gradient(90deg,rgba(139,216,255,.035) 1px,transparent 1px) 0 0/44px 44px,
+      linear-gradient(rgba(139,216,255,.035) 1px,transparent 1px) 0 0/44px 44px,
+      radial-gradient(900px 600px at 80% -10%,rgba(125,211,252,.12),transparent 60%),
+      #080a0d;
+    -webkit-font-smoothing:antialiased;
+  }
+  button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+  .window{width:1180px;height:960px;margin:0 auto;display:flex;flex-direction:column;background:var(--surface);border:1px solid #25303a;position:relative;overflow:hidden;box-shadow:0 35px 100px rgba(0,0,0,.65)}
+  .appbar{height:66px;flex:none;display:flex;align-items:center;gap:14px;padding:0 12px 0 18px;border-bottom:1px solid var(--outline-soft);background:rgba(11,13,16,.9);backdrop-filter:blur(16px)}
+  .brand{display:flex;align-items:center;gap:10px}
+  .logo{width:36px;height:36px;border-radius:12px 6px 12px 6px;display:grid;place-items:center;background:var(--primary);color:var(--on-primary);font-weight:820;font-size:18px}
+  .brand-name{font-size:14.5px;font-weight:780;letter-spacing:.03em}
+  .brand-tag{font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--on-surface-variant)}
+  .variant-chip{padding:5px 9px;border-radius:6px;border:1px solid var(--outline-soft);color:var(--on-surface-variant);font-size:10px;font-weight:750;letter-spacing:.08em;margin-left:4px}
+  .status{display:flex;align-items:center;gap:7px;padding:7px 11px;border-radius:8px;background:rgba(139,216,255,.08);border:1px solid rgba(139,216,255,.24);color:var(--primary);font-size:11px;font-weight:750;letter-spacing:.06em}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--primary);box-shadow:0 0 12px var(--primary)}
+  .mode{margin-left:auto;display:flex;padding:3px;border-radius:10px;background:var(--surface-1);border:1px solid var(--outline-soft)}
+  .mode button{padding:7px 13px;border-radius:8px;font-size:11.5px;font-weight:700;color:var(--on-surface-variant);transition:.25s var(--ease)}
+  .mode button.active{background:var(--primary);color:var(--on-primary)}
+  .win{display:flex;gap:2px;margin-left:6px}
+  .win button{width:36px;height:32px;border-radius:8px;display:grid;place-items:center;color:var(--on-surface-variant)}
+  .win button:hover{background:var(--surface-2);color:#fff}
+  .win .close:hover{background:#b3261e}
+  .icon{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .icon.sm{width:15px;height:15px}
+  .shell{flex:1;display:flex;min-height:0}
+  .rail{width:78px;flex:none;display:flex;flex-direction:column;align-items:center;gap:5px;padding:16px 8px 12px;background:linear-gradient(180deg,#0f1318,#0b0d10);border-right:1px solid var(--outline-soft)}
+  .rail-item{width:50px;height:46px;border-radius:14px 8px 14px 8px;display:grid;place-items:center;color:var(--on-surface-variant);transition:.25s var(--spring);position:relative}
+  .rail-item:hover{background:var(--surface-2);color:#fff}
+  .rail-item.active{background:rgba(139,216,255,.12);color:var(--primary);box-shadow:inset 0 0 0 1px rgba(139,216,255,.28)}
+  .rail-item.active::before{content:"";position:absolute;left:-8px;top:14px;width:3px;height:18px;background:var(--primary);border-radius:3px}
+  .rail-foot{margin-top:auto;color:var(--on-surface-variant);font-size:9px;letter-spacing:.08em;text-align:center;line-height:1.5}
+  .content{flex:1;overflow:auto;padding:26px 30px 38px;min-width:0}
+  .page{max-width:1040px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+  .top{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(300px,.85fr);gap:16px}
+  .hero{padding:26px 28px;border-radius:32px 8px 32px 8px;border:1px solid rgba(139,216,255,.18);background:
+    radial-gradient(500px 300px at 15% 10%,rgba(139,216,255,.14),transparent 65%),
+    linear-gradient(135deg,rgba(26,32,39,.95),rgba(14,18,23,.95));position:relative;overflow:hidden}
+  .hero::after{content:"";position:absolute;right:-120px;top:-160px;width:360px;height:360px;border-radius:50%;border:1px dashed rgba(125,211,252,.2)}
+  .hero-top{display:flex;align-items:center;gap:14px}
+  .live{width:12px;height:12px;border-radius:50%;background:var(--primary);box-shadow:0 0 0 6px rgba(139,216,255,.08),0 0 24px var(--primary);animation:pulse 2.2s ease-in-out infinite}
+  .kicker{font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--on-surface-variant);font-weight:750}
+  .hero h1{font-size:clamp(34px,4.2vw,58px);font-weight:820;letter-spacing:-.055em;line-height:.95;margin:18px 0 12px;max-width:620px}
+  .hero h1 span{color:var(--primary)}
+  .hero p{margin:0;color:var(--on-surface-variant);font-size:13px;line-height:1.55;max-width:520px}
+  .hero-actions{display:flex;gap:8px;align-items:center;margin-top:20px;flex-wrap:wrap}
+  .btn{display:inline-flex;align-items:center;gap:7px;padding:10px 15px;border-radius:8px;font-size:12px;font-weight:760;transition:.2s var(--spring)}
+  .btn.primary{background:var(--primary);color:var(--on-primary)}
+  .btn.primary:hover{transform:translateY(-1px);box-shadow:0 8px 20px rgba(139,216,255,.18)}
+  .btn.tonal{background:rgba(125,211,252,.1);color:var(--secondary);border:1px solid rgba(125,211,252,.22)}
+  .btn.ghost{border:1px solid var(--outline);color:var(--on-surface-variant)}
+  .split{display:flex;border-radius:8px;overflow:hidden;border:1px solid rgba(125,211,252,.22)}
+  .split button{background:rgba(125,211,252,.08);color:var(--secondary);padding:10px 13px;font-size:12px;font-weight:760}
+  .split button:last-child{border-left:1px solid rgba(125,211,252,.2);padding-inline:10px}
+  .signal{display:flex;flex-direction:column;justify-content:space-between;padding:22px;border-radius:8px 32px 8px 32px;border:1px solid var(--outline-soft);background:linear-gradient(160deg,var(--surface-2),var(--surface-1))}
+  .signal-head{display:flex;align-items:center;justify-content:space-between}
+  .score{font-size:58px;font-weight:820;letter-spacing:-.08em;line-height:.9}
+  .score small{font-size:14px;color:var(--on-surface-variant);letter-spacing:0}
+  .score-ring{width:120px;height:120px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--primary) 0 96%,#28313a 96% 100%);position:relative;flex:none}
+  .score-ring::after{content:"";position:absolute;inset:9px;border-radius:50%;background:var(--surface-1)}
+  .score-ring .score{position:relative;z-index:1;font-size:28px;letter-spacing:-.05em}
+  .signal-stats{display:flex;gap:18px;margin-top:14px}
+  .signal-stats div{font-size:11px;color:var(--on-surface-variant)}
+  .signal-stats b{display:block;color:var(--on-surface);font-size:13px;margin-top:2px}
+  .spark{width:100%;height:54px;display:block;margin-top:10px;border-radius:6px;background:rgba(0,0,0,.18)}
+  .spark polyline{fill:none;stroke:var(--primary);stroke-width:1.4;vector-effect:non-scaling-stroke}
+  .section-head{display:flex;align-items:end;justify-content:space-between;margin-top:2px}
+  .section-head h2{margin:0;font-size:17px;letter-spacing:-.025em;font-weight:800}
+  .section-head p{margin:3px 0 0;font-size:11.5px;color:var(--on-surface-variant)}
+  .text-btn{font-size:11.5px;font-weight:750;color:var(--secondary);display:flex;align-items:center;gap:4px}
+  .list{display:flex;flex-direction:column;gap:8px}
+  .row{display:flex;align-items:center;gap:14px;padding:15px 16px;border:1px solid var(--outline-soft);background:var(--surface-1);transition:.2s var(--ease)}
+  .row:hover{border-color:#3a4653;background:var(--surface-2)}
+  .row.zapret{border-radius:22px 6px 22px 6px;border-color:rgba(139,216,255,.16)}
+  .row.telegram{border-radius:6px 22px 6px 22px}
+  .row.warp{border-radius:18px 18px 6px 18px}
+  .row.more{border-radius:18px 6px 18px 18px;cursor:pointer}
+  .comp-icon{width:40px;height:40px;border-radius:12px 6px 12px 6px;display:grid;place-items:center;flex:none;background:rgba(139,216,255,.09);color:var(--primary);border:1px solid rgba(139,216,255,.18)}
+  .comp-icon.tg{background:rgba(125,211,252,.08);color:var(--secondary);border-color:rgba(125,211,252,.18)}
+  .comp-icon.warp{background:rgba(255,138,101,.08);color:var(--tertiary);border-color:rgba(255,138,101,.18)}
+  .comp-icon.more{background:var(--surface-2);color:var(--on-surface-variant);border-color:var(--outline-soft)}
+  .comp-title{font-size:13.5px;font-weight:760}
+  .comp-sub{font-size:11.5px;color:var(--on-surface-variant);margin-top:2px}
+  .row .meta{margin-left:auto;display:flex;align-items:center;gap:14px;flex:none}
+  .meta .k{font-size:10px;color:var(--on-surface-variant);text-transform:uppercase;letter-spacing:.1em}
+  .meta .v{font-size:12px;font-weight:700;margin-top:1px}
+  .switch{width:44px;height:26px;padding:3px;border-radius:999px;background:#0a0d10;border:1px solid var(--outline);flex:none;transition:.3s var(--spring)}
+  .switch span{display:block;width:18px;height:18px;border-radius:50%;background:#6b7682;transition:.38s var(--spring)}
+  .switch.on{background:rgba(139,216,255,.2);border-color:rgba(139,216,255,.55)}
+  .switch.on span{background:var(--primary);transform:translateX(18px);box-shadow:0 0 12px rgba(139,216,255,.5)}
+  .more .arrow{margin-left:auto;color:var(--on-surface-variant)}
+  .bottom{display:grid;grid-template-columns:1.3fr .7fr;gap:12px}
+  .mini{padding:16px 18px;border-radius:18px 6px 18px 6px;border:1px solid var(--outline-soft);background:var(--surface-1)}
+  .mini h3{margin:0;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--on-surface-variant);font-weight:750}
+  .mini .big{font-size:24px;font-weight:800;letter-spacing:-.04em;margin-top:8px}
+  .mini .sub{font-size:11px;color:var(--on-surface-variant);margin-top:3px}
+  @keyframes pulse{0%,100%{box-shadow:0 0 0 6px rgba(139,216,255,.06),0 0 18px rgba(139,216,255,.5)}50%{box-shadow:0 0 0 10px rgba(139,216,255,.02),0 0 28px rgba(139,216,255,.75)}}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.2 2.9 7.4 7 9 4.1-1.6 7-4.8 7-9V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3 3 10.5l6.5 2.9L21 3Z"/><path d="M21 3 14.5 21l-2.9-6.5"/><path d="M9.5 13.4 21 3"/></symbol>
+  <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5 4.75 4.75 0 0 1 17.5 18H7Z"/></symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></symbol>
+  <symbol id="i-layer" viewBox="0 0 24 24"><path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></symbol>
+  <symbol id="i-wand" viewBox="0 0 24 24"><path d="m4 20 11-11"/><path d="m14 4 1 2.2L17 7l-2 1L14 10l-1-2L11 7l2-1 1-2Z"/><path d="m19 12 .7 1.6L21 14l-1.3.6L19 16l-.7-1.4L17 14l1.3-.4L19 12Z"/></symbol>
+  <symbol id="i-package" viewBox="0 0 24 24"><path d="m12 3 8 4.2v9.6L12 21l-8-4.2V7.2L12 3Z"/><path d="m4.3 7.4 7.7 4.1 7.7-4.1"/><path d="M12 11.5V21"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 5 12 2.5-6h4"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h9"/><path d="M17 6h3"/><path d="M4 12h3"/><path d="M11 12h9"/><path d="M4 18h11"/><path d="M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12"/><path d="m18 6-12 12"/></symbol>
+</svg>
+
+<div class="window">
+  <header class="appbar">
+    <div class="brand"><div class="logo">M</div><div><div class="brand-name">MANKA</div><div class="brand-tag">network control</div></div><span class="variant-chip">C · SIGNAL</span></div>
+    <div class="status"><span class="dot"></span> ONLINE</div>
+    <div class="mode" role="group" aria-label="Режим интерфейса">
+      <button id="simpleBtn">Простой</button>
+      <button class="active" id="advancedBtn">Расширенный</button>
+    </div>
+    <div class="win">
+      <button aria-label="Свернуть"><svg class="icon sm"><use href="#i-minus"/></svg></button>
+      <button aria-label="Развернуть"><svg class="icon sm"><use href="#i-max"/></svg></button>
+      <button class="close" aria-label="Закрыть"><svg class="icon sm"><use href="#i-close"/></svg></button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="rail" id="rail">
+      <button class="rail-item active" title="Главная"><svg class="icon"><use href="#i-shield"/></svg></button>
+      <button class="rail-item" title="Стратегии"><svg class="icon"><use href="#i-layer"/></svg></button>
+      <button class="rail-item" title="Автоподбор"><svg class="icon"><use href="#i-wand"/></svg></button>
+      <button class="rail-item" title="Компоненты"><svg class="icon"><use href="#i-package"/></svg></button>
+      <button class="rail-item" title="Telegram"><svg class="icon"><use href="#i-send"/></svg></button>
+      <button class="rail-item" title="WARP"><svg class="icon"><use href="#i-cloud"/></svg></button>
+      <button class="rail-item" title="Монитор"><svg class="icon"><use href="#i-monitor"/></svg></button>
+      <button class="rail-item" title="Настройки"><svg class="icon"><use href="#i-settings"/></svg></button>
+      <div class="rail-foot"><div>v0.6</div><div>ADMIN</div></div>
+    </aside>
+
+    <main class="content">
+      <div class="page">
+        <div class="top">
+          <section class="hero">
+            <div class="hero-top"><span class="live"></span><span class="kicker">Защита активна</span></div>
+            <h1>СИГНАЛ<br><span>ЧИСТЫЙ.</span></h1>
+            <p>Zapret 2 держит обход для Discord и YouTube. Всё остальное идёт напрямую, без лишних вмешательств.</p>
+            <div class="hero-actions">
+              <button class="btn primary"><svg class="icon sm"><use href="#i-power"/></svg> ВЫКЛЮЧИТЬ</button>
+              <div class="split"><button>ПОДОБРАТЬ</button><button aria-label="Меню"><svg class="icon sm"><use href="#i-chevron"/></svg></button></div>
+              <button class="btn ghost">НАСТРОИТЬ</button>
+            </div>
+          </section>
+
+          <aside class="signal">
+            <div class="signal-head">
+              <div><div class="kicker">Текущий результат</div><div class="score">96<small>%</small></div></div>
+              <div class="score-ring"><div class="score">96</div></div>
+            </div>
+            <div class="signal-stats">
+              <div>Задержка<b>18 мс</b></div>
+              <div>Стратегия<b>General</b></div>
+              <div>Сеть<b>Ethernet</b></div>
+            </div>
+            <svg class="spark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
+              <polyline points="0,31 7,29 14,30 21,24 28,26 35,18 42,21 49,15 56,17 63,10 70,13 77,8 84,11 91,6 100,9"/>
+            </svg>
+          </aside>
+        </div>
+
+        <div class="section-head"><div><h2>Компоненты</h2><p>Состояние модулей Manka</p></div><button class="text-btn">ВСЕ <svg class="icon sm"><use href="#i-chevron"/></svg></button></div>
+
+        <section class="list">
+          <article class="row zapret">
+            <div class="comp-icon"><svg class="icon"><use href="#i-shield"/></svg></div>
+            <div><div class="comp-title">Zapret 2</div><div class="comp-sub">Flowseal · General (multisplit seqovl)</div></div>
+            <div class="meta"><div><div class="k">Аптайм</div><div class="v">3 ч 14 мин</div></div><div><div class="k">Оценка</div><div class="v" style="color:var(--primary)">96%</div></div></div>
+            <button class="switch on" aria-pressed="true" aria-label="Выключить Zapret"><span></span></button>
+          </article>
+
+          <article class="row telegram">
+            <div class="comp-icon tg"><svg class="icon"><use href="#i-send"/></svg></div>
+            <div><div class="comp-title">Telegram</div><div class="comp-sub">MTProto-прокси · 127.0.0.1:1443</div></div>
+            <div class="meta"><div><div class="k">Статус</div><div class="v">работает</div></div></div>
+            <button class="switch on" aria-pressed="true" aria-label="Выключить Telegram"><span></span></button>
+          </article>
+
+          <article class="row warp">
+            <div class="comp-icon warp"><svg class="icon"><use href="#i-cloud"/></svg></div>
+            <div><div class="comp-title">Cloudflare WARP</div><div class="comp-sub">Дополнительный туннель · официальный клиент</div></div>
+            <div class="meta"><div><div class="k">Статус</div><div class="v">отключён</div></div></div>
+            <button class="switch" aria-pressed="false" aria-label="Включить WARP"><span></span></button>
+          </article>
+
+          <button class="row more">
+            <div class="comp-icon more"><svg class="icon"><use href="#i-package"/></svg></div>
+            <div><div class="comp-title">Ещё компоненты</div><div class="comp-sub">Игровой фильтр, IPSet, диагностика, журнал</div></div>
+            <span class="arrow"><svg class="icon"><use href="#i-chevron"/></svg></span>
+          </button>
+        </section>
+
+        <div class="bottom">
+          <div class="mini">
+            <h3>Монитор</h3>
+            <div class="big">12.4 <span style="font-size:12px;color:var(--on-surface-variant);font-weight:600">МБ/с</span></div>
+            <div class="sub">Загрузка · 1.2 МБ/с отправка · 4 соединения</div>
+          </div>
+          <div class="mini">
+            <h3>Следующий шаг</h3>
+            <div class="sub" style="margin-top:7px;line-height:1.5">Проверить доступность Discord и YouTube</div>
+            <button class="btn tonal" style="margin-top:10px">ЗАПУСТИТЬ ПРОВЕРКУ</button>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<script>
+  const rail=document.getElementById('rail');
+  const simple=document.getElementById('simpleBtn');
+  const advanced=document.getElementById('advancedBtn');
+  function setMode(isSimple){
+    simple.classList.toggle('active',isSimple);advanced.classList.toggle('active',!isSimple);
+    rail.style.width=isSimple?'0px':'';rail.style.paddingInline=isSimple?'0':'';rail.style.overflow=isSimple?'hidden':'';rail.style.borderRight=isSimple?'0':'';
+  }
+  simple.addEventListener('click',()=>setMode(true));
+  advanced.addEventListener('click',()=>setMode(false));
+  document.querySelectorAll('.switch').forEach(sw=>sw.addEventListener('click',()=>{
+    sw.classList.toggle('on');sw.setAttribute('aria-pressed',sw.classList.contains('on'));
+  }));
+</script>
+</body>
+</html>

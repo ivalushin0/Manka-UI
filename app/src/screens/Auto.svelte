@@ -295,7 +295,7 @@
                   <span class="sub" style="display:block">
                     {r.engine === "zapret2" ? "Zapret 2" : "Zapret 1"} · {t("auto.requestsLabel", { ok: r.ok, total: r.total })}
                     {#if r.avg_ms} · {r.avg_ms} {t("common.ms")}{/if}
-                    {#if r.start_error} · <span style="color:#ffb4b4">{t("auto.startError")}</span>{/if}
+                    {#if r.start_error} · <span style="color:var(--bad-ink)">{t("auto.startError")}</span>{/if}
                   </span>
                 </span>
               </button>
@@ -310,7 +310,7 @@
             {#if open}
               <div class="result-body">
                 {#if r.start_error}
-                  <div class="small" style="color:#ffb4b4;margin-bottom:8px">{r.start_error}</div>
+                  <div class="small" style="color:var(--bad-ink);margin-bottom:8px">{r.start_error}</div>
                 {/if}
                 {#if r.sites.length}
                   <div class="sites">
@@ -397,7 +397,7 @@
                               <span class="badge {site.ok === site.total ? 'ok' : site.ok ? 'warn' : 'bad'}">{site.ok}/{site.total}</span>
                               <span class="mono wrap grow">{site.url}</span>
                               {#if site.status}<span class="small dim">HTTP {site.status}</span>{/if}
-                              {#if site.error}<span class="small" style="color:#ffb4b4">{site.error}</span>{/if}
+                              {#if site.error}<span class="small" style="color:var(--bad-ink)">{site.error}</span>{/if}
                             </div>
                           {/each}
                         </div>
@@ -429,7 +429,7 @@
                             <div class="sub">
                               {r.engine === "zapret2" ? "Zapret 2" : "Zapret 1"} · {r.ok}/{r.total}
                               {#if r.avg_ms} · {r.avg_ms} {t("common.ms")}{/if}
-                              {#if r.start_error} · <span style="color:#ffb4b4">{t("auto.startError")}</span>{/if}
+                              {#if r.start_error} · <span style="color:var(--bad-ink)">{t("auto.startError")}</span>{/if}
                             </div>
                           </div>
                           {#if r.sites.length}
@@ -452,7 +452,7 @@
                                 <span class="badge {site.ok === site.total ? 'ok' : site.ok ? 'warn' : 'bad'}">{site.ok}/{site.total}</span>
                                 <span class="mono wrap grow">{site.url}</span>
                                 {#if site.avg_ms}<span class="small dim">{site.avg_ms} {t("common.ms")}</span>{/if}
-                                {#if site.error}<span class="small" style="color:#ffb4b4">{site.error}</span>{/if}
+                                {#if site.error}<span class="small" style="color:var(--bad-ink)">{site.error}</span>{/if}
                               </div>
                             {/each}
                           </div>
@@ -487,8 +487,8 @@
   }
 
   .result.open {
-    border-color: rgba(124, 92, 255, 0.45);
-    background: rgba(124, 92, 255, 0.07);
+    border-color: var(--accent-line);
+    background: var(--accent-soft);
   }
 
   .result-head,
@@ -522,8 +522,8 @@
   .result-body {
     margin: -2px 8px 8px 44px;
     padding: 10px 12px;
-    border-left: 2px solid rgba(124, 92, 255, 0.4);
-    background: rgba(8, 13, 22, 0.45);
+    border-left: 2px solid var(--accent-line);
+    background: var(--inset-bg);
     border-radius: 0 10px 10px 0;
     animation: reveal 0.14s ease;
   }
@@ -543,11 +543,11 @@
   }
 
   .argline {
-    background: #070b13;
+    background: var(--code-bg);
     border: 1px solid var(--line-soft);
-    border-radius: 8px;
+    border-radius: 10px;
     padding: 9px 11px;
-    color: #9fb0cf;
+    color: var(--code-text);
     max-height: 130px;
     overflow: auto;
     font-size: 11px;
@@ -555,14 +555,14 @@
 
   .history-run {
     border: 1px solid var(--line-soft);
-    border-radius: 12px;
-    background: rgba(15, 21, 34, 0.55);
+    border-radius: 14px;
+    background: var(--panel-bg);
     overflow: hidden;
   }
 
   .history-run.open {
-    border-color: #2a3a59;
-    background: rgba(17, 25, 41, 0.8);
+    border-color: var(--accent-line);
+    background: var(--hover);
   }
 
   .history-body {
@@ -583,16 +583,16 @@
     gap: 10px;
     padding: 8px 10px;
     border: 1px solid var(--line-soft);
-    border-radius: 9px;
-    background: rgba(9, 14, 24, 0.45);
+    border-radius: 10px;
+    background: var(--inset-bg);
   }
 
   .baseline {
     border: 1px solid var(--line-soft);
-    border-radius: 10px;
+    border-radius: 12px;
     padding: 10px 12px;
     margin-bottom: 10px;
-    background: rgba(9, 14, 24, 0.4);
+    background: var(--inset-bg);
   }
 
   .site-table {
@@ -611,8 +611,8 @@
   .hist-sites {
     margin-left: 10px;
     padding: 8px 10px;
-    border-left: 2px solid rgba(124, 92, 255, 0.4);
-    background: rgba(7, 11, 19, 0.45);
+    border-left: 2px solid var(--accent-line);
+    background: var(--inset-bg);
     border-radius: 0 8px 8px 0;
     max-height: 220px;
     overflow: auto;

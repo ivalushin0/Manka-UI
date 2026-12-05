@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Manka</title>
+    <script>
+      // Apply the last theme before the first paint; the backend settings load
+      // later and main.ts applies the authoritative value.
+      try {
+        document.documentElement.dataset.theme =
+          localStorage.getItem("manka.theme") === "light" ? "light" : "dark";
+      } catch (_) {}
+    </script>
   </head>
   <body>
     <div id="app"></div>

@@ -114,7 +114,7 @@
         <div class="wizard-title">{t("wizard.welcomeTitle")}</div>
         <p class="small muted" style="line-height:1.65">{t("wizard.welcomeText")}</p>
         {#if store.elevated}
-          <div class="banner" style="border-color:rgba(34,197,94,.35);background:rgba(34,197,94,.07)">
+          <div class="banner" style="border-color:color-mix(in srgb,var(--good) 35%,transparent);background:color-mix(in srgb,var(--good) 7%,transparent)">
             <Icon name="check" size={18} />
             <span class="grow small">{t("wizard.adminOk")}</span>
           </div>
@@ -145,7 +145,7 @@
             </div>
           {/if}
           {#if scan.conflicts.length === 0}
-            <div class="banner" style="border-color:rgba(34,197,94,.35);background:rgba(34,197,94,.07)">
+            <div class="banner" style="border-color:color-mix(in srgb,var(--good) 35%,transparent);background:color-mix(in srgb,var(--good) 7%,transparent)">
               <Icon name="check" size={18} />
               <span class="grow small">{t("wizard.scanClean")}</span>
             </div>
@@ -254,7 +254,7 @@
             <span class="grow small">{t("wizard.autoError", { error: store.auto.error ?? "?" })}</span>
           </div>
         {:else if bestAuto}
-          <div class="banner" style="margin-top:10px;border-color:rgba(34,197,94,.35);background:rgba(34,197,94,.07)">
+          <div class="banner" style="margin-top:10px;border-color:color-mix(in srgb,var(--good) 35%,transparent);background:color-mix(in srgb,var(--good) 7%,transparent)">
             <Icon name="check" size={18} />
             <span class="grow small">{t("wizard.autoBest", { name: bestAuto.name, percent: bestAuto.percent })}</span>
           </div>
@@ -324,7 +324,7 @@
     z-index: 200;
     display: grid;
     place-items: center;
-    background: rgba(5, 8, 15, 0.82);
+    background: var(--overlay);
     backdrop-filter: blur(8px);
   }
 
@@ -333,10 +333,10 @@
     max-height: calc(100vh - 60px);
     display: flex;
     flex-direction: column;
-    background: linear-gradient(180deg, #131b2b, #0d1420);
-    border: 1px solid var(--line);
-    border-radius: 18px;
-    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+    background: var(--card-grad);
+    border: 1px solid var(--window-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow), 0 30px 80px rgba(0, 0, 0, 0.28);
     overflow: hidden;
   }
 
@@ -366,7 +366,7 @@
 
   .wdot.on {
     background: var(--accent);
-    box-shadow: 0 0 8px rgba(124, 92, 255, 0.8);
+    box-shadow: 0 0 8px var(--accent);
   }
 
   .wizard-body {
@@ -396,7 +396,7 @@
     place-items: center;
     flex: none;
     color: var(--accent-2);
-    background: rgba(34, 211, 238, 0.1);
-    border: 1px solid rgba(34, 211, 238, 0.22);
+    background: var(--accent-2-soft);
+    border: 1px solid var(--accent-2-line);
   }
 </style>

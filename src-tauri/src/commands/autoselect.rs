@@ -10,6 +10,17 @@ use crate::engine::bring_engine_up;
 use crate::state::{app_log, persist_settings, settings_of, CoreState};
 use crate::tray::refresh_tray;
 
+/// Append the real video edges to a YouTube target set. The page, thumbnail
+/// and redirector can all answer while every `rr*.googlevideo.com` edge is
+/// blackholed; without this, autoselect reports 100% for a strategy that never
+/// plays a video.
+async fn extend_with_video(mut targets: Vec<String>, timeout_sec: u32) -> Vec<String> {
+    if targets.iter().any(|u| u.contains("youtube.com")) {
+        targets.extend(manka_core::probe::youtube_video_targets(timeout_sec).await);
+    }
+    targets
+}
+
 #[tauri::command]
 pub async fn probe_targets(
     state: State<'_, CoreState>,
@@ -22,7 +33,9 @@ pub async fn probe_targets(
     } else {
         targets
     };
-    Ok(manka_core::probe::check_sites(&targets, requests.max(1), timeout_sec.max(2), 8).await)
+    let timeout = timeout_sec.max(2);
+    let targets = extend_with_video(targets, timeout).await;
+    Ok(manka_core::probe::check_sites(&targets, requests.max(1), timeout, 8).await)
 }
 
 #[tauri::command]
@@ -53,6 +66,9 @@ pub async fn auto_start(
     request.requests = settings.autoselect_requests.max(1);
     request.timeout_sec = settings.autoselect_timeout.max(2);
     request.stop_after_perfect = settings.autoselect_stop_after_perfect;
+    // A video edge is the difference between "YouTube opens" and "YouTube
+    // plays". Fetch it once per run; the helper caches hosts for an hour.
+    request.targets = extend_with_video(request.targets, request.timeout_sec).await;
     // candidates come from the repository (builtin+store+user) plus the
     // machine catalogue that `autoselect::candidates` adds per engine
     let strategies = repository::all(&state.paths);

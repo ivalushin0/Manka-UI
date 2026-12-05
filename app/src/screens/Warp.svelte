@@ -140,15 +140,15 @@
     display: grid;
     place-items: center;
     flex: none;
-    color: #ffc47a;
-    background: rgba(245, 158, 11, 0.1);
-    border: 1px solid rgba(245, 158, 11, 0.24);
+    color: var(--accent-3);
+    background: color-mix(in srgb, var(--accent-3) 10%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent-3) 24%, transparent);
   }
 
   .warp-icon.on {
-    color: #8ff0b5;
-    background: rgba(34, 197, 94, 0.14);
-    border-color: rgba(34, 197, 94, 0.34);
+    color: var(--good-ink);
+    background: color-mix(in srgb, var(--good) 14%, transparent);
+    border-color: color-mix(in srgb, var(--good) 34%, transparent);
   }
 
   .warp-state {
@@ -158,8 +158,8 @@
     margin-top: 16px;
     padding: 10px 12px;
     border: 1px solid var(--line-soft);
-    border-radius: 11px;
-    background: rgba(9, 14, 24, 0.35);
+    border-radius: 13px;
+    background: var(--inset-bg);
     color: var(--muted);
     font-size: 13px;
   }
@@ -184,8 +184,8 @@
     margin-top: 16px;
     padding: 11px 13px;
     border: 1px solid var(--line-soft);
-    border-radius: 11px;
-    background: rgba(9, 14, 24, 0.35);
+    border-radius: 13px;
+    background: var(--inset-bg);
     color: var(--muted);
   }
 </style>

@@ -128,19 +128,19 @@
   }
 
   .stat .value.down {
-    color: #7dd3fc;
+    color: var(--chart-down);
   }
 
   .stat .value.up {
-    color: #c4b5fd;
+    color: var(--chart-up);
   }
 
   .chart {
     width: 100%;
     height: 150px;
     display: block;
-    border-radius: 10px;
-    background: rgba(6, 10, 18, 0.45);
+    border-radius: 14px;
+    background: var(--chart-bg);
   }
 
   .line {
@@ -150,11 +150,11 @@
   }
 
   .line.down {
-    stroke: #38bdf8;
+    stroke: var(--chart-down);
   }
 
   .line.up {
-    stroke: #a78bfa;
+    stroke: var(--chart-up);
   }
 
   .legend {
@@ -177,11 +177,11 @@
   }
 
   .dot-chart.down {
-    background: #38bdf8;
+    background: var(--chart-down);
   }
 
   .dot-chart.up {
-    background: #a78bfa;
+    background: var(--chart-up);
   }
 
   .proc-list {
@@ -196,8 +196,8 @@
     gap: 12px;
     padding: 9px 12px;
     border: 1px solid var(--line-soft);
-    border-radius: 10px;
-    background: rgba(9, 14, 24, 0.35);
+    border-radius: 12px;
+    background: var(--inset-bg);
   }
 
   .proc .name {
@@ -219,11 +219,11 @@
   }
 
   .rates .down {
-    color: #7dd3fc;
+    color: var(--chart-down);
   }
 
   .rates .up {
-    color: #c4b5fd;
+    color: var(--chart-up);
   }
 
   .note {

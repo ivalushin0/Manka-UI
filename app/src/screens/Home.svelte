@@ -405,8 +405,10 @@
     display: flex;
     align-items: center;
     gap: 14px;
-    border-color: rgba(34, 197, 94, 0.45);
-    background: linear-gradient(180deg, rgba(34, 197, 94, 0.13), rgba(19, 27, 43, 0.92));
+    border-color: color-mix(in srgb, var(--good) 45%, transparent);
+    background:
+      linear-gradient(180deg, color-mix(in srgb, var(--good) 13%, transparent), transparent),
+      var(--card-grad);
     animation: update-glow 2.6s ease-in-out infinite;
   }
 
@@ -421,29 +423,29 @@
     display: grid;
     place-items: center;
     flex: none;
-    color: #06210f;
-    background: linear-gradient(135deg, #4ade80, #16a34a);
-    box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55);
+    color: var(--on-good);
+    background: linear-gradient(135deg, var(--good), var(--accent-2));
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--good) 55%, transparent);
     animation: update-ping 2.6s ease-in-out infinite;
   }
 
   @keyframes update-glow {
     0%,
     100% {
-      box-shadow: 0 0 0 rgba(34, 197, 94, 0);
+      box-shadow: 0 0 0 transparent;
     }
     50% {
-      box-shadow: 0 0 26px rgba(34, 197, 94, 0.24);
+      box-shadow: 0 0 26px color-mix(in srgb, var(--good) 24%, transparent);
     }
   }
 
   @keyframes update-ping {
     0%,
     100% {
-      box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.45);
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--good) 45%, transparent);
     }
     50% {
-      box-shadow: 0 0 0 9px rgba(34, 197, 94, 0);
+      box-shadow: 0 0 0 9px transparent;
     }
   }
 
@@ -486,8 +488,8 @@
     margin-top: 16px;
     padding: 12px 14px;
     border: 1px solid var(--line-soft);
-    border-radius: 12px;
-    background: rgba(9, 14, 24, 0.4);
+    border-radius: 14px;
+    background: var(--inset-bg);
   }
 
   .strategy-name {
@@ -577,8 +579,8 @@
     place-items: center;
     flex: none;
     color: var(--accent-2);
-    background: rgba(34, 211, 238, 0.1);
-    border: 1px solid rgba(34, 211, 238, 0.22);
+    background: var(--accent-2-soft);
+    border: 1px solid var(--accent-2-line);
   }
 
   @media (max-width: 700px) {

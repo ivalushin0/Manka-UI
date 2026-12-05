@@ -46,6 +46,36 @@ const STATIC_EDGES: &[Ipv4Addr] = &[
 
 static PAC_URL: OnceLock<String> = OnceLock::new();
 
+/// Chrome caches the PAC URL aggressively. An ephemeral port changed on every
+/// app start, so after a restart Chrome kept asking the old, dead port and
+/// silently fell back to DIRECT — the page loaded, feed images did not.
+/// Reusing a small set of stable local ports keeps the cached PAC valid.
+const PAC_PORTS: &[u16] = &[51013, 51014, 51015];
+
+#[cfg(windows)]
+fn notify_proxy_change() {
+    use windows_sys::Win32::Networking::WinInet::{
+        InternetSetOptionW, INTERNET_OPTION_REFRESH, INTERNET_OPTION_SETTINGS_CHANGED,
+    };
+    unsafe {
+        let _ = InternetSetOptionW(
+            std::ptr::null_mut(),
+            INTERNET_OPTION_SETTINGS_CHANGED,
+            std::ptr::null_mut(),
+            0,
+        );
+        let _ = InternetSetOptionW(
+            std::ptr::null_mut(),
+            INTERNET_OPTION_REFRESH,
+            std::ptr::null_mut(),
+            0,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn notify_proxy_change() {}
+
 fn pac_body(port: u16) -> String {
     format!(
         r#"function FindProxyForURL(url, host) {{
@@ -161,7 +191,14 @@ fn probe_whatsapp(ip: IpAddr) -> bool {
 }
 
 fn probe_instagram(ip: IpAddr) -> bool {
+    // The HTML vhost alone is not enough: feeds and avatars come from
+    // `scontent*.cdninstagram.com` / `scontent.xx.fbcdn.net`. An edge that
+    // serves instagram.com but not those vhosts opens the page with grey
+    // image placeholders. A 404 is fine here — it still proves TLS and HTTP
+    // work for the media vhost.
     matches!(probe_http(ip, "www.instagram.com", "/"), Some(200..=399))
+        && probe_http(ip, "scontent.cdninstagram.com", "/").is_some()
+        && probe_http(ip, "scontent.xx.fbcdn.net", "/").is_some()
 }
 
 fn probe_edge(ip: IpAddr) -> (IpAddr, bool, bool) {
@@ -333,12 +370,23 @@ pub async fn start() -> Result<(u16, IpAddr, IpAddr), String> {
     }
     let candidates = edge_candidates().await;
     let initial = resolve_edges(&candidates).await;
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .map_err(|e| format!("listen: {e}"))?;
+    let mut listener = None;
+    for port in PAC_PORTS {
+        if let Ok(bound) = TcpListener::bind(("127.0.0.1", *port)).await {
+            listener = Some(bound);
+            break;
+        }
+    }
+    let listener = match listener {
+        Some(listener) => listener,
+        None => TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .map_err(|e| format!("listen: {e}"))?,
+    };
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let url = format!("http://127.0.0.1:{port}/proxy.pac");
     write_autoconfig(&url)?;
+    notify_proxy_change();
     let _ = PAC_URL.set(url);
     let pac = pac_body(port);
     let edges = std::sync::Arc::new(tokio::sync::RwLock::new(initial));
@@ -374,6 +422,7 @@ pub fn stop(state: &CoreState) {
     };
     if read_autoconfig() == *url {
         delete_autoconfig();
+        notify_proxy_change();
         manka_core::util::append_log(
             &state.paths.logs().join("app.log"),
             "whatsapp/instagram proxy stopped",
@@ -388,6 +437,7 @@ pub fn revert_system_pac(state: &CoreState) {
     let current = read_autoconfig();
     if current.starts_with("http://127.0.0.1:") && current.ends_with("/proxy.pac") {
         delete_autoconfig();
+        notify_proxy_change();
         manka_core::util::append_log(
             &state.paths.logs().join("app.log"),
             "system PAC reverted (uninstall)",

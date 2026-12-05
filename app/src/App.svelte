@@ -18,6 +18,7 @@
   import Doctor from "./screens/Doctor.svelte";
   import type { AutoState, Progress } from "./lib/types";
   import { api } from "./lib/api";
+  import { applyTheme } from "./lib/theme";
   import { locale, t } from "./lib/i18n.svelte";
 
   const nav = $derived(
@@ -45,6 +46,20 @@
   const appWindow = getCurrentWindow();
   let maximized = $state(false);
   let relaunching = $state(false);
+
+  // Settings load asynchronously; until then main.ts has already applied the
+  // last known theme from localStorage, so there is no dark flash.
+  $effect(() => {
+    applyTheme(store.settings?.theme);
+  });
+
+  function toggleTheme() {
+    void store.saveSettings({ theme: store.settings?.theme === "light" ? "dark" : "light" });
+  }
+
+  function scrollSimpleTop() {
+    document.querySelector(".main")?.scrollTo({ top: 0, behavior: "smooth" });
+  }
 
   async function relaunch() {
     relaunching = true;
@@ -198,6 +213,15 @@
         </button>
       </div>
 
+      <button
+        class="theme-toggle"
+        onclick={toggleTheme}
+        aria-label={t("settings.theme")}
+        title={store.settings?.theme === "light" ? t("settings.themeDark") : t("settings.themeLight")}
+      >
+        <Icon name={store.settings?.theme === "light" ? "moon" : "sun"} size={16} />
+      </button>
+
       <div class="window-controls">
         <button onclick={minimize} aria-label="Minimize" title="Minimize">
           <Icon name="minus" size={16} />
@@ -281,6 +305,27 @@
 
         {#if store.mode === "simple"}
           <SimpleHome />
+          <div class="simple-dock" aria-label={t("dock.overview")}>
+            <nav>
+              <button class="on" onclick={scrollSimpleTop}>
+                <Icon name="shield" size={18} /> {t("dock.overview")}
+              </button>
+              <button onclick={() => store.openAdvanced("monitor")}>
+                <Icon name="activity" size={18} /> {t("nav.monitor")}
+              </button>
+              <button onclick={() => store.openAdvanced("doctor")}>
+                <Icon name="stethoscope" size={18} /> {t("nav.doctor")}
+              </button>
+            </nav>
+            <button
+              class="dock-fab"
+              onclick={() => store.openAdvanced("auto")}
+              title={t("simple.pick")}
+              aria-label={t("simple.pick")}
+            >
+              <Icon name="wand" size={22} />
+            </button>
+          </div>
         {:else if store.screen === "home" || (store.screen === "telegram" && !store.telegramInstalled) || (store.screen === "warp" && !store.warpInstalled)}
           <Home />
         {:else if store.screen === "strategies"}
@@ -330,15 +375,129 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--ok);
-    box-shadow: 0 0 10px rgba(34, 197, 94, 0.85);
+    background: var(--good);
+    box-shadow: 0 0 10px var(--good);
     margin-left: auto;
     flex: none;
   }
 
+  .theme-toggle {
+    width: 34px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--line-soft);
+    border-radius: 10px;
+    background: var(--panel-bg);
+    color: var(--muted);
+    cursor: pointer;
+    transition: 0.16s ease;
+    flex: none;
+  }
+
+  .theme-toggle:hover {
+    color: var(--text);
+    border-color: var(--accent-line);
+    background: var(--hover);
+  }
+
+  .simple-dock {
+    position: fixed;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%);
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+
+  .simple-dock nav {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    padding: 5px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--glass);
+    backdrop-filter: blur(20px);
+    box-shadow: 0 16px 38px rgba(0, 0, 0, 0.28);
+  }
+
+  .simple-dock nav button {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 9px 14px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .simple-dock nav button:hover {
+    color: var(--text);
+    background: var(--hover);
+  }
+
+  .simple-dock nav button.on {
+    color: var(--accent-ink);
+    background: var(--accent-soft-2);
+    box-shadow: inset 0 0 0 1px var(--accent-line);
+  }
+
+  .dock-fab {
+    width: 52px;
+    height: 52px;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    color: var(--on-accent);
+    box-shadow: 0 12px 26px var(--accent-soft-2);
+    cursor: pointer;
+    transition: 0.2s cubic-bezier(0.2, 1.2, 0.3, 1);
+  }
+
+  .dock-fab:hover {
+    transform: translateY(-2px) scale(1.03);
+  }
+
   .banner.update {
-    border-color: rgba(34, 197, 94, 0.38);
-    background: rgba(34, 197, 94, 0.08);
-    color: #c9f7db;
+    border-color: color-mix(in srgb, var(--good) 38%, transparent);
+    background: color-mix(in srgb, var(--good) 9%, transparent);
+    color: var(--good-ink);
+  }
+
+  @media (max-width: 900px) {
+    .theme-toggle {
+      display: none;
+    }
+
+    .simple-dock nav button {
+      padding: 8px 11px;
+      font-size: 11px;
+    }
+
+    .dock-fab {
+      width: 46px;
+      height: 46px;
+    }
+  }
+
+  @media (max-height: 620px) {
+    .simple-dock {
+      bottom: 10px;
+    }
+
+    .simple-dock nav button {
+      padding: 7px 10px;
+    }
   }
 </style>

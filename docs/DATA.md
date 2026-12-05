@@ -70,7 +70,7 @@
   "last_lists_update": 0,
 
   "language": "ru",
-  "theme": "dark"
+  "theme": "dark"                    // dark = Aurora, light = Clay
 }
 ```
 
