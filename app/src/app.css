@@ -1112,8 +1112,7 @@ input[type="checkbox"] {
   .brand-text,
   .nav span,
   .sidebar-foot .text,
-  .brand-tag,
-  .title-status {
+  .brand-tag {
     display: none;
   }
   .titlebar {
@@ -1160,6 +1159,12 @@ input[type="checkbox"] {
   .grid-2,
   .grid-3 {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 700px) {
+  .title-status {
+    display: none;
   }
 }
 

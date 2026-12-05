@@ -72,8 +72,14 @@
   const network = $derived.by(() => {
     const key = settings?.network_key ?? "";
     const [name, gateway] = key.split("|");
-    if (name && gateway) return `${name} · ${gateway}`;
-    return name || gateway || t("simple.unknownNetwork");
+    const nic = name.replace(/\b\w/g, (c) => c.toUpperCase());
+    return nic || gateway || t("simple.unknownNetwork");
+  });
+
+  const networkFull = $derived.by(() => {
+    const [name, gateway] = (settings?.network_key ?? "").split("|");
+    const nic = name.replace(/\b\w/g, (c) => c.toUpperCase());
+    return nic && gateway ? `${nic} · ${gateway}` : network;
   });
 
   const lastCheck = $derived(
@@ -161,7 +167,7 @@
         </div>
         <div>
           <span>{t("simple.network")}</span>
-          <b title={network}>{network}</b>
+          <b title={networkFull}>{network}</b>
         </div>
         <div>
           <span>{t("simple.monitor")}</span>
