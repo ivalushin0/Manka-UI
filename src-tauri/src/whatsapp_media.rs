@@ -85,10 +85,16 @@ fn pac_body(port: u16) -> String {
   if (dnsDomainIs(host, ".fna.whatsapp.net")) {{ return "DIRECT"; }}
   if (host === "whatsapp.com" || dnsDomainIs(host, ".whatsapp.com") ||
       host === "whatsapp.net" || dnsDomainIs(host, ".whatsapp.net") ||
-      host === "instagram.com" || dnsDomainIs(host, ".instagram.com") ||
-      host === "cdninstagram.com" || dnsDomainIs(host, ".cdninstagram.com") ||
-      host === "fbcdn.net" || dnsDomainIs(host, ".fbcdn.net")) {{
+      host === "instagram.com" || dnsDomainIs(host, ".instagram.com")) {{
     return "PROXY 127.0.0.1:{port}; DIRECT";
+  }}
+  // Instagram photo/video CDNs are reachable directly with the DPI bypass.
+  // Proxying a signed `scontent*.cdninstagram.com` URL through a shared Meta
+  // edge returned 404/ERR_FAILED: the signature belongs to a concrete CDN
+  // node, not to the frontend that serves instagram.com. Leave media DIRECT.
+  if (host === "cdninstagram.com" || dnsDomainIs(host, ".cdninstagram.com") ||
+      host === "fbcdn.net" || dnsDomainIs(host, ".fbcdn.net")) {{
+    return "DIRECT";
   }}
   return "DIRECT";
 }}
@@ -191,14 +197,9 @@ fn probe_whatsapp(ip: IpAddr) -> bool {
 }
 
 fn probe_instagram(ip: IpAddr) -> bool {
-    // The HTML vhost alone is not enough: feeds and avatars come from
-    // `scontent*.cdninstagram.com` / `scontent.xx.fbcdn.net`. An edge that
-    // serves instagram.com but not those vhosts opens the page with grey
-    // image placeholders. A 404 is fine here — it still proves TLS and HTTP
-    // work for the media vhost.
+    // Only the HTML/API vhost is proxied; media CDNs stay DIRECT because
+    // signed scontent URLs belong to a concrete CDN node (see pac_body).
     matches!(probe_http(ip, "www.instagram.com", "/"), Some(200..=399))
-        && probe_http(ip, "scontent.cdninstagram.com", "/").is_some()
-        && probe_http(ip, "scontent.xx.fbcdn.net", "/").is_some()
 }
 
 fn probe_edge(ip: IpAddr) -> (IpAddr, bool, bool) {

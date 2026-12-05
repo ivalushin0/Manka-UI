@@ -73,9 +73,10 @@ HTTPS-ресурсы) продолжают использовать QUIC и не
 - YouTube: статические `youtube.com`, превью, `redirector` и API **плюс**
   реальные `rr*.googlevideo.com` (`/generate_204`, строго 204). Хосты
   извлекаются из watch-страницы и кэшируются на час.
-- Instagram: `static.cdninstagram.com` проверяется настоящими WebP-файлами;
-  PAC-прокси отдельно проверяет TLS/HTTP для `scontent*.cdninstagram.com` и
-  `scontent.xx.fbcdn.net`.
+- Instagram: `static.cdninstagram.com` проверяется настоящими WebP-файлами.
+  HTML/API идёт через PAC, а `scontent*.cdninstagram.com` / `fbcdn.net` — только
+  напрямую через стратегию: подписанный URL конкретного CDN-узла нельзя
+  проводить через общий Meta-edge (это даёт 404/ERR_FAILED).
 - Если стратегия открывает страницу, но видео/фото не грузится, автоподбор
   больше не должен ставить ей 100%.
 

@@ -110,8 +110,11 @@ TLS, хотя страница и превью грузились. Та же о�
   записи в реестр вызывает `InternetSetOption(REFRESH)`. Иначе Chrome после
   перезапуска Manka продолжал ходить в старый мёртвый порт и молча падал в
   `DIRECT` — страница открывалась, картинки нет;
-- edge для Instagram проверяется не только по `www.instagram.com`, но и по
-  TLS/HTTP для `scontent.cdninstagram.com` и `scontent.xx.fbcdn.net`.
+- через PAC идёт только HTML/API Instagram и WhatsApp. `scontent*.cdninstagram.com`
+  и `fbcdn.net` остаются `DIRECT`: подписанный URL принадлежит конкретному
+  CDN-узлу, и попытка провести его через общий Meta-edge даёт 404/ERR_FAILED.
+  На тестовой сети прямой запрос к `scontent-cph2-1.cdninstagram.com` через
+  ALT12 вернул 200, а через PAC — ошибку.
 
 ## 3. Компоненты
 

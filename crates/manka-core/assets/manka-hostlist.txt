@@ -80,6 +80,9 @@ netflix.com
 nflxvideo.net
 nnmclub.to
 nytimes.com
+# Cloudflare-hosted design app; without the TLS desync the response freezes
+# after ~25 KB and the page never finishes loading.
+open-design.ai
 patreon.com
 play.google.com
 proton.me
