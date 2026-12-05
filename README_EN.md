@@ -37,6 +37,10 @@ Manka is the desktop sibling of [Manka for Android](https://github.com/ivalushin
 The app implements no network trickery itself: it orchestrates the official engines
 (`winws2.exe`, `winws.exe`) and the `tg-ws-proxy-rs` proxy.
 
+0.6.0 brings the **Aurora / Clay** interface, a compact home screen with live metrics
+and a floating dock, plus media-aware auto-selection that tests real video and photo
+CDNs instead of only HTML pages.
+
 ## Features
 
 | | |
@@ -45,26 +49,39 @@ The app implements no network trickery itself: it orchestrates the official engi
 | 🧭 **Strategy watchdog** | Health-checks the active strategy every 15 minutes. When your ISP tightens DPI, it re-runs auto-selection and applies the best result automatically. |
 | 🩺 **Diagnostics** | One click: privileges, conflicts with GoodbyeDPI and other tools, the WinDivert driver, binary integrity, busy ports, autostart. Exports a redacted archive for issues. |
 | 🧩 **Components as plugins** | The official [zapret-win-bundle](https://github.com/bol-van/zapret-win-bundle) and [tg-ws-proxy-rs](https://github.com/valnesfjord/tg-ws-proxy-rs) are installed from source with **SHA256 verification** and rollback. |
-| 🎯 **Auto-selection** | TLS, HTTP and 64-KB-body probes against YouTube, Discord, Telegram, Instagram, TikTok, Cloudflare and custom sites. Ranked by success rate and latency. |
+| 🎯 **Auto-selection** | TLS, HTTP and 64-KB-body probes against YouTube, Discord, Telegram, Instagram, TikTok, Cloudflare and custom sites. YouTube is additionally checked against real `rr*.googlevideo.com` edges; Instagram against real CDN WebP files. Ranked by success rate and latency. |
+| 🎨 **Themes** | Aurora (dark) and Clay (light): the same interface with a switch in the header and Settings. |
 | 🧱 **Bypass scopes** | "List only" keeps banks, games and government sites direct; "all traffic" helps with rare sites. |
 | 📚 **Domain lists** | Built-in list + scheduled updates of external lists with mirrors. `manka-exclude.txt` keeps banks, AI services and remote-access tools untouched. |
 | ✈️ **Telegram proxy** | Local MTProto proxy on `127.0.0.1:1443`, `tg://` link, Cloudflare route check. Independent of the bypass. |
 | 🗂 **Tray and autostart** | Close to tray, grey icon when the bypass is down, Task Scheduler autostart without a UAC prompt. |
 | 🌍 **Three UI languages** | Русский, English, українська. |
 
+## What's new in 0.6.0
+
+- **Aurora and Clay.** Dark and light themes for the same interface, switchable
+  from the header and from Settings → Appearance.
+- **New compact home.** Hero, current strategy with latency/network/speed,
+  Zapret and WARP cards, a thin Telegram strip and a floating dock.
+- **Honest YouTube checks.** Auto-selection and the watchdog probe real
+  `rr*.googlevideo.com` edges. `Flowseal · ALT12 (hostfakesplit)` is the verified
+  video strategy on the test ISP.
+- **Instagram without grey squares.** The PAC proxies only HTML/API;
+  `scontent*.cdninstagram.com` and `fbcdn.net` stay direct through the strategy.
+- **OpenDesign.** `open-design.ai` was added to the hostlist: without the TLS
+  desync the Cloudflare response stalled after ~25 KB.
+
 ## Screenshots
 
-| Strategies | Auto-selection |
-|:---:|:---:|
-| ![Strategies](docs/screenshots/strategies.png) | ![Auto-selection](docs/screenshots/auto.png) |
+Captured at 1180×800.
 
-| Components | Telegram proxy |
+| Simple · Aurora | Simple · Clay |
 |:---:|:---:|
-| ![Components](docs/screenshots/components.png) | ![Telegram proxy](docs/screenshots/telegram.png) |
+| ![Simple Aurora](docs/screenshots/home.png) | ![Simple Clay](docs/screenshots/home-light.png) |
 
-| Diagnostics | Settings |
+| Advanced | Settings and themes |
 |:---:|:---:|
-| ![Diagnostics](docs/screenshots/doctor.png) | ![Settings](docs/screenshots/settings.png) |
+| ![Advanced](docs/screenshots/advanced.png) | ![Settings](docs/screenshots/settings.png) |
 
 ## Quick start
 
@@ -157,6 +174,10 @@ $env:CARGO_TARGET_DIR="$env:LOCALAPPDATA\manka-target"   # if the repo lives in 
 <details>
 <summary><b>Limitations</b></summary>
 
+- **YouTube video** may need `ALT12` or WARP on some ISPs: the
+  `rr*.googlevideo.com` CDN can be blocked by IP even when the page opens.
+- **X/Twitter** stayed black without WARP on the test ISP; it opens through WARP.
+  Instagram works through the normal bypass.
 - No SYSTEM service yet: engines are children of the app process (one UAC prompt at start
   unless launched via Task Scheduler autostart).
 - The Windows port does not manage DNS/hosts, per-app routing or Xray — planned after the service.
