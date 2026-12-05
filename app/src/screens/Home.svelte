@@ -129,7 +129,7 @@
           {/if}
         </div>
       </div>
-      <button class="btn small ghost" onclick={() => (store.screen = "settings")}>
+      <button class="btn small ghost" onclick={() => store.openSettings()}>
         {t("app.whatsNew")}
       </button>
       <button class="btn small primary" onclick={() => store.installAppUpdate()} disabled={store.appUpdateInstalling}>
@@ -227,13 +227,13 @@
         {/if}
       </div>
       <div class="row strategy-actions">
-        <button class="btn small" onclick={() => (store.screen = "strategies")}>
+        <button class="btn small" onclick={() => store.openBypass("strategies")}>
           <Icon name="layers" size={14} /> {t("home.changeStrategy")}
         </button>
         <button
           class="btn small"
           class:primary={!active}
-          onclick={() => (store.screen = "auto")}
+          onclick={() => store.openBypass("auto")}
           title={t("home.pickStrategyHint")}
         >
           <Icon name="wand" size={14} /> {t("home.pickStrategy")}
@@ -343,7 +343,7 @@
           <Icon name="external" size={14} /> {t("home.openTelegram")}
         </button>
       {:else}
-        <button class="btn small" onclick={() => (store.screen = "components")}>
+        <button class="btn small" onclick={() => store.openSettings("components")}>
           <Icon name="download" size={14} /> {t("common.install")}
         </button>
       {/if}

@@ -2,13 +2,15 @@
   import Icon from "../lib/Icon.svelte";
   import Markdown from "../lib/Markdown.svelte";
   import Modal from "../lib/Modal.svelte";
+  import Components from "./Components.svelte";
+  import Logs from "./Logs.svelte";
   import { store } from "../lib/store.svelte";
   import { api } from "../lib/api";
   import { locale, t } from "../lib/i18n.svelte";
   import type { RunningApp } from "../lib/types";
 
-  type Tab = "general" | "bypass" | "apps" | "network" | "updates" | "system";
-  let tab = $state<Tab>("general");
+  type Tab = "general" | "bypass" | "apps" | "network" | "components" | "updates" | "logs" | "system";
+  const tab = $derived((store.settingsTab as Tab) || "general");
   let confirmUninstall = $state(false);
   let ipsetText = $state("");
   let ipsetBusy = $state(false);
@@ -23,7 +25,9 @@
     { id: "bypass", label: t("settings.tabBypass"), icon: "shield" },
     { id: "apps", label: t("settings.tabApps"), icon: "gamepad" },
     { id: "network", label: t("settings.tabNetwork"), icon: "globe" },
+    { id: "components", label: t("nav.components"), icon: "package" },
     { id: "updates", label: t("settings.tabUpdates"), icon: "download" },
+    { id: "logs", label: t("nav.logs"), icon: "terminal" },
     { id: "system", label: t("settings.tabSystem"), icon: "info" },
   ]);
 
@@ -136,7 +140,7 @@
 
   <div class="settings-tabs">
     {#each tabs as item (item.id)}
-      <button class:on={tab === item.id} onclick={() => (tab = item.id)}>
+      <button class:on={tab === item.id} onclick={() => (store.settingsTab = item.id)}>
         <Icon name={item.icon} size={15} /> {item.label}
       </button>
     {/each}
@@ -636,6 +640,14 @@
       {t("settings.updateNote")}
     </div>
   </div>
+  {/if}
+
+  {#if tab === "components"}
+    <Components embedded />
+  {/if}
+
+  {#if tab === "logs"}
+    <Logs embedded />
   {/if}
 
   {#if tab === "system"}

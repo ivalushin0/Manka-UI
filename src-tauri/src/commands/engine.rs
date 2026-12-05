@@ -13,6 +13,8 @@ pub struct TargetGroupDto {
     pub id: String,
     pub title: String,
     pub urls: Vec<String>,
+    /// Hosts used when the group is saved as a per-service profile.
+    pub domains: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -101,6 +103,7 @@ pub async fn get_state(state: State<'_, CoreState>) -> Result<AppDto, String> {
             id: (*id).to_string(),
             title: (*title).to_string(),
             urls: urls.iter().map(|u| (*u).to_string()).collect(),
+            domains: manka_core::group_domains(id),
         })
         .collect();
     let kits = store::installed_kits_list(&state.paths)
@@ -269,6 +272,12 @@ pub async fn set_active_strategy(
     }
     settings.set_active(strategy.engine, &id);
     settings.engine = strategy.engine;
+    // A service profile is only meaningful while its composite is active.
+    // Switching to a normal strategy invalidates every dedicated profile;
+    // switching to the composite itself keeps its own mappings.
+    settings
+        .service_profiles
+        .retain(|_, profile| profile.strategy_id == id);
     settings.remember_network_strategy(&id, &strategy.name, strategy.engine, 0);
     // The user just chose this strategy. Give it a full watchdog interval
     // before the background check can question the choice.
@@ -455,6 +464,12 @@ pub async fn restore_known_good(
         .ok_or("Сохранённая стратегия больше недоступна (удалена)")?;
     settings.set_active(strategy.engine, &id);
     settings.engine = strategy.engine;
+    // A service profile is only meaningful while its composite is active.
+    // Switching to a normal strategy invalidates every dedicated profile;
+    // switching to the composite itself keeps its own mappings.
+    settings
+        .service_profiles
+        .retain(|_, profile| profile.strategy_id == id);
     settings.remember_network_strategy(&id, &strategy.name, strategy.engine, 0);
     settings.last_watchdog_check = manka_core::util::now_ms();
     settings.watchdog_fail_streak = 0;

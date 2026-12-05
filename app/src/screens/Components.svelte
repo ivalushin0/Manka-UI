@@ -9,6 +9,8 @@
   import { plural, t } from "../lib/i18n.svelte";
   import type { ComponentStatus, StoreItem } from "../lib/types";
 
+  let { embedded = false }: { embedded?: boolean } = $props();
+
   onMount(() => {
     void store.loadStore();
     if (Date.now() - store.componentsCheckedAt > 10 * 60_000) {
@@ -186,12 +188,14 @@
   </div>
 {/snippet}
 
-<div class="page">
-  <div class="page-head">
-    <div>
-      <div class="page-title">{t("nav.components")}</div>
-      <div class="page-sub">{t("components.subtitle")}</div>
-    </div>
+<div class={embedded ? "embedded" : "page"}>
+  <div class="page-head" style={embedded ? "justify-content:flex-end" : ""}>
+    {#if !embedded}
+      <div>
+        <div class="page-title">{t("nav.components")}</div>
+        <div class="page-sub">{t("components.subtitle")}</div>
+      </div>
+    {/if}
     <div class="row">
       {#if store.componentsChecking}
         <span class="small dim">{t("components.checkingUpdates")}</span>
@@ -427,6 +431,12 @@
 {/if}
 
 <style>
+  .embedded {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
   .comp-list {
     padding: 6px;
   }

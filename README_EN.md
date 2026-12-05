@@ -37,9 +37,9 @@ Manka is the desktop sibling of [Manka for Android](https://github.com/ivalushin
 The app implements no network trickery itself: it orchestrates the official engines
 (`winws2.exe`, `winws.exe`) and the `tg-ws-proxy-rs` proxy.
 
-0.6.0 brings the **Aurora / Clay** interface, a compact home screen with live metrics
-and a floating dock, plus media-aware auto-selection that tests real video and photo
-CDNs instead of only HTML pages.
+0.7.0 brings the unified **Pick & fix** screen: one auto-selection run chooses a
+global strategy and automatically moves services such as Discord and X/LinkedIn
+into dedicated profiles. Components and logs now live in Settings.
 
 ## Features
 
@@ -49,7 +49,7 @@ CDNs instead of only HTML pages.
 | 🧭 **Strategy watchdog** | Health-checks the active strategy every 15 minutes. When your ISP tightens DPI, it re-runs auto-selection and applies the best result automatically. |
 | 🩺 **Diagnostics** | One click: privileges, conflicts with GoodbyeDPI and other tools, the WinDivert driver, binary integrity, busy ports, autostart. Exports a redacted archive for issues. |
 | 🧩 **Components as plugins** | The official [zapret-win-bundle](https://github.com/bol-van/zapret-win-bundle) and [tg-ws-proxy-rs](https://github.com/valnesfjord/tg-ws-proxy-rs) are installed from source with **SHA256 verification** and rollback. |
-| 🎯 **Auto-selection** | TLS, HTTP and 64-KB-body probes against YouTube, Discord, Telegram, Instagram, TikTok, Cloudflare and custom sites. YouTube is additionally checked against real `rr*.googlevideo.com` edges; Instagram against real CDN WebP files. Ranked by success rate and latency. |
+| 🎯 **Auto-selection** | One run probes every built-in service and splits the result: a common strategy plus dedicated profiles for services that need another one. Discord is checked via its WebSocket gateway (`101`), YouTube via real `rr*.googlevideo.com` edges, Instagram via CDN WebP files. |
 | 🎨 **Themes** | Aurora (dark) and Clay (light): the same interface with a switch in the header and Settings. |
 | 🧱 **Bypass scopes** | "List only" keeps banks, games and government sites direct; "all traffic" helps with rare sites. |
 | 📚 **Domain lists** | Built-in list + scheduled updates of external lists with mirrors. `manka-exclude.txt` keeps banks, AI services and remote-access tools untouched. |
@@ -57,19 +57,25 @@ CDNs instead of only HTML pages.
 | 🗂 **Tray and autostart** | Close to tray, grey icon when the bypass is down, Task Scheduler autostart without a UAC prompt. |
 | 🌍 **Three UI languages** | Русский, English, українська. |
 
-## What's new in 0.6.0
+## What's new in 0.7.0
 
-- **Aurora and Clay.** Dark and light themes for the same interface, switchable
-  from the header and from Settings → Appearance.
-- **New compact home.** Hero, current strategy with latency/network/speed,
-  Zapret and WARP cards, a thin Telegram strip and a floating dock.
-- **Honest YouTube checks.** Auto-selection and the watchdog probe real
-  `rr*.googlevideo.com` edges. `Flowseal · ALT12 (hostfakesplit)` is the verified
-  video strategy on the test ISP.
-- **Instagram without grey squares.** The PAC proxies only HTML/API;
-  `scontent*.cdninstagram.com` and `fbcdn.net` stay direct through the strategy.
-- **OpenDesign.** `open-design.ai` was added to the hostlist: without the TLS
-  desync the Cloudflare response stalled after ~25 KB.
+- **One auto-selection run, no manual per-service loops.** It probes every
+  built-in service and decides what stays on the common strategy and what gets a
+  dedicated profile. Discord is verified with a real WebSocket handshake to
+  `gateway.discord.gg` (expects `101`), not an HTTP response.
+- **Services tab.** The left list is on the common strategy; the right list holds
+  dedicated profiles with their strategy and percentage. Every link shows
+  `1/1`, HTTP status and latency; opening “Links” runs the check.
+- **One-click “Apply the split”.** Builds one `winws2` template: the common
+  strategy plus narrow TLS profiles for Discord, general sites and custom sites.
+  The rest of the traffic is untouched.
+- **Components and logs moved to Settings.** The sidebar is now Home,
+  Pick & fix, Telegram, WARP, Monitor, Diagnostics, Settings.
+- **No list intersections.** Instagram and Facebook were removed from General,
+  `fbcdn.net` is owned by Facebook, `discordapp.io` was added. Tests enforce that
+  hostlist and exclude never overlap and target groups never share a URL.
+- **Media checks preserved.** YouTube uses real video edges, Instagram uses WebP
+  files, and the PAC still leaves media CDNs direct.
 
 ## Screenshots
 
@@ -79,9 +85,13 @@ Captured at 1180×800.
 |:---:|:---:|
 | ![Simple Aurora](docs/screenshots/home.png) | ![Simple Clay](docs/screenshots/home-light.png) |
 
-| Advanced | Settings and themes |
+| Auto-select with the service split | Services: common and dedicated |
 |:---:|:---:|
-| ![Advanced](docs/screenshots/advanced.png) | ![Settings](docs/screenshots/settings.png) |
+| ![Auto-select](docs/screenshots/advanced.png) | ![Services](docs/screenshots/services.png) |
+
+| Settings |
+|:---:|
+| ![Settings](docs/screenshots/settings.png) |
 
 ## Quick start
 

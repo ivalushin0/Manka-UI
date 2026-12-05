@@ -22,6 +22,28 @@ pub struct AutoRequest {
     pub requests: u32,
     pub timeout_sec: u32,
     pub stop_after_perfect: u32,
+    /// None = global run (split into a common strategy and per-service
+    /// profiles). Some(id) = scoped run for one service tab.
+    pub service_id: Option<String>,
+}
+
+/// One service decision made by a global autoselection run. `dedicated` means
+/// the service works noticeably better on `strategy_id` than on the common
+/// strategy, so the apply step will add a profile for it.
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct ServiceChoice {
+    pub id: String,
+    pub name: String,
+    pub strategy_id: String,
+    pub strategy_name: String,
+    pub template: String,
+    pub percent: u32,
+    pub ok: u32,
+    pub total: u32,
+    pub dedicated: bool,
+    /// Domains the dedicated profile must match. Empty for the common choice.
+    #[serde(default)]
+    pub domains: Vec<String>,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -56,6 +78,14 @@ pub struct AutoState {
     pub baseline: Vec<SiteResult>,
     pub results: Vec<CandidateResult>,
     pub error: Option<String>,
+    /// Set for a service-scoped run; empty for a global run.
+    pub scope_id: Option<String>,
+    /// Global run: the strategy chosen for everything that has no dedicated
+    /// profile.
+    pub common: Option<ServiceChoice>,
+    /// Global run: one row per tested service group, with `dedicated` marking
+    /// the groups that need their own profile.
+    pub services: Vec<ServiceChoice>,
 }
 
 impl AutoState {
@@ -109,6 +139,235 @@ impl AutoState {
     }
 }
 
+#[derive(Clone, Debug)]
+struct GroupScore {
+    id: &'static str,
+    name: &'static str,
+    ok: u32,
+    total: u32,
+    percent: u32,
+}
+
+/// Per-group score of one candidate. Only URLs that were actually probed are
+/// counted, so a quick run (two URLs per group) still produces a decision for
+/// every selected group.
+fn group_scores(result: &CandidateResult) -> Vec<GroupScore> {
+    let mut out: Vec<GroupScore> = Vec::new();
+    for (id, name, urls) in crate::TARGET_GROUPS {
+        if *id == "telegram" {
+            continue;
+        }
+        let mut ok = 0u32;
+        let mut total = 0u32;
+        let mut found = false;
+        for url in urls.iter() {
+            if let Some(site) = result.sites.iter().find(|s| s.url == *url) {
+                found = true;
+                ok += site.ok;
+                total += site.total;
+            }
+        }
+        if *id == "discord" {
+            if let Some(site) = result
+                .sites
+                .iter()
+                .find(|s| s.url == crate::probe::DISCORD_GATEWAY_URL)
+            {
+                found = true;
+                ok += site.ok;
+                total += site.total;
+            }
+        }
+        if found && total > 0 {
+            out.push(GroupScore {
+                id,
+                name,
+                ok,
+                total,
+                percent: ok.saturating_mul(100) / total,
+            });
+        }
+    }
+    out
+}
+
+fn choice(
+    id: &str,
+    name: &str,
+    candidate: &CandidateResult,
+    score: &GroupScore,
+    dedicated: bool,
+    domains: Vec<String>,
+) -> ServiceChoice {
+    ServiceChoice {
+        id: id.to_string(),
+        name: name.to_string(),
+        strategy_id: candidate.strategy_id.clone(),
+        strategy_name: candidate.name.clone(),
+        template: candidate.template.clone(),
+        percent: score.percent,
+        ok: score.ok,
+        total: score.total,
+        dedicated,
+        domains,
+    }
+}
+
+/// General sites are a catch-all. A dedicated profile for them must not steal
+/// Instagram/Facebook/TikTok traffic: those have their own measurements and
+/// often work on the common strategy. The remaining hosts are exactly the
+/// non-service sites (X, LinkedIn, Rutracker, Proton, OpenDesign).
+fn general_profile_domains() -> Vec<String> {
+    let mut out = crate::group_domains("general");
+    let mut others: Vec<String> = Vec::new();
+    for group in ["instagram", "facebook", "tiktok", "youtube", "discord"] {
+        others.extend(crate::group_domains(group));
+    }
+    out.retain(|d| {
+        !others
+            .iter()
+            .any(|o| d == o || d.ends_with(&format!(".{o}")))
+    });
+    for domain in out.clone() {
+        if let Some(parent) = domain.strip_prefix("www.") {
+            if !out.iter().any(|d| d == parent) {
+                out.push(parent.to_string());
+            }
+        }
+    }
+    out
+}
+
+/// Decide which candidate is the common strategy and which service groups
+/// need their own profile. The common strategy is the one that keeps normal
+/// internet alive and is perfect on the most groups; a group gets a dedicated
+/// profile only when another candidate is clearly better on that group.
+fn choose_services(state: &AutoState) -> (Option<ServiceChoice>, Vec<ServiceChoice>) {
+    let candidates: Vec<&CandidateResult> = state
+        .results
+        .iter()
+        .filter(|r| r.start_error.is_none() && r.total > 0)
+        .collect();
+    if candidates.is_empty() {
+        return (None, Vec::new());
+    }
+    let scores: Vec<Vec<GroupScore>> = candidates.iter().map(|c| group_scores(c)).collect();
+
+    let mut common_index = 0usize;
+    let mut common_key = (
+        false,
+        0usize,
+        0usize,
+        false,
+        0u32,
+        std::cmp::Reverse(u64::MAX),
+    );
+    for (i, candidate) in candidates.iter().enumerate() {
+        let perfect = scores[i].iter().filter(|g| g.percent == 100).count();
+        let good = scores[i].iter().filter(|g| g.percent >= 80).count();
+        let key = (
+            candidate.control_ok,
+            perfect,
+            good,
+            candidate.critical_ok,
+            candidate.percent,
+            std::cmp::Reverse(candidate.avg_ms),
+        );
+        if i == 0 || key > common_key {
+            common_key = key;
+            common_index = i;
+        }
+    }
+    let common = candidates[common_index];
+    let common_score = &scores[common_index];
+    let common_choice = common_score
+        .iter()
+        .find(|g| g.id == "general")
+        .map(|g| choice("common", "Общая стратегия", common, g, false, Vec::new()))
+        .or_else(|| {
+            common_score
+                .first()
+                .map(|g| choice("common", "Общая стратегия", common, g, false, Vec::new()))
+        })
+        .map(|mut c| {
+            // The split card shows the overall result; per-service rows keep
+            // their own group percentage.
+            c.percent = common.percent;
+            c.ok = common.ok;
+            c.total = common.total;
+            c
+        });
+
+    let mut services: Vec<ServiceChoice> = Vec::new();
+    for group in common_score {
+        // Cloudflare CDN is a probe bucket, not a user-facing service. General
+        // sites are eligible: if the common fails X/LinkedIn, that needs its
+        // own narrowly scoped profile too.
+        if group.id == "cdn" {
+            continue;
+        }
+        let mut best_index = common_index;
+        let mut best_score = group.clone();
+        for (i, candidate) in candidates.iter().enumerate() {
+            let Some(score) = scores[i].iter().find(|g| g.id == group.id) else {
+                continue;
+            };
+            let youtube_ok = group.id != "youtube" || candidate.critical_ok;
+            let best_youtube_ok = group.id != "youtube" || candidates[best_index].critical_ok;
+            let better = score.percent > best_score.percent
+                || (score.percent == best_score.percent && youtube_ok && !best_youtube_ok)
+                || (score.percent == best_score.percent
+                    && youtube_ok == best_youtube_ok
+                    && candidate.control_ok
+                    && !candidates[best_index].control_ok)
+                || (score.percent == best_score.percent
+                    && youtube_ok == best_youtube_ok
+                    && candidate.control_ok == candidates[best_index].control_ok
+                    && candidate.avg_ms != 0
+                    && (candidates[best_index].avg_ms == 0
+                        || candidate.avg_ms < candidates[best_index].avg_ms));
+            if better {
+                best_index = i;
+                best_score = score.clone();
+            }
+        }
+        let best = candidates[best_index];
+        let common_percent = group.percent;
+        let best_percent = best_score.percent;
+        let youtube_critical = group.id != "youtube" || best.critical_ok || !common.critical_ok;
+        let clearly_better = best_percent >= common_percent.saturating_add(10)
+            || (common_percent < 80 && best_percent >= 80);
+        let dedicated =
+            best_index != common_index && clearly_better && best_percent >= 50 && youtube_critical;
+        if dedicated {
+            let domains = if group.id == "general" {
+                general_profile_domains()
+            } else {
+                crate::group_domains(group.id)
+            };
+            services.push(choice(
+                group.id,
+                group.name,
+                best,
+                &best_score,
+                true,
+                domains,
+            ));
+        } else {
+            services.push(choice(
+                group.id,
+                group.name,
+                common,
+                group,
+                false,
+                Vec::new(),
+            ));
+        }
+    }
+
+    (common_choice, services)
+}
+
 /// Telegram web/API cannot be fixed by a DPI desync: the endpoints are blocked
 /// at the IP level and are restored by the MTProto proxy. Probing them during
 /// DPI autoselection marks every candidate degraded and prevents "perfect".
@@ -152,17 +411,28 @@ fn critical_ok(sites: &[SiteResult]) -> bool {
         .filter(|s| s.url.contains("googlevideo.com") && s.url.contains("/generate_204"))
         .collect();
     let video_ok = video.is_empty() || video.iter().any(|s| s.ok > 0);
-    pages_ok && video_ok
+    // Discord's web roots answer even when the client gateway is dead.
+    let discord = sites.iter().find(|s| s.url == probe::DISCORD_GATEWAY_URL);
+    let discord_ok = discord.map(|s| s.ok > 0).unwrap_or(true);
+    pages_ok && video_ok && discord_ok
 }
 
 /// Existing presets: the active strategy, Manka's built-ins and the store kits.
 /// These keep their human names and are always tested first.
+fn is_composite(s: &Strategy) -> bool {
+    s.tags.iter().any(|t| t == "composite")
+}
+
 fn ready_candidates(
     strategies: &[Strategy],
     settings: &Settings,
     request: &AutoRequest,
 ) -> Vec<Strategy> {
     let mut out: Vec<Strategy> = Vec::new();
+    // A global run must start from atomic strategies. Feeding a previously
+    // built composite back into the split hides the fact that one service
+    // needed a dedicated profile: the composite already contains it.
+    let global = request.service_id.is_none();
     for engine in &request.engines {
         let active = settings.active_strategy(*engine).and_then(|id| {
             strategies
@@ -177,7 +447,9 @@ fn ready_candidates(
                 .cloned()
         });
         if let Some(c) = current {
-            out.push(c);
+            if !(global && is_composite(&c)) {
+                out.push(c);
+            }
         }
         out.extend(
             strategies
@@ -191,7 +463,11 @@ fn ready_candidates(
         out.extend(
             strategies
                 .iter()
-                .filter(|s| s.engine == *engine && matches!(s.source, Source::User | Source::Auto))
+                .filter(|s| {
+                    s.engine == *engine
+                        && matches!(s.source, Source::User | Source::Auto)
+                        && !(global && is_composite(s))
+                })
                 .cloned(),
         );
         if request.include_store {
@@ -347,7 +623,7 @@ async fn test_candidate(
         .iter()
         .map(|s| s.to_string())
         .collect();
-    let (sites, control) = tokio::join!(
+    let (mut sites, control) = tokio::join!(
         probe::check_sites(
             targets,
             request.requests.max(1),
@@ -356,6 +632,12 @@ async fn test_candidate(
         ),
         probe::check_sites(&control_urls, 1, 5, 2)
     );
+    if targets
+        .iter()
+        .any(|u| u.contains("discord.com") || u.contains("discord.gg"))
+    {
+        sites.push(probe::check_discord_gateway(request.timeout_sec).await);
+    }
     let (percent, avg_ms) = probe::score(&sites);
     let ok: u32 = sites.iter().map(|s| s.ok).sum();
     let total: u32 = sites.iter().map(|s| s.total).sum();
@@ -405,6 +687,7 @@ where
         engines: request.engines.clone(),
         total: list.len() as u32,
         targets: request.targets.clone(),
+        scope_id: request.service_id.clone(),
         ..Default::default()
     };
     progress(&state);
@@ -524,6 +807,11 @@ where
 
     if state.phase != "cancelled" {
         state.phase = "done".into();
+        if request.service_id.is_none() {
+            let (common, services) = choose_services(&state);
+            state.common = common;
+            state.services = services;
+        }
     }
     state.current_engine = None;
     progress(&state);
@@ -572,6 +860,84 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn synthetic_candidate(
+        name: &str,
+        critical_ok: bool,
+        per_group: &[(&str, u32)],
+    ) -> CandidateResult {
+        let mut sites = Vec::new();
+        for (group, percent) in per_group {
+            let Some((_, _, urls)) = crate::TARGET_GROUPS.iter().find(|(id, _, _)| id == group)
+            else {
+                continue;
+            };
+            if let Some(url) = urls.first() {
+                sites.push(SiteResult {
+                    url: (*url).to_string(),
+                    ok: percent / 10,
+                    total: 10,
+                    avg_ms: 100,
+                    status: Some(200),
+                    bytes: 100,
+                    error: None,
+                });
+            }
+        }
+        let ok: u32 = sites.iter().map(|s| s.ok).sum();
+        let total: u32 = sites.iter().map(|s| s.total).sum();
+        CandidateResult {
+            strategy_id: name.to_lowercase(),
+            name: name.into(),
+            template: format!("--template={name}"),
+            percent: ok.saturating_mul(100).checked_div(total).unwrap_or(0),
+            ok,
+            total,
+            avg_ms: 100,
+            sites,
+            critical_ok,
+            control_ok: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn splits_common_strategy_and_dedicated_services() {
+        let all_good = |youtube: u32, discord: u32| {
+            vec![
+                ("youtube", youtube),
+                ("discord", discord),
+                ("general", 100),
+                ("instagram", 100),
+                ("facebook", 100),
+                ("tiktok", 100),
+                ("cdn", 100),
+            ]
+        };
+        let state = AutoState {
+            results: vec![
+                synthetic_candidate("A", false, &all_good(0, 100)),
+                synthetic_candidate("B", true, &all_good(100, 0)),
+                synthetic_candidate("C", false, &all_good(80, 80)),
+            ],
+            ..Default::default()
+        };
+        let (common, services) = choose_services(&state);
+        let common = common.expect("common strategy");
+        assert_eq!(common.strategy_name, "B");
+        let discord = services
+            .iter()
+            .find(|s| s.id == "discord")
+            .expect("discord choice");
+        assert!(discord.dedicated);
+        assert_eq!(discord.strategy_name, "A");
+        let youtube = services
+            .iter()
+            .find(|s| s.id == "youtube")
+            .expect("youtube choice");
+        assert!(!youtube.dedicated);
+        assert_eq!(youtube.strategy_name, "B");
+    }
 
     #[test]
     fn generates_only_when_ready_presets_are_weak() {

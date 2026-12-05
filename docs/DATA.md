@@ -43,6 +43,16 @@
 
   "targets": ["youtube", "discord", "general", "instagram", "facebook", "tiktok", "cdn"],
   "custom_targets": "example.com",
+  "custom_services": [
+    {
+      "id": "site-mabc123",
+      "name": "Example",
+      "url": "https://example.com/",
+      "targets": ["https://example.com/", "https://example.com/app.js"],
+      "domains": ["example.com"],
+      "created_at": 1796470000000
+    }
+  ],
   "autoselect_full": false,
   "autoselect_include_store": true,
   "autoselect_requests": 2,
@@ -205,3 +215,28 @@ for migration/removal, but new installs write into `lists/store/`.
 `network_key` пишется при каждом запуске. Профили не синхронизируются между
 компьютерами: у одного и того же провайдера на разных машинах может быть
 разный шлюз. Секретов в профиле нет.
+
+## service_profiles
+
+```json
+"service_profiles": {
+  "discord": {
+    "strategy_id": "user-composite-78289662af92a4b9",
+    "strategy_name": "Композит · Discord",
+    "percent": 100,
+    "updated_at": 1796471654666
+  },
+  "custom:site-mabc123": {
+    "strategy_id": "user-composite-...",
+    "strategy_name": "Композит · Example",
+    "percent": 87,
+    "updated_at": 1796472000000
+  }
+}
+```
+
+Ключ — id вкладки сервиса: группа целей (`discord`, `youtube`, `general`) или
+`custom:<id>` из `custom_services`. Значение — композитная стратегия, которую
+вкладка «Сервисы» показывает справа. Запись создаётся командой
+`compose_service_strategy`; `strategy_id` ссылается на пользовательскую
+стратегию в `presets.json`.

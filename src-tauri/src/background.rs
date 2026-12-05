@@ -363,6 +363,7 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                 requests: settings.autoselect_requests,
                 timeout_sec: settings.autoselect_timeout,
                 stop_after_perfect: settings.autoselect_stop_after_perfect,
+                service_id: None,
             };
             let strategies = repository::all(&state.paths);
             let app_progress = app.clone();

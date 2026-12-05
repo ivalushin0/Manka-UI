@@ -80,6 +80,30 @@ HTTPS-ресурсы) продолжают использовать QUIC и не
 - Если стратегия открывает страницу, но видео/фото не грузится, автоподбор
   больше не должен ставить ей 100%.
 
+## Сверка с белым списком и чужими наборами
+
+Проверка 05.12.2026:
+
+- **Белый список Минцифры/РКН** (сервисы, которые должны работать при
+  ограничениях мобильного интернета). Крупные домены из него уже в
+  `manka-exclude.txt` (`yandex.ru`, `ya.ru`, `yandex.net`, `yastatic.net`,
+  `vk.com`, `vk.ru`, `userapi.com`, `mail.ru`, `ozon.ru`, `wildberries.ru`,
+  `avito.ru`, `gosuslugi.ru`, `gov.ru`, `sberbank.ru`, `alfabank.ru`,
+  `gazprombank.ru`, `tbank.ru`, `rzd.ru`). Остальные (Rutube, 2GIS, HH, Tutu,
+  Gismeteo, Dodo и т.п.) вообще не входят в hostlist, то есть идут напрямую.
+  Ни один проверенный white-list-домен не попадает под десинк.
+- **Flowseal `list-general.txt`/`list-google.txt`**: hostlist покрывает все
+  записи, кроме `zendesk.com` (у нас есть, у Flowseal нет) и
+  `fonts.googleapis.com`/`www.gstatic.com`/`google.ru` — они отвечают напрямую
+  (404/404/200) и обход им не нужен.
+- **YtDisBystro**: добавили `discordapp.io` (был в Discord-списке, у нас
+  отсутствовал). `yt.be`, `gvt1.com`, `ggpht.com` проверены: `yt.be` и
+  `redirector.gvt1.com` отвечают напрямую, `ggpht.com` не резолвится в apex,
+  а `yt3/yt4.ggpht.com` уже в hostlist.
+- **Пересечение групп**: Instagram и Facebook убраны из «Общих сайтов», чтобы
+  один хост не попадал в два профиля. «Общие сайты» — только X, LinkedIn,
+  Rutracker, Proton, OpenDesign.
+
 ## Источники
 
 - https://github.com/Flowseal/zapret-discord-youtube

@@ -119,6 +119,7 @@ pub fn show_main(app: AppHandle, screen: Option<String>) -> Result<(), String> {
     if let Some(screen) = screen {
         const ALLOWED: &[&str] = &[
             "home",
+            "bypass",
             "strategies",
             "auto",
             "components",

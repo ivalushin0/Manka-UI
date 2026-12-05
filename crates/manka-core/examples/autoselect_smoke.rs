@@ -36,6 +36,7 @@ async fn main() -> Result<(), String> {
         requests: 1,
         timeout_sec: 6,
         stop_after_perfect: 1,
+        service_id: None,
     };
 
     let state = autoselect::run(

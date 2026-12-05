@@ -6,6 +6,7 @@ import type {
   AutoState,
   CandidateResult,
   ComponentStatus,
+  DiscoveredSite,
   DoctorReport,
   Engine,
   ListsReport,
@@ -61,10 +62,31 @@ export const api = {
   storeRemove: (storeId: string) => invoke("store_remove", { storeId }),
   probeTargets: (targets: string[], requests: number, timeoutSec: number) =>
     invoke<SiteResult[]>("probe_targets", { targets, requests, timeoutSec }),
+  discoverSite: (url: string, timeoutSec = 10) =>
+    invoke<DiscoveredSite>("discover_site", { url, timeoutSec }),
   autoStart: (request: AutoRequest) => invoke<AutoState>("auto_start", { request }),
   autoCancel: () => invoke("auto_cancel"),
   autoApply: (candidate: Pick<CandidateResult, "engine" | "name" | "template" | "percent">) =>
     invoke<Strategy>("auto_apply", { candidate }),
+  autoApplyComposite: (selection: {
+    base_template: string;
+    base_percent: number;
+    services: {
+      id: string;
+      name: string;
+      template: string;
+      percent: number;
+      domains: string[];
+    }[];
+  }) => invoke<Strategy>("auto_apply_composite", { selection }),
+  composeService: (request: {
+    base_id: string;
+    service_id: string;
+    service_name: string;
+    service_template: string;
+    domains: string[];
+    percent: number;
+  }) => invoke<Strategy>("compose_service_strategy", { request }),
   getHistory: () => invoke("get_history"),
   readLog: (name: string, lines: number) => invoke<string[]>("read_log", { name, lines }),
   logInfo: (name: string) => invoke<LogInfo>("log_info", { name }),

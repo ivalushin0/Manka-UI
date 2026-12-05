@@ -8,6 +8,8 @@
   import { locale, t } from "../lib/i18n.svelte";
   import type { LogInfo } from "../lib/types";
 
+  let { embedded = false }: { embedded?: boolean } = $props();
+
   type LogName = "engine" | "tgws" | "app";
   type Level = "error" | "warn" | "info" | "other";
 
@@ -200,12 +202,14 @@
   }
 </script>
 
-<div class="page">
-  <div class="page-head">
-    <div>
-      <div class="page-title">{t("nav.logs")}</div>
-      <div class="page-sub">{t("logs.subtitle")}</div>
-    </div>
+<div class={embedded ? "embedded" : "page"}>
+  <div class="page-head" style={embedded ? "justify-content:flex-end" : ""}>
+    {#if !embedded}
+      <div>
+        <div class="page-title">{t("nav.logs")}</div>
+        <div class="page-sub">{t("logs.subtitle")}</div>
+      </div>
+    {/if}
     <div class="row">
       <button class="btn small" onclick={() => load(true)} disabled={loading}>
         <Icon name="refresh" size={14} /> {loading ? t("logs.reading") : t("common.refresh")}
@@ -345,6 +349,12 @@
 {/if}
 
 <style>
+  .embedded {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
   .log-toolbar {
     display: flex;
     align-items: center;

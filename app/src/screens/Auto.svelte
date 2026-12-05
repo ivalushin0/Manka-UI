@@ -5,6 +5,8 @@
   import { t } from "../lib/i18n.svelte";
   import type { Engine } from "../lib/types";
 
+  let { embedded = false }: { embedded?: boolean } = $props();
+
   const settings = $derived(store.settings);
   const auto = $derived(store.auto);
 
@@ -19,11 +21,13 @@
   let showAllHistory = $state(false);
   let historyQuery = $state("");
 
-  function toggleTarget(id: string) {
-    if (!settings) return;
-    const next = selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id];
-    store.saveSettings({ targets: next });
-  }
+  const groups = $derived(store.data?.target_groups ?? []);
+  const selectedTitles = $derived(
+    groups
+      .filter((g) => selected.includes(g.id))
+      .map((g) => g.title)
+      .join(", ") || t("auto.noneSelected"),
+  );
 
   function resultKey(r: { strategy_id: string; engine: string }): string {
     return `${r.engine}::${r.strategy_id}`;
@@ -35,6 +39,9 @@
   });
 
   const running = $derived(auto?.phase === "baseline" || auto?.phase === "testing");
+  const splitCommon = $derived(auto?.common ?? null);
+  const dedicatedServices = $derived((auto?.services ?? []).filter((s) => s.dedicated));
+  const splitVisible = $derived(!!splitCommon && !store.autoScope && auto?.phase === "done");
   const progressPc = $derived(auto && auto.total ? Math.round((auto.current / auto.total) * 100) : 0);
   const baselinePc = $derived.by(() => {
     if (!auto) return 0;
@@ -128,12 +135,14 @@
   }
 </script>
 
-<div class="page">
-  <div class="page-head">
-    <div>
-      <div class="page-title">{t("auto.title")}</div>
-      <div class="page-sub">{t("auto.subtitle")}</div>
-    </div>
+<div class={embedded ? "embedded" : "page"}>
+  <div class="page-head" style={embedded ? "justify-content:flex-end" : ""}>
+    {#if !embedded}
+      <div>
+        <div class="page-title">{t("auto.title")}</div>
+        <div class="page-sub">{t("auto.subtitle")}</div>
+      </div>
+    {/if}
     {#if running}
       <button class="btn danger" onclick={() => store.cancelAuto()}>
         <Icon name="stop" size={15} /> {t("common.stop")}
@@ -149,15 +158,24 @@
   </div>
 
   <div class="card">
-    <div class="card-title"><Icon name="bolt" size={17} /> {t("auto.targets")}</div>
-    <div class="row">
-      {#each store.data?.target_groups ?? [] as g (g.id)}
-        <button class="chip" class:on={selected.includes(g.id)} onclick={() => toggleTarget(g.id)}>
-          {g.title}
-        </button>
-      {/each}
+    <div class="card-title">
+      <Icon name="bolt" size={17} /> {t("auto.targets")}
+      <button class="btn small ghost" style="margin-left:auto" onclick={() => store.setBypassTab("services")}>
+        <Icon name="globe" size={14} /> {t("bypass.tabServices")}
+      </button>
     </div>
-    <label class="field" style="margin-top:14px">
+    <div class="scope-summary">
+      <span class="small dim grow">
+        {t("auto.globalTargets", { groups: selectedTitles })}
+      </span>
+      <button class="btn small ghost" onclick={() => store.openSettings("bypass")}>
+        <Icon name="sliders" size={14} /> {t("auto.editTargets")}
+      </button>
+    </div>
+    <div class="small dim" style="margin-top:8px;line-height:1.5">
+      {t("auto.servicesMoved")}
+    </div>
+    <label class="field" style="margin-top:12px">
       {t("auto.customTargets")}
       <textarea
         placeholder="example.com / https://site.ru/page"
@@ -230,7 +248,7 @@
         <button class="btn danger" onclick={() => store.cancelAuto()}>{t("auto.stop")}</button>
       {:else}
         <button class="btn primary" onclick={() => store.startAuto()} disabled={store.busy || !store.elevated}>
-          <Icon name="play" size={15} /> {t("auto.start")}
+          <Icon name="play" size={15} /> {t("auto.startAll")}
         </button>
       {/if}
       {#if !store.elevated}
@@ -263,10 +281,57 @@
         </div>
       {/if}
 
+      {#if store.autoScope}
+        <div class="banner" style="margin-top:12px">
+          <Icon name="globe" size={18} />
+          <span class="grow">
+            {t("auto.scopeBanner", { name: store.autoScope.label, count: store.autoScope.targets.length })}
+          </span>
+        </div>
+      {/if}
+
       {#if auto.error}
         <div class="banner bad" style="margin-top:12px">{auto.error}</div>
       {/if}
     </div>
+
+    {#if splitVisible && splitCommon}
+      <div class="card split-card">
+        <div class="card-title">
+          <Icon name="layers" size={17} /> {t("auto.splitTitle")}
+          <span class="badge ok">{splitCommon.percent}%</span>
+          <span class="badge muted">{t("auto.splitCount", { count: dedicatedServices.length })}</span>
+        </div>
+        <div class="small muted" style="line-height:1.55">{t("auto.splitNote")}</div>
+        <div class="split-common">
+          <span class="badge muted">{t("auto.splitCommon")}</span>
+          <span class="name grow">{splitCommon.strategy_name}</span>
+          <span class="badge ok">{splitCommon.percent}%</span>
+        </div>
+        {#if dedicatedServices.length}
+          <div class="split-list">
+            {#each dedicatedServices as s (s.id)}
+              <div class="split-row">
+                <span class="badge warn">{s.name}</span>
+                <span class="grow small">{s.strategy_name}</span>
+                <span class="badge ok">{s.percent}%</span>
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <div class="empty" style="margin-top:10px">{t("auto.splitNone")}</div>
+        {/if}
+        <div class="row" style="margin-top:12px">
+          <button
+            class="btn primary"
+            onclick={() => splitCommon && store.applyAutoComposite(splitCommon, auto?.services ?? [])}
+            disabled={store.busy || running}
+          >
+            <Icon name="check" size={15} /> {t("auto.splitApply")}
+          </button>
+        </div>
+      </div>
+    {/if}
 
     {#if sorted.length}
       <div class="card">
@@ -298,13 +363,27 @@
                     {#if r.start_error} · <span style="color:var(--bad-ink)">{t("auto.startError")}</span>{/if}
                   </span>
                 </span>
+                {#if store.autoScope && sorted[0] === r}
+                  <span class="badge ok">{t("auto.bestForService")}</span>
+                {/if}
               </button>
+              {#if store.autoScope}
+                <button
+                  class="btn small"
+                  disabled={r.percent === 0 || running}
+                  title={t("auto.composeHint")}
+                  onclick={() => store.composeAuto(r)}
+                >
+                  <Icon name="layers" size={14} /> {t("auto.compose")}
+                </button>
+              {/if}
               <button
                 class="btn small primary"
                 disabled={r.percent === 0 || running}
+                title={store.autoScope ? t("auto.applyGlobalHint") : t("common.apply")}
                 onclick={() => applyCandidate(r)}
               >
-                {t("common.apply")}
+                {store.autoScope ? t("auto.applyGlobal") : t("common.apply")}
               </button>
             </div>
             {#if open}
@@ -479,6 +558,52 @@
 </div>
 
 <style>
+  .embedded {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .split-common {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    margin-top: 10px;
+    border: 1px solid var(--accent-line);
+    border-radius: 12px;
+    background: var(--accent-soft);
+  }
+
+  .split-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 8px;
+  }
+
+  .split-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--line-soft);
+    border-radius: 10px;
+    background: var(--inset-bg);
+  }
+
+  .scope-summary {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 14px;
+    padding: 9px 12px;
+    border: 1px solid var(--line-soft);
+    border-radius: 12px;
+    background: var(--inset-bg);
+  }
+
   .result {
     display: flex;
     align-items: center;

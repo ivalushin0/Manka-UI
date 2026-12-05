@@ -1,6 +1,6 @@
 [package]
 name = "manka-core"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 description = "Manka core: models, component providers, strategy catalogue, runner, probes"
 
@@ -17,6 +17,10 @@ tokio = { version = "1", features = ["process", "io-util", "sync", "time", "rt",
 # must look like a regular Windows app, not like rustls, or the watchdog
 # measures a different reality than the browser does.
 reqwest = { version = "0.13", features = ["json", "stream", "charset", "http2", "native-tls"] }
+# A real Discord gateway check is a TLS WebSocket handshake (101), not an HTTP
+# GET of the gateway root. native-tls keeps the Schannel fingerprint.
+native-tls = "0.2"
+base64 = "0.22"
 futures-util = "0.3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 

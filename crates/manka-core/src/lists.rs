@@ -386,4 +386,41 @@ mod tests {
         let urls = user_sources(&s);
         assert_eq!(urls, vec!["https://example.com/list.txt"]);
     }
+
+    fn domain_list(text: &str) -> Vec<(String, bool)> {
+        text.lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+            .map(|line| {
+                let exact = line.starts_with('^');
+                (line.trim_start_matches('^').to_ascii_lowercase(), exact)
+            })
+            .collect()
+    }
+
+    fn covered(host: &str, host_exact: bool, excluded: &str, excluded_exact: bool) -> bool {
+        if host_exact || excluded_exact {
+            host == excluded
+        } else {
+            host == excluded || host.ends_with(&format!(".{excluded}"))
+        }
+    }
+
+    #[test]
+    fn hostlist_and_exclude_do_not_overlap() {
+        let host = domain_list(include_str!("../assets/manka-hostlist.txt"));
+        let exclude = domain_list(include_str!("../assets/manka-exclude.txt"));
+        for (h, hexact) in &host {
+            for (e, eexact) in &exclude {
+                assert!(
+                    !covered(h, *hexact, e, *eexact),
+                    "hostlist entry {h} is covered by exclude entry {e}"
+                );
+                assert!(
+                    !covered(e, *eexact, h, *hexact),
+                    "exclude entry {e} is covered by hostlist entry {h}"
+                );
+            }
+        }
+    }
 }

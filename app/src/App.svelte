@@ -7,14 +7,11 @@
   import Wizard from "./lib/Wizard.svelte";
   import SimpleHome from "./screens/SimpleHome.svelte";
   import Home from "./screens/Home.svelte";
-  import Strategies from "./screens/Strategies.svelte";
-  import Auto from "./screens/Auto.svelte";
-  import Components from "./screens/Components.svelte";
+  import Bypass from "./screens/Bypass.svelte";
   import Telegram from "./screens/Telegram.svelte";
   import Warp from "./screens/Warp.svelte";
   import Monitor from "./screens/Monitor.svelte";
   import SettingsScreen from "./screens/Settings.svelte";
-  import Logs from "./screens/Logs.svelte";
   import Doctor from "./screens/Doctor.svelte";
   import type { AutoState, Progress } from "./lib/types";
   import { api } from "./lib/api";
@@ -25,14 +22,11 @@
     (
       [
         { id: "home", label: t("nav.home"), icon: "home" },
-      { id: "strategies", label: t("nav.strategies"), icon: "layers" },
-      { id: "auto", label: t("nav.auto"), icon: "wand" },
-      { id: "components", label: t("nav.components"), icon: "package" },
-      { id: "telegram", label: t("nav.telegram"), icon: "send" },
-      { id: "warp", label: t("nav.warp"), icon: "cloud" },
-      { id: "monitor", label: t("nav.monitor"), icon: "activity" },
-      { id: "doctor", label: t("nav.doctor"), icon: "stethoscope" },
-      { id: "logs", label: t("nav.logs"), icon: "terminal" },
+        { id: "bypass", label: t("nav.bypass"), icon: "wand" },
+        { id: "telegram", label: t("nav.telegram"), icon: "send" },
+        { id: "warp", label: t("nav.warp"), icon: "cloud" },
+        { id: "monitor", label: t("nav.monitor"), icon: "activity" },
+        { id: "doctor", label: t("nav.doctor"), icon: "stethoscope" },
         { id: "settings", label: t("nav.settings"), icon: "sliders" },
       ] as { id: Screen; label: string; icon: string }[]
     ).filter((item) => {
@@ -51,6 +45,18 @@
   // last known theme from localStorage, so there is no dark flash.
   $effect(() => {
     applyTheme(store.settings?.theme);
+  });
+
+  // Old tray entries, deep links and Home buttons still address the former
+  // standalone screens. They now live inside the combined section or Settings.
+  $effect(() => {
+    if (store.screen === "auto" || store.screen === "strategies") {
+      store.setBypassTab(store.screen);
+      store.screen = "bypass";
+    } else if (store.screen === "components" || store.screen === "logs") {
+      store.settingsTab = store.screen;
+      store.screen = "settings";
+    }
   });
 
   function toggleTheme() {
@@ -158,6 +164,7 @@
         await listen<string>("navigate", (e) => {
           const allowed: Screen[] = [
             "home",
+            "bypass",
             "strategies",
             "auto",
             "components",
@@ -168,7 +175,15 @@
             "settings",
             "logs",
           ];
-          if (allowed.includes(e.payload as Screen)) store.screen = e.payload as Screen;
+          const screen = e.payload as Screen;
+          if (!allowed.includes(screen)) return;
+          if (screen === "auto" || screen === "strategies") {
+            store.openBypass(screen);
+          } else if (screen === "components" || screen === "logs") {
+            store.openSettings(screen);
+          } else {
+            store.screen = screen;
+          }
         }),
       );
     })();
@@ -244,7 +259,10 @@
         <aside class="sidebar">
           <nav class="nav">
             {#each nav as item (item.id)}
-              <button class:active={store.screen === item.id} onclick={() => (store.screen = item.id)}>
+              <button
+                class:active={store.screen === item.id || (item.id === "bypass" && (store.screen === "auto" || store.screen === "strategies"))}
+                onclick={() => (item.id === "bypass" ? store.openBypass() : (store.screen = item.id))}
+              >
                 <span class="icon"><Icon name={item.icon} /></span>
                 <span>{item.label}</span>
                 {#if (item.id === "settings" || item.id === "home") && store.appUpdate}
@@ -294,7 +312,7 @@
                 {t("app.updateFrom", { date: new Date(store.appUpdate.date).toLocaleDateString(locale()) })}.
               {/if}
             </span>
-            <button class="btn small ghost" onclick={() => (store.screen = "settings")}>
+            <button class="btn small ghost" onclick={() => store.openSettings("updates")}>
               {t("app.whatsNew")}
             </button>
             <button class="btn small primary" onclick={() => store.installAppUpdate()} disabled={store.appUpdateInstalling}>
@@ -328,12 +346,8 @@
           </div>
         {:else if store.screen === "home" || (store.screen === "telegram" && !store.telegramInstalled) || (store.screen === "warp" && !store.warpInstalled)}
           <Home />
-        {:else if store.screen === "strategies"}
-          <Strategies />
-        {:else if store.screen === "auto"}
-          <Auto />
-        {:else if store.screen === "components"}
-          <Components />
+        {:else if store.screen === "bypass" || store.screen === "auto" || store.screen === "strategies"}
+          <Bypass />
         {:else if store.screen === "telegram"}
           <Telegram />
         {:else if store.screen === "warp"}
@@ -342,10 +356,8 @@
           <Monitor />
         {:else if store.screen === "doctor"}
           <Doctor />
-        {:else if store.screen === "settings"}
+        {:else if store.screen === "settings" || store.screen === "components" || store.screen === "logs"}
           <SettingsScreen />
-        {:else if store.screen === "logs"}
-          <Logs />
         {/if}
       </main>
     </div>

@@ -3,9 +3,11 @@ import { setLanguage, t } from "./i18n.svelte";
 import type {
   AppData,
   AppUpdateInfo,
+  AutoScope,
   AutoState,
   CandidateResult,
   DoctorReport,
+  ServiceChoice,
   Engine,
   ListsReport,
   PortOwner,
@@ -21,6 +23,7 @@ import type {
 
 export type Screen =
   | "home"
+  | "bypass"
   | "strategies"
   | "auto"
   | "components"
@@ -32,12 +35,23 @@ export type Screen =
   | "logs";
 
 export type UiMode = "simple" | "advanced";
+export type BypassTab = "auto" | "strategies" | "services";
 
 function savedMode(): UiMode {
   try {
     return localStorage.getItem("manka.uiMode") === "advanced" ? "advanced" : "simple";
   } catch {
     return "simple";
+  }
+}
+
+function savedBypassTab(): BypassTab {
+  try {
+    const value = localStorage.getItem("manka.bypassTab");
+    if (value === "strategies" || value === "services") return value;
+    return "auto";
+  } catch {
+    return "auto";
   }
 }
 
@@ -50,6 +64,15 @@ function message(e: unknown): string {
 class Store {
   data = $state<AppData | null>(null);
   screen = $state<Screen>("home");
+  /** The combined autoselect/strategies screen keeps its tab when the user
+   *  crosses to Home and back, the same way Settings does. */
+  bypassTab = $state<BypassTab>(savedBypassTab());
+  /** Settings is opened from more than one place (components, logs, update
+   *  banner), so the requested tab has to survive outside the component. */
+  settingsTab = $state("general");
+  /** Label/domains of a service-scoped autoselection run; null for a global
+   *  run. Used by the result actions to build a composite profile. */
+  autoScope = $state<AutoScope | null>(null);
   /** Simple is the default: a non-technical user sees component cards and
    *  on/off switches, not strategy arguments. Advanced reveals the sidebar. */
   mode = $state<UiMode>(savedMode());
@@ -139,8 +162,41 @@ class Store {
 
   /** Open a component's details from the simple home. */
   openAdvanced(screen: Screen) {
-    this.screen = screen;
     this.setMode("advanced");
+    if (screen === "components" || screen === "logs") {
+      this.settingsTab = screen;
+      this.screen = "settings";
+      return;
+    }
+    if (screen === "auto" || screen === "strategies") {
+      this.openBypass(screen);
+      return;
+    }
+    this.screen = screen;
+  }
+
+  openBypass(tab: BypassTab = this.bypassTab) {
+    this.bypassTab = tab;
+    try {
+      localStorage.setItem("manka.bypassTab", tab);
+    } catch {
+      /* storage may be disabled */
+    }
+    this.screen = "bypass";
+  }
+
+  openSettings(tab = "general") {
+    this.settingsTab = tab;
+    this.screen = "settings";
+  }
+
+  setBypassTab(tab: BypassTab) {
+    this.bypassTab = tab;
+    try {
+      localStorage.setItem("manka.bypassTab", tab);
+    } catch {
+      /* storage may be disabled */
+    }
   }
 
   async init() {
@@ -456,11 +512,14 @@ class Store {
     if (!this.data) return;
     const wasEngine = this.data.engine.running;
     const wasProxy = this.data.proxy.running;
+    const autoselecting =
+      this.autoBusy || this.auto?.phase === "baseline" || this.auto?.phase === "testing";
     try {
       const st = await api.getStatus();
       this.data.engine = st.engine;
       this.data.proxy = st.proxy;
-      if (wasEngine && !st.engine.running && this.settings?.enabled) {
+      // Autoselection stops the engine on purpose before each candidate.
+      if (wasEngine && !st.engine.running && this.settings?.enabled && !autoselecting) {
         this.notify(t("store.engineStopped"));
       }
       if (wasProxy && !st.proxy.running && this.settings?.tgws_enabled) {
@@ -591,15 +650,16 @@ class Store {
     }
   }
 
-  async startAuto() {
+  async startAuto(scope?: AutoScope) {
     const s = this.settings;
     if (!s) return;
     this.autoBusy = true;
     this.auto = null;
+    // A service tab measures only its own URLs. An empty list keeps the
+    // global behaviour: the backend resolves the selected groups itself.
+    this.autoScope = scope && scope.targets.length ? scope : null;
     try {
-      // The backend resolves targets from settings.targets and autoselect_full.
-      // Autoselect and the watchdog must not build two different URL lists.
-      const targets: string[] = [];
+      const targets = this.autoScope?.targets ?? [];
       this.auto = await api.autoStart({
         engines: [s.engine],
         targets,
@@ -608,6 +668,7 @@ class Store {
         requests: s.autoselect_requests,
         timeout_sec: s.autoselect_timeout,
         stop_after_perfect: s.autoselect_stop_after_perfect,
+        service_id: scope?.id ?? null,
       });
     } catch (e) {
       this.fail(e);
@@ -648,6 +709,73 @@ class Store {
       await this.refresh();
       this.notify(t("store.bestApplied"));
       this.screen = "home";
+    });
+  }
+
+  /**
+   * One-click apply of a global autoselect run: the common winner plus a
+   * narrow profile for every service that needs a different strategy.
+   */
+  async applyAutoComposite(common: ServiceChoice, services: ServiceChoice[]) {
+    const dedicated = services.filter((s) => s.dedicated && s.percent > 0);
+    if (!dedicated.length) {
+      const s = this.settings;
+      if (!s) return;
+      await this.applyAuto({
+        engine: s.engine,
+        name: common.strategy_name,
+        template: common.template,
+        percent: common.percent,
+      });
+      return;
+    }
+    await this.guard(async () => {
+      const saved = await api.autoApplyComposite({
+        base_template: common.template,
+        base_percent: common.percent,
+        services: dedicated.map((s) => ({
+          id: s.id,
+          name: s.name,
+          template: s.template,
+          percent: s.percent,
+          domains: s.domains,
+        })),
+      });
+      await this.refresh();
+      this.notify(t("store.splitApplied", { name: saved.name }));
+      this.autoScope = null;
+      this.bypassTab = "services";
+      this.screen = "bypass";
+    });
+  }
+
+  /** Keep the working global strategy and add the winner for one service. */
+  async composeAuto(candidate: Pick<CandidateResult, "engine" | "name" | "template" | "percent">) {
+    const scope = this.autoScope;
+    const s = this.settings;
+    if (!scope || !s) {
+      await this.applyAuto(candidate);
+      return;
+    }
+    const baseId = s.active[s.engine] || s.active.zapret2 || "";
+    if (!baseId) {
+      this.notify(t("store.noBaseStrategy"));
+      await this.applyAuto(candidate);
+      return;
+    }
+    await this.guard(async () => {
+      const saved = await api.composeService({
+        base_id: baseId,
+        service_id: scope.id,
+        service_name: scope.label,
+        service_template: candidate.template,
+        domains: scope.domains,
+        percent: candidate.percent,
+      });
+      await this.refresh();
+      this.notify(t("store.compositeApplied", { name: saved.name }));
+      this.bypassTab = "services";
+      this.screen = "bypass";
     });
   }
 

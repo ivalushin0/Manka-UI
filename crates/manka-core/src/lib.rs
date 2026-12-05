@@ -8,8 +8,10 @@ pub mod args;
 pub mod autoselect;
 pub mod builtin;
 pub mod components;
+pub mod compose;
 pub mod conflicts;
 pub mod detect;
+pub mod discover;
 pub mod doctor;
 pub mod flowseal;
 pub mod history;
@@ -68,13 +70,15 @@ pub const TARGET_GROUPS: &[(&str, &str, &[&str])] = &[
     (
         "general",
         "Общие сайты",
+        // No Instagram/Facebook here: they are measured by their own groups.
+        // An overlap made the common-strategy score contradictory and could
+        // create two profiles fighting for the same host.
         &[
             "https://rutracker.org/",
-            "https://www.instagram.com/",
-            "https://www.facebook.com/",
             "https://x.com/",
             "https://www.linkedin.com/",
             "https://proton.me/",
+            "https://open-design.ai/",
         ],
     ),
     (
@@ -88,7 +92,6 @@ pub const TARGET_GROUPS: &[(&str, &str, &[&str])] = &[
             // count as success and hid a broken media path.
             "https://static.cdninstagram.com/rsrc.php/yO/r/Ny6hrBVLYjl.webp",
             "https://static.cdninstagram.com/rsrc.php/yR/r/92ZsVHNkyvf.webp",
-            "https://graph.facebook.com/",
         ],
     ),
     (
@@ -144,6 +147,79 @@ pub fn group_urls(ids: &[String]) -> Vec<String> {
     out
 }
 
+/// Host part of an absolute URL, without scheme, port, path or user info.
+pub fn host_of(url: &str) -> Option<String> {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let authority = rest.split(['/', '?', '#']).next()?.trim();
+    let host = authority.rsplit('@').next()?.split(':').next()?.trim();
+    if host.is_empty() || !host.contains('.') {
+        return None;
+    }
+    if !host
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+    {
+        return None;
+    }
+    Some(host.trim_matches('.').to_ascii_lowercase())
+}
+
+/// Domains a service profile must match. The URLs give the obvious hosts;
+/// the extras cover CDNs/APIs that the page only loads later and wildcard
+/// subdomains that a probe URL never mentions.
+pub fn group_domains(id: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |host: &str| {
+        let host = host.trim().trim_start_matches('.').to_ascii_lowercase();
+        if !host.is_empty() && !out.iter().any(|h| h == &host) {
+            out.push(host);
+        }
+    };
+    if let Some((_, _, urls)) = TARGET_GROUPS.iter().find(|(gid, _, _)| *gid == id) {
+        for url in urls.iter() {
+            if let Some(host) = host_of(url) {
+                push(&host);
+            }
+        }
+    }
+    let extras: &[&str] = match id {
+        "youtube" => &[
+            "youtube.com",
+            "youtu.be",
+            "googlevideo.com",
+            "ytimg.com",
+            "ggpht.com",
+            "youtubei.googleapis.com",
+        ],
+        "discord" => &[
+            "discord.com",
+            "discord.gg",
+            "discordapp.com",
+            "discordapp.net",
+            "discord.media",
+            "discordcdn.com",
+        ],
+        // fbcdn.net belongs to Facebook's group. Instagram media uses
+        // cdninstagram.com; keeping fbcdn.net in both groups would let two
+        // dedicated profiles fight for the same host.
+        "instagram" => &["instagram.com", "cdninstagram.com"],
+        "facebook" => &["facebook.com", "fbcdn.net", "fb.com"],
+        "tiktok" => &[
+            "tiktok.com",
+            "tiktokv.com",
+            "tiktokcdn.com",
+            "tiktokcdn-us.com",
+        ],
+        "telegram" => &["telegram.org", "t.me", "telegram.me", "tdesktop.com"],
+        "cdn" => &["cloudflare.com", "cdnjs.cloudflare.com"],
+        _ => &[],
+    };
+    for host in extras {
+        push(host);
+    }
+    out
+}
+
 fn push_unique(out: &mut Vec<String>, url: &str) {
     if !out.iter().any(|u| u == url) {
         out.push(url.to_string());
@@ -190,4 +266,43 @@ pub fn target_urls(settings: &Settings, full: bool) -> Vec<String> {
         push_unique(&mut out, &url);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn target_groups_do_not_share_urls() {
+        let mut seen = std::collections::BTreeMap::new();
+        for (id, _, urls) in TARGET_GROUPS {
+            for url in urls.iter() {
+                if let Some(previous) = seen.insert(*url, *id) {
+                    panic!("{url} is in both {previous} and {id}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn service_domains_do_not_overlap() {
+        let groups = [
+            "youtube",
+            "discord",
+            "instagram",
+            "facebook",
+            "tiktok",
+            "cdn",
+            "telegram",
+            "general",
+        ];
+        let mut seen = std::collections::BTreeMap::new();
+        for group in groups {
+            for domain in group_domains(group) {
+                if let Some(previous) = seen.insert(domain.clone(), group) {
+                    panic!("{domain} is in both {previous} and {group}");
+                }
+            }
+        }
+    }
 }

@@ -48,6 +48,24 @@ export interface AppRule {
   enabled: boolean;
 }
 
+/** A site the user added for targeted autoselection. */
+export interface CustomService {
+  id: string;
+  name: string;
+  url: string;
+  targets: string[];
+  domains: string[];
+  created_at: number;
+}
+
+/** Composite profile assigned to one service tab. */
+export interface ServiceProfile {
+  strategy_id: string;
+  strategy_name: string;
+  percent: number;
+  updated_at: number;
+}
+
 export interface Settings {
   enabled: boolean;
   engine: Engine;
@@ -77,6 +95,7 @@ export interface Settings {
   tgws_extra: string;
   targets: string[];
   custom_targets: string;
+  custom_services: CustomService[];
   autoselect_full: boolean;
   autoselect_include_store: boolean;
   autoselect_requests: number;
@@ -93,6 +112,8 @@ export interface Settings {
   network_key: string;
   /** Strategy verified on each network, so home/office do not share one. */
   network_profiles: Record<string, NetworkProfile>;
+  /** Service tab id -> composite profile assigned to it. */
+  service_profiles: Record<string, ServiceProfile>;
 
   watchdog_enabled: boolean;
   watchdog_interval_min: number;
@@ -190,6 +211,19 @@ export interface CandidateResult {
   start_error?: string | null;
 }
 
+export interface ServiceChoice {
+  id: string;
+  name: string;
+  strategy_id: string;
+  strategy_name: string;
+  template: string;
+  percent: number;
+  ok: number;
+  total: number;
+  dedicated: boolean;
+  domains: string[];
+}
+
 export interface AutoState {
   phase: string;
   engines: Engine[];
@@ -201,6 +235,12 @@ export interface AutoState {
   baseline: SiteResult[];
   results: CandidateResult[];
   error?: string | null;
+  /** Set for a service-scoped run. */
+  scope_id?: string | null;
+  /** Global run: the strategy chosen for everything without a profile. */
+  common?: ServiceChoice | null;
+  /** Global run: one row per tested service, `dedicated` marks its own profile. */
+  services: ServiceChoice[];
 }
 
 export interface SavedResult {
@@ -232,6 +272,7 @@ export interface TargetGroup {
   id: string;
   title: string;
   urls: string[];
+  domains: string[];
 }
 
 export interface KitInfo {
@@ -309,6 +350,25 @@ export interface AutoRequest {
   requests: number;
   timeout_sec: number;
   stop_after_perfect: number;
+  /** None = global run with a service split; set for a scoped service run. */
+  service_id?: string | null;
+}
+
+export interface DiscoveredSite {
+  url: string;
+  title: string;
+  hosts: string[];
+  targets: string[];
+  domains: string[];
+  partial: boolean;
+}
+
+export interface AutoScope {
+  /** Target group id or `custom:<id>`. */
+  id: string;
+  label: string;
+  targets: string[];
+  domains: string[];
 }
 
 export interface TgwsCheck {

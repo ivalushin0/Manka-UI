@@ -6,6 +6,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use futures_util::{stream, StreamExt};
+use rand::RngExt;
 use regex::Regex;
 use reqwest::redirect::Policy;
 use reqwest::Client;
@@ -92,6 +93,114 @@ pub async fn youtube_video_targets(timeout_sec: u32) -> Vec<String> {
         *c = (now, urls.clone());
     }
     urls
+}
+
+pub const DISCORD_GATEWAY_URL: &str = "wss://gateway.discord.gg/?v=10&encoding=json";
+
+/// Discord is not its web page. The desktop client lives on a WebSocket
+/// gateway: a strategy can return 200/404 for `discord.com` and still be
+/// useless because the gateway never upgrades to 101. The check is a real
+/// Schannel TLS handshake plus `Upgrade: websocket`, so it sees the same path
+/// the client uses.
+fn discord_gateway_blocking(timeout_sec: u64) -> Result<(), String> {
+    use std::io::{Read, Write};
+    use std::net::{TcpStream, ToSocketAddrs};
+
+    let timeout = Duration::from_secs(timeout_sec.clamp(2, 15));
+    let addrs = ("gateway.discord.gg", 443)
+        .to_socket_addrs()
+        .map_err(|e| format!("DNS: {e}"))?;
+    let mut last_error = "не удалось подключиться".to_string();
+    let tcp = addrs
+        .filter_map(|addr| TcpStream::connect_timeout(&addr, timeout).ok())
+        .next()
+        .ok_or(last_error.clone())?;
+    tcp.set_read_timeout(Some(timeout)).ok();
+    tcp.set_write_timeout(Some(timeout)).ok();
+
+    let connector = native_tls::TlsConnector::builder()
+        .build()
+        .map_err(|e| format!("TLS: {e}"))?;
+    let mut tls = connector
+        .connect("gateway.discord.gg", tcp)
+        .map_err(|e| format!("TLS: {e}"))?;
+
+    let mut key = [0u8; 16];
+    rand::rng().fill(&mut key);
+    let key = {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(key)
+    };
+    let request = format!(
+        "GET /?v=10&encoding=json HTTP/1.1\r\n\
+         Host: gateway.discord.gg\r\n\
+         Upgrade: websocket\r\n\
+         Connection: Upgrade\r\n\
+         Sec-WebSocket-Key: {key}\r\n\
+         Sec-WebSocket-Version: 13\r\n\
+         User-Agent: Manka/0.6\r\n\r\n"
+    );
+    tls.write_all(request.as_bytes())
+        .map_err(|e| format!("send: {e}"))?;
+    tls.flush().ok();
+
+    let mut response = Vec::new();
+    let mut buf = [0u8; 1024];
+    loop {
+        let n = tls.read(&mut buf).map_err(|e| format!("read: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        response.extend_from_slice(&buf[..n]);
+        if response.windows(4).any(|w| w == b"\r\n\r\n") || response.len() >= 8192 {
+            break;
+        }
+    }
+    let text = String::from_utf8_lossy(&response);
+    let first = text.lines().next().unwrap_or_default();
+    if !first.contains(" 101 ") {
+        last_error = format!("gateway: {first}");
+        return Err(last_error);
+    }
+    if !text.to_ascii_lowercase().contains("upgrade: websocket") {
+        return Err("gateway: no Upgrade: websocket".into());
+    }
+    Ok(())
+}
+
+pub async fn check_discord_gateway(timeout_sec: u32) -> SiteResult {
+    let started = Instant::now();
+    let timeout = timeout_sec.clamp(2, 15) as u64;
+    let result = tokio::task::spawn_blocking(move || discord_gateway_blocking(timeout)).await;
+    match result {
+        Ok(Ok(())) => SiteResult {
+            url: DISCORD_GATEWAY_URL.to_string(),
+            ok: 1,
+            total: 1,
+            avg_ms: started.elapsed().as_millis() as u64,
+            status: Some(101),
+            bytes: 0,
+            error: None,
+        },
+        Ok(Err(e)) => SiteResult {
+            url: DISCORD_GATEWAY_URL.to_string(),
+            ok: 0,
+            total: 1,
+            avg_ms: 0,
+            status: None,
+            bytes: 0,
+            error: Some(e),
+        },
+        Err(e) => SiteResult {
+            url: DISCORD_GATEWAY_URL.to_string(),
+            ok: 0,
+            total: 1,
+            avg_ms: 0,
+            status: None,
+            bytes: 0,
+            error: Some(format!("gateway task: {e}")),
+        },
+    }
 }
 
 /// Probe every URL `requests` times with at most `concurrency` URLs at once.

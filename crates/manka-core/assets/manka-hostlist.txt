@@ -47,6 +47,7 @@ discord.store
 discordactivities.com
 discord-activities.com
 discordapp.com
+discordapp.io
 discordapp.net
 discord-attachments-uploads-prd.storage.googleapis.com
 discordcdn.com

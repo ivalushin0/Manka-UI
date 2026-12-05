@@ -93,6 +93,33 @@ pub struct AppRule {
     pub enabled: bool,
 }
 
+/// A service the user added for targeted autoselection. `targets` are the
+/// URLs discovered on the service page; `domains` are the hosts used to build
+/// a per-service profile in a composite strategy.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct CustomService {
+    pub id: String,
+    pub name: String,
+    pub url: String,
+    #[serde(default)]
+    pub targets: Vec<String>,
+    #[serde(default)]
+    pub domains: Vec<String>,
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+/// The composite profile assigned to one service tab. `strategy_id` points to
+/// a strategy in presets.json; keeping the name and percent here lets the
+/// Services tab show the result even after the strategy list is refreshed.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServiceProfile {
+    pub strategy_id: String,
+    pub strategy_name: String,
+    pub percent: u32,
+    pub updated_at: i64,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct Settings {
@@ -152,6 +179,11 @@ pub struct Settings {
     // ---- diagnostics / autoselect
     pub targets: Vec<String>,
     pub custom_targets: String,
+    /// Services saved from the "add your own site" flow. They become tabs in
+    /// the combined autoselect/strategies screen and can be probed on their own
+    /// without switching the global target selection.
+    #[serde(default)]
+    pub custom_services: Vec<CustomService>,
     pub autoselect_full: bool,
     pub autoselect_include_store: bool,
     pub autoselect_requests: u32,
@@ -167,6 +199,9 @@ pub struct Settings {
     /// Verified strategies per network: a home strategy must not be reused at
     /// the office, where the DPI and block lists are different.
     pub network_profiles: BTreeMap<String, NetworkProfile>,
+    /// Service tab id -> composite profile assigned to it.
+    #[serde(default)]
+    pub service_profiles: BTreeMap<String, ServiceProfile>,
 
     // ---- watchdog (self-healing)
     pub watchdog_enabled: bool,
@@ -252,6 +287,7 @@ impl Default for Settings {
 
             targets: default_targets(),
             custom_targets: String::new(),
+            custom_services: Vec::new(),
             autoselect_full: false,
             autoselect_include_store: true,
             autoselect_requests: default_requests(),
@@ -263,6 +299,7 @@ impl Default for Settings {
 
             network_key: String::new(),
             network_profiles: BTreeMap::new(),
+            service_profiles: BTreeMap::new(),
 
             watchdog_enabled: true,
             watchdog_interval_min: default_watchdog_interval(),

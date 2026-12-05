@@ -7,6 +7,8 @@
   import { t } from "../lib/i18n.svelte";
   import type { Engine, Strategy } from "../lib/types";
 
+  let { embedded = false }: { embedded?: boolean } = $props();
+
   let engine = $state<Engine>(store.settings?.engine ?? "zapret2");
   let query = $state("");
   let source = $state("all");
@@ -106,12 +108,14 @@
   }
 </script>
 
-<div class="page">
-  <div class="page-head">
-    <div>
-      <div class="page-title">{t("nav.strategies")}</div>
-      <div class="page-sub">{t("strategies.subtitle")}</div>
-    </div>
+<div class={embedded ? "embedded" : "page"}>
+  <div class="page-head" style={embedded ? "justify-content:flex-end" : ""}>
+    {#if !embedded}
+      <div>
+        <div class="page-title">{t("nav.strategies")}</div>
+        <div class="page-sub">{t("strategies.subtitle")}</div>
+      </div>
+    {/if}
     <div class="tabs">
       <button class:on={engine === "zapret2"} onclick={() => (engine = "zapret2")}>Zapret 2</button>
       <button class:on={engine === "zapret"} onclick={() => (engine = "zapret")}>Zapret 1</button>
@@ -243,6 +247,14 @@
     {/each}
   </div>
 </div>
+
+<style>
+  .embedded {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+</style>
 
 {#if pendingDelete}
   <Modal
