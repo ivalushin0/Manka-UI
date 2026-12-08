@@ -9,6 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use regex::Regex;
+use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::args;
@@ -16,9 +17,17 @@ use crate::components::extract_zip;
 use crate::http::{download, github_latest_release, ProgressFn};
 use crate::model::{Engine, Source, StoreItem, Strategy, StrategyFlag, StrategyOption};
 use crate::paths::Paths;
+use crate::settings::Settings;
 use crate::util::{hash_id, read_json, verify_sha256, write_json};
 
 const STORE_ZIP: &str = "https://codeload.github.com/Storik4pro/CDPIUI-Store/zip/refs/heads/main";
+
+/// CDPI store items that no longer ship with Manka:
+/// * `CSZEFL002` — the legacy Zapret-Discord-Youtube kit (Flowseal 1.10.x,
+///   winws.exe). Flowseal 2.0.0 (Dec 2026) moved the whole preset set to the
+///   zapret2 core, and Manka mirrors it as `CSZEFL004` plus the built-in
+///   `flowseal` strategies, so the v1 kit is dead weight.
+pub const REMOVED_KITS: &[&str] = &["CSZEFL002"];
 
 fn read_index(paths: &Paths, path: &str) -> Option<String> {
     let clean = path.trim().trim_start_matches('/');
@@ -158,7 +167,9 @@ pub fn items(paths: &Paths) -> Vec<StoreItem> {
             // entirely (0.4.9): they only cluttered the catalog.
             const REMOVED_TOOLS: &[&str] = &["goodcheck", "proxifyre"];
             let identity = format!("{name} {short_name} {store_id}").to_lowercase();
-            if REMOVED_TOOLS.iter().any(|t| identity.contains(t)) {
+            if REMOVED_TOOLS.iter().any(|t| identity.contains(t))
+                || REMOVED_KITS.contains(&store_id)
+            {
                 continue;
             }
             let small = dynamic(paths, &str_field(&obj, "small_description"), "RU");
@@ -304,6 +315,59 @@ fn assets_ensure_preferred(choices: &mut [(String, String, Option<String>)], pre
     choices.sort_by_key(|(name, _, _)| !(name == preferred || name.starts_with(preferred)));
 }
 
+/// Outcome of installing one store item during setup.
+#[derive(Serialize, Clone, Debug)]
+pub struct KitOutcome {
+    pub store_id: String,
+    pub name: String,
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct InstallAllReport {
+    pub store_index_ok: bool,
+    pub store_error: Option<String>,
+    pub kits: Vec<KitOutcome>,
+}
+
+/// Download the store index and install every item Manka can actually use:
+/// strategy kits (`configlist`) and domain-list subscriptions (`lsubscription`).
+/// The first-run wizard calls this so that autoselection starts with the full
+/// strategy set instead of only the built-in ones. Per-item failures are
+/// collected, not fatal: one unreachable release must not abort setup.
+pub async fn install_all(paths: &Paths, progress: ProgressFn<'_>) -> InstallAllReport {
+    let mut report = InstallAllReport::default();
+    match refresh_index(paths, progress).await {
+        Ok(()) => report.store_index_ok = true,
+        Err(e) => {
+            report.store_error = Some(e);
+            return report;
+        }
+    }
+    for item in items_with_installed(paths) {
+        if item.installed_version.is_some() {
+            continue;
+        }
+        let outcome = match install_item(paths, &item.store_id, progress).await {
+            Ok(_) => KitOutcome {
+                store_id: item.store_id,
+                name: item.short_name,
+                ok: true,
+                error: None,
+            },
+            Err(e) => KitOutcome {
+                store_id: item.store_id,
+                name: item.short_name,
+                ok: false,
+                error: Some(e),
+            },
+        };
+        report.kits.push(outcome);
+    }
+    report
+}
+
 pub async fn install_item(
     paths: &Paths,
     store_id: &str,
@@ -378,6 +442,39 @@ pub async fn install_item(
     write_json(&dest.join("manka-kit.json"), &meta).map_err(|e| e.to_string())?;
     let _ = fs::remove_file(&file);
     Ok(release.tag)
+}
+
+/// Delete kits that Manka no longer ships ([`REMOVED_KITS`]) when nothing
+/// references them: an installed kit directory whose presets are neither
+/// active nor baked into any saved/composite template is dead weight. A
+/// composite template embeds absolute `kits/<id>/...` paths, so deleting the
+/// kit it references would break the running strategy.
+pub fn prune_removed(paths: &Paths, settings: &Settings) -> Vec<String> {
+    let mut removed = Vec::new();
+    for id in REMOVED_KITS {
+        if !paths.kit(id).exists() {
+            continue;
+        }
+        let referenced = crate::repository::all(paths).into_iter().any(|s| {
+            s.kit_id.as_deref() == Some(*id)
+                || settings.active.values().any(|a| a == &s.id)
+                || s.template.contains(id)
+        }) || settings
+            .service_profiles
+            .values()
+            .any(|p| p.strategy_id.contains(id))
+            || settings
+                .network_profiles
+                .values()
+                .any(|p| p.strategy_id.contains(id));
+        if referenced {
+            continue;
+        }
+        if remove_kit(paths, id).is_ok() {
+            removed.push((*id).to_string());
+        }
+    }
+    removed
 }
 
 /// Store ids look like `CSZTR1003` / `ASGKOI001`: short ASCII alphanumerics.
@@ -518,7 +615,10 @@ fn parse_kit(kit: &Path, kit_id: &str, kit_name: &str) -> Vec<Strategy> {
             continue;
         };
         let meta = str_field(&obj, "meta");
-        if !meta.starts_with("IC:") && !meta.starts_with("UC:") {
+        // `pUC:`/`pIC:` are the "prepared" variants newer packs ship (e.g.
+        // Flowseal 2.0.0); CDPI UI treats them like plain UC/IC.
+        let meta_core = meta.trim_start_matches('p');
+        if !meta_core.starts_with("IC:") && !meta_core.starts_with("UC:") {
             continue;
         }
         let target = obj
@@ -708,6 +808,35 @@ mod tests {
     }
 
     #[test]
+    fn parses_prepared_uc_meta_from_new_packs() {
+        // Flowseal 2.0.0 ships "meta": "pUC:v1.0"; older packs "UC:". Both are
+        // user configs; rejecting pUC silently yielded zero strategies from
+        // the newest kit while the store showed it as installed.
+        let dir = tempfile::tempdir().unwrap();
+        let kit = dir.path();
+        std::fs::write(
+            kit.join("a.json"),
+            r#"{"meta":"pUC:v1.0","target":["CSZTBN062","1.0.7"],"name":"Flowseal 2","startup_string":"--wf-tcp-out=443 --filter-tcp=443 --lua-desync=fake"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            kit.join("b.json"),
+            r#"{"meta":"UC:v1.0","target":["CSZTBN062"],"name":"Old","startup_string":"--wf-tcp-out=80"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            kit.join("c.json"),
+            r#"{"meta":"XX:1","target":["CSZTBN062"],"name":"Junk","startup_string":"--x"}"#,
+        )
+        .unwrap();
+        let presets = parse_kit(kit, "CSZEFL004", "Zapret-Discord-Youtube 2");
+        let names: Vec<&str> = presets.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, vec!["Flowseal 2", "Old"]);
+        assert_eq!(presets[0].engine, Engine::Zapret2);
+        assert_eq!(presets[0].kit_id.as_deref(), Some("CSZEFL004"));
+    }
+
+    #[test]
     fn store_id_validation_blocks_traversal() {
         assert!(valid_store_id("CSZTR1003"));
         assert!(valid_store_id("ASGKOI001"));
@@ -732,5 +861,45 @@ mod tests {
         assert!(outside.exists());
         // a normal id works even when nothing is installed
         assert!(remove_kit(&paths, "CSZTR1003").is_ok());
+    }
+
+    #[test]
+    fn prune_removes_only_unreferenced_retired_kits() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        std::fs::create_dir_all(paths.kit("CSZEFL002")).unwrap();
+        std::fs::create_dir_all(paths.kit("CSYOKS001")).unwrap();
+        let mut settings = Settings::default();
+
+        // Nothing references the retired kit: it is pruned, others stay.
+        assert_eq!(
+            prune_removed(&paths, &settings),
+            vec!["CSZEFL002".to_string()]
+        );
+        assert!(!paths.kit("CSZEFL002").exists());
+        assert!(paths.kit("CSYOKS001").exists());
+
+        // A second run is a no-op (the kit is already gone).
+        assert!(prune_removed(&paths, &settings).is_empty());
+
+        // Re-install, then reference it through the active strategy: it must
+        // survive, because winws still runs presets pointing at its files.
+        std::fs::create_dir_all(paths.kit("CSZEFL002")).unwrap();
+        settings
+            .active
+            .insert("zapret".into(), "store-CSZEFL002-PresetRussia".into());
+        let user = {
+            let mut s = Strategy::new(
+                "store-CSZEFL002-PresetRussia",
+                Engine::Zapret,
+                "Полный набор",
+                String::from("--wf-tcp=443 --hostlist=$KIT/List/x.txt"),
+            );
+            s.kit_id = Some("CSZEFL002".into());
+            s
+        };
+        crate::repository::save_user_strategies(&paths, &[user]).unwrap();
+        assert!(prune_removed(&paths, &settings).is_empty());
+        assert!(paths.kit("CSZEFL002").exists());
     }
 }

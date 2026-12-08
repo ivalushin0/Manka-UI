@@ -15,6 +15,7 @@ import type {
   LogInfo,
   Progress,
   Settings,
+  SetupFetchReport,
   SiteResult,
   StatusDto,
   StoreItem,
@@ -112,6 +113,7 @@ export const api = {
   deleteStrategy: (id: string) => invoke("delete_strategy", { id }),
   restoreKnownGood: () => invoke<Settings>("restore_known_good"),
   listsUpdateNow: () => invoke<ListsReport>("lists_update_now"),
+  setupFetchAll: () => invoke<SetupFetchReport>("setup_fetch_all"),
   listsStatus: () => invoke<ListsStatus>("lists_status"),
   hostlistCheckStart: (request: {
     limit: number | null;

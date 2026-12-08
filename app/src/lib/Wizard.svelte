@@ -3,7 +3,7 @@
   import { store } from "../lib/store.svelte";
   import { api } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
-  import type { ConflictItem, ScanResult } from "../lib/types";
+  import type { ConflictItem, ScanResult, SetupFetchReport } from "../lib/types";
 
   const TOTAL = 5;
   let step = $state(0);
@@ -56,18 +56,33 @@
   const zapretProgress = $derived(store.progress.zapret ?? null);
   const tgwsProgress = $derived(store.progress.tgws ?? null);
 
-  // ---- step 3: lists (Re:filter is downloaded automatically on entering)
-  let listsUpdated = $state(false);
-  async function updateLists() {
-    await store.updateLists();
-    listsUpdated = true;
+  // ---- step 3: lists + strategies (fetched automatically on entering)
+  interface FetchState {
+    running: boolean;
+    done: boolean;
+    report: SetupFetchReport | null;
+  }
+  const fetchState = $state<FetchState>({ running: false, done: false, report: null });
+
+  async function fetchAll() {
+    if (fetchState.running) return;
+    fetchState.running = true;
+    try {
+      fetchState.report = await api.setupFetchAll();
+      await store.refresh();
+      fetchState.done = true;
+    } catch (e) {
+      store.fail(e);
+    } finally {
+      fetchState.running = false;
+    }
   }
 
   let listsRequested = false;
   $effect(() => {
     if (step === 3 && !listsRequested) {
       listsRequested = true;
-      void updateLists();
+      void fetchAll();
     }
   });
 
@@ -75,15 +90,34 @@
   const autoRunning = $derived(
     store.autoBusy || (!!store.auto && !["done", "cancelled", "error"].includes(store.auto.phase)),
   );
+  // The wizard must not invent its own ranking: the Rust side already puts
+  // strategies that keep YouTube playable and the normal internet alive first
+  // (`common` is that winner, `services` the dedicated splits).
+  const autoCommon = $derived(store.auto?.phase === "done" ? store.auto?.common ?? null : null);
+  const dedicatedCount = $derived(
+    (store.auto?.services ?? []).filter((s) => s.dedicated && s.percent > 0).length,
+  );
   const bestAuto = $derived.by(() => {
     const a = store.auto;
     if (!a || a.phase !== "done") return null;
+    if (autoCommon) {
+      const match = a.results.find((r) => r.strategy_id === autoCommon.strategy_id && !r.start_error);
+      if (match) return match;
+    }
+    const tier = (r: (typeof a.results)[number]) =>
+      (r.control_ok ? 2 : 0) + (r.critical_ok ? 1 : 0);
     const ok = a.results.filter((r) => r.percent > 0 && !r.start_error);
-    ok.sort((x, y) => y.percent - x.percent || (x.avg_ms || 9e9) - (y.avg_ms || 9e9));
+    ok.sort((x, y) => tier(y) - tier(x) || y.percent - x.percent || (x.avg_ms || 9e9) - (y.avg_ms || 9e9));
     return ok[0] ?? null;
   });
 
   async function applyAndFinish() {
+    if (autoCommon && dedicatedCount > 0) {
+      // one-click service split, same as the Auto tab applies
+      await store.applyAutoComposite(autoCommon, store.auto?.services ?? []);
+      await store.finishSetup(false);
+      return;
+    }
     const best = bestAuto;
     if (!best) return;
     // auto_apply activates the strategy and starts the engine
@@ -225,16 +259,54 @@
       {:else if step === 3}
         <div class="wizard-title">{t("wizard.listsTitle")}</div>
         <p class="small muted" style="line-height:1.65">{t("wizard.listsText")}</p>
-        <div class="row">
-          <button class="btn" onclick={updateLists} disabled={store.listsBusy}>
-            <Icon name="refresh" size={15} />
-            {store.listsBusy ? t("common.checking") : t("wizard.updateLists")}
-          </button>
-          {#if listsUpdated}
-            <span class="badge ok"><Icon name="check" size={13} /> OK</span>
+
+        {#if fetchState.running}
+          <div class="row" style="margin-top:8px">
+            <span class="spinner"></span>
+            <span class="small dim">{t("wizard.fetching")}</span>
+          </div>
+        {:else if fetchState.report}
+          {@const r = fetchState.report}
+          <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:6px">
+            <span class="badge {r.lists_ok ? 'ok' : 'warn'}">
+              <Icon name="check" size={13} /> {t("wizard.fetchDomains", { count: r.domains })}
+            </span>
+            <span class="badge {r.kits_failed === 0 && r.store_index_ok ? 'ok' : 'warn'}">
+              {t("wizard.fetchKits", { ok: r.kits_ok, failed: r.kits_failed })}
+            </span>
+          </div>
+          {#if r.kits.filter((k) => !k.ok).length > 0 || r.store_error}
+            <div class="list" style="margin-top:10px">
+              {#if r.store_error}
+                <div class="list-item">
+                  <span class="dot bad"></span>
+                  <div class="grow">
+                    <div class="name small">{t("wizard.storeIndex")}</div>
+                    <div class="sub small">{r.store_error}</div>
+                  </div>
+                </div>
+              {/if}
+              {#each r.kits.filter((k) => !k.ok) as kit (kit.store_id)}
+                <div class="list-item">
+                  <span class="dot bad"></span>
+                  <div class="grow">
+                    <div class="name small">{kit.name}</div>
+                    <div class="sub small">{kit.error}</div>
+                  </div>
+                </div>
+              {/each}
+            </div>
           {/if}
+        {:else}
+          <p class="small dim">{t("wizard.fetchNothing")}</p>
+        {/if}
+
+        <div class="row" style="margin-top:10px">
+          <button class="btn small ghost" onclick={fetchAll} disabled={fetchState.running}>
+            <Icon name="refresh" size={14} />
+            {fetchState.running ? t("common.checking") : t("wizard.fetchRetry")}
+          </button>
         </div>
-        <p class="small dim" style="margin-top:10px">{t("wizard.listsSkipped")}</p>
 
       {:else}
         <div class="wizard-title">{t("wizard.autoTitle")}</div>
@@ -398,5 +470,22 @@
     color: var(--accent-2);
     background: var(--accent-2-soft);
     border: 1px solid var(--accent-2-line);
+  }
+
+  .spinner {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid var(--line);
+    border-top-color: var(--accent);
+    animation: wizard-spin 0.8s linear infinite;
+    display: inline-block;
+    flex: none;
+  }
+
+  @keyframes wizard-spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
 </style>

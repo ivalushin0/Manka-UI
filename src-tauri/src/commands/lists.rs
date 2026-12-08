@@ -3,11 +3,69 @@ use std::sync::atomic::Ordering;
 use manka_core::lists::{self, HostlistCheckProgress, HostlistCheckReport, ListsStatus};
 use tauri::{Emitter, State};
 
-use crate::state::{app_log, settings_of, CoreState};
+use crate::state::{app_log, persist_settings, settings_of, CoreState};
 
 #[tauri::command]
 pub fn lists_status(state: State<'_, CoreState>) -> ListsStatus {
     lists::status(&state.paths, &settings_of(&state))
+}
+
+/// One-shot "download everything" used by the first-run wizard after the
+/// components step: external domain lists (Re:filter + user sources) plus the
+/// CDPI store index with every strategy kit and list subscription. Progress
+/// arrives on the existing `store-progress` channel, per kit id.
+#[derive(serde::Serialize)]
+pub struct SetupFetchReport {
+    pub domains: u32,
+    pub lists_ok: bool,
+    pub lists_errors: Vec<String>,
+    pub store_index_ok: bool,
+    pub store_error: Option<String>,
+    pub kits_ok: u32,
+    pub kits_failed: u32,
+    pub kits: Vec<manka_core::store::KitOutcome>,
+}
+
+#[tauri::command]
+pub async fn setup_fetch_all(
+    app: tauri::AppHandle,
+    state: State<'_, CoreState>,
+) -> Result<SetupFetchReport, String> {
+    let settings = settings_of(&state);
+    let lists_report = lists::update(&state.paths, &settings).await;
+    if lists_report.sources_ok > 0 {
+        let mut s = settings_of(&state);
+        s.last_lists_update = lists_report.updated_at;
+        let _ = persist_settings(&state, &s);
+    }
+    let _ = app.emit("lists-updated", &lists_report);
+
+    let app_progress = app.clone();
+    let progress = move |p: manka_core::components::Progress| {
+        let _ = app_progress.emit("store-progress", &p);
+    };
+    let store_report = manka_core::store::install_all(&state.paths, &progress).await;
+
+    let kits_ok = store_report.kits.iter().filter(|k| k.ok).count() as u32;
+    let kits_failed = store_report.kits.len() as u32 - kits_ok;
+    app_log(
+        &state,
+        &format!(
+            "setup fetch: {} domains, store_index={}, kits ok={kits_ok} failed={kits_failed}",
+            lists_report.domains, store_report.store_index_ok
+        ),
+    );
+    let _ = app.emit("store-changed", ());
+    Ok(SetupFetchReport {
+        domains: lists_report.domains,
+        lists_ok: lists_report.sources_ok > 0,
+        lists_errors: lists_report.errors,
+        store_index_ok: store_report.store_index_ok,
+        store_error: store_report.store_error,
+        kits_ok,
+        kits_failed,
+        kits: store_report.kits,
+    })
 }
 
 #[derive(serde::Deserialize)]

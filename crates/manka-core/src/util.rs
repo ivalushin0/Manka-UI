@@ -405,7 +405,7 @@ mod win32 {
     };
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegDeleteValueW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW,
-        RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_SZ,
+        RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_SZ,
     };
     use windows_sys::Win32::System::Services::{
         CloseServiceHandle, ControlService, DeleteService, OpenSCManagerW, OpenServiceW,
@@ -699,6 +699,70 @@ mod win32 {
         }
     }
 
+    /// Read a DWORD value. IE settings (`ProxyEnable`) are DWORDs, and
+    /// `reg_get` deliberately only returns REG_SZ.
+    pub fn reg_get_dword(subkey: &str, value: &str) -> Option<u32> {
+        unsafe {
+            let mut key: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                wide(subkey).as_ptr(),
+                0,
+                KEY_READ,
+                &mut key,
+            ) != 0
+            {
+                return None;
+            }
+            let name = wide(value);
+            let mut ty = 0u32;
+            let mut data = 0u32;
+            let mut size = std::mem::size_of::<u32>() as u32;
+            let rc = RegQueryValueExW(
+                key,
+                name.as_ptr(),
+                std::ptr::null(),
+                &mut ty,
+                &mut data as *mut u32 as *mut u8,
+                &mut size,
+            );
+            RegCloseKey(key);
+            if rc != 0 || ty != REG_DWORD {
+                return None;
+            }
+            Some(data)
+        }
+    }
+
+    pub fn reg_set_dword(subkey: &str, value: &str, data: u32) -> Result<(), String> {
+        unsafe {
+            let mut key: HKEY = std::ptr::null_mut();
+            let rc = RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                wide(subkey).as_ptr(),
+                0,
+                KEY_SET_VALUE,
+                &mut key,
+            );
+            if rc != 0 {
+                return Err(format!("RegOpenKeyExW({subkey}): ошибка {rc}"));
+            }
+            let rc = RegSetValueExW(
+                key,
+                wide(value).as_ptr(),
+                0,
+                REG_DWORD,
+                &data as *const u32 as *const u8,
+                std::mem::size_of::<u32>() as u32,
+            );
+            RegCloseKey(key);
+            if rc != 0 {
+                return Err(format!("RegSetValueExW({value}): ошибка {rc}"));
+            }
+            Ok(())
+        }
+    }
+
     /// All (name, data) string values of an HKCU key (e.g. the Run key).
     pub fn reg_enum(subkey: &str) -> Vec<(String, String)> {
         let mut out = Vec::new();
@@ -849,6 +913,28 @@ pub fn reg_delete_hkcu(subkey: &str, value: &str) {
 
 #[cfg(not(windows))]
 pub fn reg_delete_hkcu(_subkey: &str, _value: &str) {}
+
+/// Read a DWORD value from HKCU (`ProxyEnable` and friends).
+#[cfg(windows)]
+pub fn reg_get_dword_hkcu(subkey: &str, value: &str) -> Option<u32> {
+    win32::reg_get_dword(subkey, value)
+}
+
+#[cfg(not(windows))]
+pub fn reg_get_dword_hkcu(_subkey: &str, _value: &str) -> Option<u32> {
+    None
+}
+
+/// Write a DWORD value to HKCU.
+#[cfg(windows)]
+pub fn reg_set_dword_hkcu(subkey: &str, value: &str, data: u32) -> Result<(), String> {
+    win32::reg_set_dword(subkey, value, data)
+}
+
+#[cfg(not(windows))]
+pub fn reg_set_dword_hkcu(_subkey: &str, _value: &str, _data: u32) -> Result<(), String> {
+    Err("только Windows".into())
+}
 
 /// Enumerate string values of an HKCU key.
 #[cfg(windows)]

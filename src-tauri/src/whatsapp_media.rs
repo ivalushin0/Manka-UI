@@ -24,6 +24,13 @@ use crate::state::CoreState;
 
 const REG_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
 
+/// WinINET switch that actually turns proxy configuration on. Writing only
+/// `AutoConfigURL` left the PAC inert: with `ProxyEnable=0` Chrome and every
+/// WinINET app go DIRECT, which is exactly how "Instagram loads nothing at
+/// work" happened even though the local proxy was running.
+const PROXY_ENABLE: &str = "ProxyEnable";
+const PROXY_SERVER: &str = "ProxyServer";
+
 /// Hosts whose DNS answers are used as edge candidates. Their addresses are
 /// normal Meta frontends; at least one is reachable on most networks and is
 /// verified with a real TLS handshake before use.
@@ -206,10 +213,29 @@ fn probe_edge(ip: IpAddr) -> (IpAddr, bool, bool) {
     (ip, probe_whatsapp(ip), probe_instagram(ip))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Edges {
-    whatsapp: IpAddr,
-    instagram: IpAddr,
+    whatsapp: Option<IpAddr>,
+    instagram: Option<IpAddr>,
+}
+
+impl Edges {
+    fn any(&self) -> bool {
+        self.whatsapp.is_some() || self.instagram.is_some()
+    }
+
+    /// Where a CONNECT for this host should be dialled. Roles prefer their own
+    /// edge; the other verified role is a fallback, an unverified IP never is:
+    /// on blocked networks every Meta answer looks "open" for a moment, and a
+    /// dead fallback silently blackholes the browser instead of letting it go
+    /// DIRECT.
+    fn route(&self, host: &str) -> Option<IpAddr> {
+        if host.contains("instagram") || host.contains("fbcdn") {
+            self.instagram.or(self.whatsapp)
+        } else {
+            self.whatsapp.or(self.instagram)
+        }
+    }
 }
 
 async fn all_ips(host: &'static str) -> Vec<IpAddr> {
@@ -257,22 +283,14 @@ async fn resolve_edges(candidates: &[IpAddr]) -> Edges {
     // static CDN (scripts then fail with CORS). They are not interchangeable.
     let whatsapp = preferred_edge("graph.whatsapp.net", probe_whatsapp).await;
     let instagram = preferred_edge("www.facebook.com", probe_instagram).await;
-    if let (Some(whatsapp), Some(instagram)) = (whatsapp, instagram) {
+    if whatsapp.is_some() || instagram.is_some() {
         return Edges {
             whatsapp,
             instagram,
         };
     }
-
-    let fallback = candidates
-        .first()
-        .copied()
-        .unwrap_or(IpAddr::V4(STATIC_EDGES[0]));
     if candidates.is_empty() {
-        return Edges {
-            whatsapp: fallback,
-            instagram: fallback,
-        };
+        return Edges::default();
     }
     let mut set = tokio::task::JoinSet::new();
     for ip in candidates {
@@ -286,9 +304,10 @@ async fn resolve_edges(candidates: &[IpAddr]) -> Edges {
             results.insert(ip, (wa, ig));
         }
     }
-    // Preserve candidate order instead of completion order: the first static
-    // edge is normally reachable on every network, while a DNS answer can be
-    // the blackholed address that only intermittently answers a probe.
+    // Preserve candidate order instead of completion order: a DNS answer can be
+    // the blackholed address that only intermittently answers a probe. No
+    // fallback to an unverified IP: a dead edge behind an enabled PAC is worse
+    // than no PAC at all, because the browser then waits for the proxy first.
     let whatsapp = candidates
         .iter()
         .find(|ip| results.get(ip).map(|(wa, _)| *wa).unwrap_or(false))
@@ -297,10 +316,9 @@ async fn resolve_edges(candidates: &[IpAddr]) -> Edges {
         .iter()
         .find(|ip| results.get(ip).map(|(_, ig)| *ig).unwrap_or(false))
         .copied();
-    let whatsapp = whatsapp.unwrap_or(fallback);
     Edges {
         whatsapp,
-        instagram: instagram.unwrap_or(whatsapp),
+        instagram,
     }
 }
 
@@ -339,11 +357,15 @@ async fn serve(
         .to_lowercase();
     let edge = {
         let current = edges.read().await;
-        if host.contains("instagram") || host.contains("fbcdn") {
-            current.instagram
-        } else {
-            current.whatsapp
-        }
+        current.route(&host)
+    };
+    let Some(edge) = edge else {
+        // Standby: no verified edge for this role. Fail fast so the browser
+        // falls back to DIRECT (PAC lists `; DIRECT`) instead of hanging.
+        let _ = client
+            .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+            .await;
+        return;
     };
     let Ok(mut upstream) = TcpStream::connect((edge, 443)).await else {
         let _ = client
@@ -361,14 +383,49 @@ async fn serve(
     let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
 }
 
-/// Start the local PAC/proxy. Returns the bound port and the chosen edges.
-pub async fn start() -> Result<(u16, IpAddr, IpAddr), String> {
+/// Write the PAC + `ProxyEnable` so the browser actually uses the proxy, and
+/// point strategy probes at it. Refuses to clobber a foreign PAC or a system
+/// static proxy.
+fn activate(port: u16) -> Result<(), String> {
+    let subkey = REG_KEY.trim_start_matches(r"HKCU\");
     let existing = read_autoconfig();
     if !existing.is_empty() && !existing.starts_with("http://127.0.0.1:") {
         return Err(format!(
             "уже настроен другой PAC ({existing}); не перезаписываю"
         ));
     }
+    // A corporate static proxy wins over Manka: switching ProxyEnable on with
+    // a ProxyServer configured would silently move company traffic onto the
+    // local proxy. Manka refuses instead and says so in the log.
+    let enable = manka_core::util::reg_get_dword_hkcu(subkey, PROXY_ENABLE).unwrap_or(0);
+    let server = manka_core::util::reg_get_hkcu(subkey, PROXY_SERVER).unwrap_or_default();
+    if enable == 1 && !server.trim().is_empty() {
+        return Err(format!(
+            "в системе уже задан прокси ({server}); не перезаписываю настройки браузера"
+        ));
+    }
+    let url = format!("http://127.0.0.1:{port}/proxy.pac");
+    write_autoconfig(&url)?;
+    // AutoConfigURL is only consulted while ProxyEnable=1 — without this the
+    // PAC existed but every browser still went DIRECT.
+    if enable != 1 {
+        manka_core::util::reg_set_dword_hkcu(subkey, PROXY_ENABLE, 1)?;
+    }
+    notify_proxy_change();
+    // Strategy probes must measure what the browser experiences: Instagram and
+    // WhatsApp hosts go through this same edge in autoselect/watchdog too.
+    manka_core::probe::set_meta_proxy(Some(url));
+    Ok(())
+}
+
+/// Start the local PAC/proxy. Returns the bound port and the chosen edges.
+/// With no verified edge the proxy stays in standby: it serves `/proxy.pac`
+/// but does not touch the system proxy settings; a background re-probe flips
+/// it on as soon as an edge appears (and off when all edges disappear), so a
+/// dynamically blocked network recovers without restarting Manka.
+pub async fn start(
+    log: std::path::PathBuf,
+) -> Result<(u16, Option<IpAddr>, Option<IpAddr>), String> {
     let candidates = edge_candidates().await;
     let initial = resolve_edges(&candidates).await;
     let mut listener = None;
@@ -385,10 +442,21 @@ pub async fn start() -> Result<(u16, IpAddr, IpAddr), String> {
             .map_err(|e| format!("listen: {e}"))?,
     };
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let url = format!("http://127.0.0.1:{port}/proxy.pac");
-    write_autoconfig(&url)?;
-    notify_proxy_change();
-    let _ = PAC_URL.set(url);
+    let _ = PAC_URL.set(format!("http://127.0.0.1:{port}/proxy.pac"));
+    let mut active = match initial.any() {
+        true => activate(port).is_ok(),
+        false => false,
+    };
+    if !active {
+        manka_core::util::append_log(
+            &log,
+            if initial.any() {
+                "whatsapp/instagram proxy: edge found but system proxy settings are owned by another tool"
+            } else {
+                "whatsapp/instagram proxy standby: no verified Meta edge on this network; system proxy untouched"
+            },
+        );
+    }
     let pac = pac_body(port);
     let edges = std::sync::Arc::new(tokio::sync::RwLock::new(initial));
     let shared = edges.clone();
@@ -402,15 +470,39 @@ pub async fn start() -> Result<(u16, IpAddr, IpAddr), String> {
             tokio::spawn(async move { serve(client, edges, pac).await });
         }
     });
-    // Meta blocks individual IPs dynamically. Re-probe in the background and
-    // switch edges without restarting the app or changing the PAC address.
+    // Meta blocks individual IPs dynamically. Re-probe in the background,
+    // switch edges and (de)activate the system proxy without a restart.
     let maintenance = edges.clone();
+    let maintenance_log = log.clone();
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(Duration::from_secs(120)).await;
             let candidates = edge_candidates().await;
             let next = resolve_edges(&candidates).await;
+            let any = next.any();
             *maintenance.write().await = next;
+            if any && !active {
+                match activate(port) {
+                    Ok(()) => {
+                        active = true;
+                        manka_core::util::append_log(
+                            &maintenance_log,
+                            "whatsapp/instagram proxy enabled: Meta edge became reachable",
+                        );
+                    }
+                    Err(e) => manka_core::util::append_log(
+                        &maintenance_log,
+                        &format!("whatsapp/instagram proxy could not enable: {e}"),
+                    ),
+                }
+            } else if !any && active {
+                clear_own_pac();
+                active = false;
+                manka_core::util::append_log(
+                    &maintenance_log,
+                    "whatsapp/instagram proxy disabled: every Meta edge became unreachable",
+                );
+            }
         }
     });
     Ok((port, initial.whatsapp, initial.instagram))
@@ -422,8 +514,7 @@ pub fn stop(state: &CoreState) {
         return;
     };
     if read_autoconfig() == *url {
-        delete_autoconfig();
-        notify_proxy_change();
+        clear_own_pac();
         manka_core::util::append_log(
             &state.paths.logs().join("app.log"),
             "whatsapp/instagram proxy stopped",
@@ -437,11 +528,23 @@ pub fn stop(state: &CoreState) {
 pub fn revert_system_pac(state: &CoreState) {
     let current = read_autoconfig();
     if current.starts_with("http://127.0.0.1:") && current.ends_with("/proxy.pac") {
-        delete_autoconfig();
-        notify_proxy_change();
+        clear_own_pac();
         manka_core::util::append_log(
             &state.paths.logs().join("app.log"),
             "system PAC reverted (uninstall)",
         );
     }
+}
+
+/// Delete our PAC and — if nothing else needs it — `ProxyEnable`. A configured
+/// `ProxyServer` keeps the switch on: the user had a manual proxy before us.
+fn clear_own_pac() {
+    let subkey = REG_KEY.trim_start_matches(r"HKCU\");
+    delete_autoconfig();
+    let server = manka_core::util::reg_get_hkcu(subkey, PROXY_SERVER).unwrap_or_default();
+    if server.trim().is_empty() {
+        let _ = manka_core::util::reg_set_dword_hkcu(subkey, PROXY_ENABLE, 0);
+    }
+    notify_proxy_change();
+    manka_core::probe::set_meta_proxy(None);
 }

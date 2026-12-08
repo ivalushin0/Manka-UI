@@ -9,7 +9,7 @@ use futures_util::{stream, StreamExt};
 use rand::RngExt;
 use regex::Regex;
 use reqwest::redirect::Policy;
-use reqwest::Client;
+use reqwest::{Client, ClientBuilder};
 
 use crate::model::SiteResult;
 
@@ -19,9 +19,51 @@ const VIDEO_CACHE_MS: i64 = 3_600_000;
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 
-pub fn client(timeout_sec: u32) -> Client {
-    let timeout = Duration::from_secs(timeout_sec.max(1) as u64);
-    Client::builder()
+/// URL of the shell's local Meta-edge proxy (`whatsapp_media.rs`). The PAC it
+/// installs governs the browser, but reqwest never evaluates PAC — without an
+/// explicit proxy here, autoselect measured Instagram DIRECT, saw 0% for every
+/// strategy and refused to build an Instagram profile even though the browser
+/// worked through the edge. The shell sets this when the proxy starts.
+static META_PROXY: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_meta_proxy(url: Option<String>) {
+    if let Ok(mut slot) = META_PROXY.lock() {
+        *slot = url;
+    }
+}
+
+fn meta_proxy_url() -> Option<String> {
+    META_PROXY.lock().ok().and_then(|slot| slot.clone())
+}
+
+/// The host set of `pac_body` in `src-tauri/src/whatsapp_media.rs`, kept in
+/// sync deliberately: what the probe measures must be what the browser does.
+/// `.fna.whatsapp.net` and the photo CDNs stay DIRECT — signed CDN URLs break
+/// through a shared edge.
+pub fn needs_meta_proxy(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    if host.ends_with(".fna.whatsapp.net") {
+        return false;
+    }
+    for direct_suffix in ["cdninstagram.com", "fbcdn.net"] {
+        if host == direct_suffix || host.ends_with(&format!(".{direct_suffix}")) {
+            return false;
+        }
+    }
+    for proxied_suffix in ["whatsapp.com", "whatsapp.net", "instagram.com"] {
+        if host == proxied_suffix || host.ends_with(&format!(".{proxied_suffix}")) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Shared builder: native TLS and no ambient proxies. The system/registry
+/// proxy must not hijack measurements (a corporate `ProxyServer` would make
+/// every probe measure the proxy instead of the DPI engine), so only the
+/// explicit Meta edge is ever applied.
+pub fn client_builder(timeout: Duration) -> ClientBuilder {
+    let mut builder = Client::builder()
         .user_agent(UA)
         .connect_timeout(timeout)
         .timeout(timeout)
@@ -33,8 +75,18 @@ pub fn client(timeout_sec: u32) -> Client {
         // with the wrong fingerprint made the watchdog "see" dead strategies
         // on a working connection (and vice versa).
         .use_native_tls()
-        .build()
-        .expect("probe client")
+        .no_proxy();
+    if let Some(url) = meta_proxy_url() {
+        builder = builder.proxy(reqwest::Proxy::custom(move |u: &reqwest::Url| {
+            needs_meta_proxy(u.host_str().unwrap_or_default()).then(|| url.clone())
+        }));
+    }
+    builder
+}
+
+pub fn client(timeout_sec: u32) -> Client {
+    let timeout = Duration::from_secs(timeout_sec.max(1) as u64);
+    client_builder(timeout).build().expect("probe client")
 }
 
 /// `rr*.googlevideo.com` hosts are the actual video CDN. They are not in the
@@ -53,11 +105,8 @@ pub async fn youtube_video_targets(timeout_sec: u32) -> Vec<String> {
         }
     }
 
-    let client = Client::builder()
-        .user_agent(UA)
-        .timeout(Duration::from_secs(timeout_sec.max(1) as u64))
+    let client = client_builder(Duration::from_secs(timeout_sec.max(1) as u64))
         .redirect(Policy::limited(5))
-        .use_native_tls()
         .build()
         .expect("youtube page client");
     let html = match client.get(YOUTUBE_WATCH).send().await {
@@ -400,6 +449,24 @@ pub fn score(results: &[SiteResult]) -> (u32, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meta_proxy_host_rules_mirror_the_pac() {
+        // Instagram/WhatsApp main hosts must be measured through the edge.
+        assert!(needs_meta_proxy("www.instagram.com"));
+        assert!(needs_meta_proxy("instagram.com"));
+        assert!(needs_meta_proxy("i.instagram.com"));
+        assert!(needs_meta_proxy("graph.whatsapp.net"));
+        assert!(needs_meta_proxy("web.whatsapp.com"));
+        // Signed CDN media and fna hosts stay DIRECT (see pac_body).
+        assert!(!needs_meta_proxy("scontent.cdninstagram.com"));
+        assert!(!needs_meta_proxy("cdninstagram.com"));
+        assert!(!needs_meta_proxy("static.xx.fbcdn.net"));
+        assert!(!needs_meta_proxy("media01.fna.whatsapp.net"));
+        // Everything else is not Meta at all.
+        assert!(!needs_meta_proxy("www.youtube.com"));
+        assert!(!needs_meta_proxy("fakeinstagram.com"));
+    }
 
     #[test]
     fn truncation_keeps_utf8_boundary() {

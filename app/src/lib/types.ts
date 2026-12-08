@@ -209,6 +209,10 @@ export interface CandidateResult {
   avg_ms: number;
   sites: SiteResult[];
   start_error?: string | null;
+  /** YouTube main + API answered (playback actually works). */
+  critical_ok?: boolean;
+  /** Ordinary internet still works with this strategy. */
+  control_ok?: boolean;
 }
 
 export interface ServiceChoice {
@@ -484,6 +488,24 @@ export interface ListsReport {
   domains: number;
   errors: string[];
   updated_at: number;
+}
+
+export interface KitOutcome {
+  store_id: string;
+  name: string;
+  ok: boolean;
+  error?: string | null;
+}
+
+export interface SetupFetchReport {
+  domains: number;
+  lists_ok: boolean;
+  lists_errors: string[];
+  store_index_ok: boolean;
+  store_error?: string | null;
+  kits_ok: number;
+  kits_failed: number;
+  kits: KitOutcome[];
 }
 
 export interface WatchdogReport {

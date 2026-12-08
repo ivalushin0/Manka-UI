@@ -66,10 +66,11 @@ async fn installs_and_renders() {
     let settings = Settings::default();
 
     // ---- Zapret bundle
-    let version = components::latest_zapret_version().await.unwrap();
+    let commit = components::latest_zapret_commit().await.unwrap();
+    let version = components::zapret_version_label(&commit);
     println!("zapret latest: {version}");
     let noop = |_p: components::Progress| {};
-    components::install_zapret(&paths, &version, &noop, true)
+    components::install_zapret(&paths, &commit, &noop, true)
         .await
         .unwrap();
     let engine_dir = paths.engine_dir().expect("engine dir");

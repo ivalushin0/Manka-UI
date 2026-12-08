@@ -50,6 +50,17 @@ pub fn run() {
             &format!("cleanup: removed {removed} duplicate/unused auto presets"),
         );
     }
+    // Kits retired from the catalog (Zapret-Discord-Youtube v1 → replaced by
+    // Flowseal 2.0 / zapret2 port) must not linger on disk once nothing
+    // references them.
+    let pruned = manka_core::store::prune_removed(&paths, &settings);
+    if !pruned.is_empty() {
+        manka_core::util::append_log(
+            &paths.logs().join("app.log"),
+            &format!("cleanup: removed outdated kits: {}", pruned.join(", ")),
+        );
+        let _ = manka_core::lists::rebuild_effective(&paths);
+    }
     let _ = settings.save(&paths);
 
     let state = CoreState {
@@ -169,13 +180,22 @@ pub fn run() {
             let wa = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let state = wa.state::<CoreState>();
-                match whatsapp_media::start().await {
-                    Ok((port, wa, ig)) => app_log(
-                        &state,
-                        &format!(
-                            "whatsapp/instagram proxy on 127.0.0.1:{port}, whatsapp edge {wa}, instagram edge {ig}"
-                        ),
-                    ),
+                let log = state.paths.logs().join("app.log");
+                match whatsapp_media::start(log).await {
+                    Ok((port, wa, ig)) => {
+                        let edge = |ip: Option<std::net::IpAddr>| {
+                            ip.map(|i| i.to_string())
+                                .unwrap_or_else(|| "нет доступного".into())
+                        };
+                        app_log(
+                            &state,
+                            &format!(
+                                "whatsapp/instagram proxy on 127.0.0.1:{port}, whatsapp edge {}, instagram edge {}",
+                                edge(wa),
+                                edge(ig)
+                            ),
+                        )
+                    }
                     Err(e) => app_log(
                         &state,
                         &format!("whatsapp/instagram proxy not started: {e}"),
@@ -194,13 +214,11 @@ pub fn run() {
                         api.prevent_close();
                         let _ = window.hide();
                     }
-                    tauri::WindowEvent::Focused(false) => {
+                    tauri::WindowEvent::Focused(false) if crate::tray::should_hide_on_blur() => {
                         // Clicking the desktop/another app closes the panel.
                         // The tray click itself is ignored for 600 ms so the
                         // open/close toggle does not fight the focus event.
-                        if crate::tray::should_hide_on_blur() {
-                            let _ = window.hide();
-                        }
+                        let _ = window.hide();
                     }
                     _ => {}
                 }
@@ -304,6 +322,7 @@ pub fn run() {
             delete_strategy,
             restore_known_good,
             lists_status,
+            setup_fetch_all,
             hostlist_check_start,
             hostlist_check_cancel,
             hostlist_check_load,

@@ -15,8 +15,6 @@ use reqwest::redirect::Policy;
 use reqwest::{Client, Url};
 use serde::Serialize;
 
-const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
-(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 const HTML_LIMIT: usize = 768 * 1024;
 const SCRIPT_LIMIT: usize = 384 * 1024;
 const MAX_TARGETS: usize = 40;
@@ -61,13 +59,11 @@ fn normalize(raw: &str, timeout_sec: u32) -> Result<Url, String> {
 }
 
 fn client(timeout_sec: u32) -> Result<Client, String> {
-    Client::builder()
-        .user_agent(UA)
-        .connect_timeout(Duration::from_secs(timeout_sec.clamp(2, 20) as u64))
+    // Same rules as the strategy probes: no ambient system proxy, Meta hosts
+    // go through the local edge proxy when the shell has one (probe::client).
+    crate::probe::client_builder(Duration::from_secs(timeout_sec.clamp(2, 20) as u64))
         .timeout(Duration::from_secs(timeout_sec.clamp(3, 30) as u64))
         .redirect(Policy::limited(8))
-        .pool_max_idle_per_host(0)
-        .use_native_tls()
         .build()
         .map_err(|e| e.to_string())
 }
