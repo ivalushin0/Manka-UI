@@ -161,3 +161,13 @@ HTTPS-ресурсы) продолжают использовать QUIC и не
 чтобы исправления вроде «вход в YouTube снова работает» доходили до уже
 установленных копий, а не только до новых. Пользовательские строки и
 комментарии сохраняются; встроенные записи не удаляются.
+## Service coverage and probe targets (0.7.3)
+
+`bypass_scope = list` is the default, and it means exactly what it says: only hosts
+from `effective-hostlist.txt` reach the DPI profiles. The built-in list is one union
+source; it now also contains the service domains the apps use beyond their probe URLs
+(Meta CDNs, TikTok CDNs) and the three Cloudflare probe targets used by the `cdn`
+group. Without the probe targets the autoselect measured hosts that were never
+processed, so a perfect score said nothing about the strategy.
+`challenges.cloudflare.com` is protected by `manka-exclude.txt`; a bare
+`cloudflare.com` entry would overlap it, hence `www.cloudflare.com`.

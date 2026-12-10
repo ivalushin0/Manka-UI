@@ -452,3 +452,33 @@ Zapret-Discord-Youtube v1 (`CSZEFL002`) из каталога убран: Flowse
 Шаг 4 применяет результат автоподбора так же, как вкладка «Автоподбор»:
 композиция с сервисными разделениями при наличии dedicated-профилей, иначе —
 просто лучший кандидат с учётом `control_ok`/`critical_ok`.
+
+## 15. Discord voice, split coverage and the list-scope trap (0.7.3)
+
+Three separate defects made services look "broken again every day":
+
+1. **Voice profile did not match the new Discord backend.** Manka appended
+   `--filter-l7=discord,stun --payload=discord_ip_discovery,stun --lua-desync=fake...`.
+   The 2026 backend (Cloudflare, `c-arnNN.discord.media:8443`, media on `:19341`)
+   authenticated with DTLS; `pktmon` showed 3136 outgoing packets and **zero fake**
+   packets, so the voice flow went through unprotected and the provider blackholed it
+   after the first ping. Text (TLS/443) kept working, which is why re-picking a TLS
+   strategy never helped. The profile is now port-based and its payload set is
+   `discord_ip_discovery,stun,dtls_client_hello`.
+2. **Split excluded HTTP.** `compose_base` inserted `--hostlist-exclude-domains` into
+   every HTTP/TLS profile of the main strategy, but only a TLS/443 profile was added
+   for the service. HTTP/80 for those domains was processed by nobody.
+   `insert_exclusion` now runs on TLS profiles only.
+3. **`bypass_scope = list` + incomplete hostlist.** With list scope only hosts present
+   in `effective-hostlist.txt` are processed at all. The built-in list lacked
+   `instagr.am`, `ig.me`, `igsonar.com`, `igcdn.com`, `facebook.net`, `fbsbx.com`,
+   `threads.net`, `threads.com`, TikTok CDNs (`byteoversea.net`, `ibytedtos.com`,
+   `ibyteimg.com`, `ipstatp.com`) and even the probe targets
+   `www.cloudflare.com` / `cdnjs.cloudflare.com` / `speed.cloudflare.com`.
+   The probe targets matter for autoselect: a host outside the list is never bypassed,
+   so its score is unrelated to the strategy. `challenges.cloudflare.com` stays in
+   the exclude list, hence the exact `www.cloudflare.com` entry.
+
+Practical consequence: when an app stops while autoselect still reports 100 %, check
+**what protocol** it uses (voice/DTLS, QUIC, another port) and whether the host is
+covered at all. A new strategy cannot fix a profile that does not match the flow.

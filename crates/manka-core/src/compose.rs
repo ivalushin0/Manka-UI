@@ -40,17 +40,6 @@ fn is_tls_profile(profile: &[String]) -> bool {
         && !profile.iter().any(|a| a.starts_with("--filter-udp="))
 }
 
-fn is_tcp_web_profile(profile: &[String]) -> bool {
-    let tcp = profile.iter().any(|a| a.starts_with("--filter-tcp="));
-    let web = profile.iter().any(|a| {
-        a.starts_with("--filter-l7=tls")
-            || a.starts_with("--filter-l7=http")
-            || a == "--payload=tls_client_hello"
-            || a == "--payload=http_req"
-    });
-    tcp && web && !profile.iter().any(|a| a.starts_with("--filter-udp="))
-}
-
 fn hostlist_domains(profile: &[String]) -> Vec<String> {
     for arg in profile {
         if let Some(rest) = arg.strip_prefix("--hostlist-domains=") {
@@ -190,8 +179,12 @@ fn compose_base(base: &Strategy, domains: &[String]) -> Result<String, String> {
     // rule would be a second match. Drop the old one: the service winner is
     // the more recent, measured choice.
     profiles.retain(|profile| !covered(&hostlist_domains(profile), &domains));
+    // Only TLS profiles get the exclusion. The service rule replaces exactly one
+    // TLS/443 pipeline, so excluding the service domains from the HTTP/80
+    // profile as well would leave plain HTTP (redirects, login helpers) with no
+    // profile at all: main skips it and the service block never matches port 80.
     for profile in &mut profiles {
-        if is_tcp_web_profile(profile) && hostlist_domains(profile).is_empty() {
+        if is_tls_profile(profile) && hostlist_domains(profile).is_empty() {
             insert_exclusion(profile, &domain_list);
         }
     }

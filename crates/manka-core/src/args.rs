@@ -398,14 +398,21 @@ pub fn render(
         if !args.iter().any(|a| a == voice_filter) {
             args.push("--new".into());
             args.push(voice_filter.into());
-            args.push("--filter-l7=discord,stun".into());
+            // No --filter-l7 here on purpose. With `--filter-l7=discord,stun` the profile only
+            // matched the old IP-discovery packet: pcap on the 2026-12 Discord backend (Cloudflare,
+            // c-arnNN.discord.media:8443, media on :19341) showed zero fake packets, so the voice
+            // flow went unprotected and the provider blackholed it after a second (text stayed up,
+            // pings timed out while a replayed Discord ping from a fresh socket got replies).
+            // `dtls_client_hello` is what the new handshake sends; matching the ping too keeps the
+            // old behaviour for the legacy flow.
             if strategy.engine == Engine::Zapret2 {
-                args.push("--payload=discord_ip_discovery,stun".into());
+                args.push("--payload=discord_ip_discovery,stun,dtls_client_hello".into());
                 // 16 zero bytes, as in the Android profile.
                 args.push(
                     "--lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=6".into(),
                 );
             } else {
+                args.push("--payload=discord_ip_discovery,stun,dtls_client_hello".into());
                 args.push("--dpi-desync=fake".into());
                 args.push("--dpi-desync-repeats=6".into());
             }
@@ -854,14 +861,17 @@ mod tests {
             .args
             .iter()
             .any(|a| a == "--filter-udp=19294-19344,50000-50100"));
-        assert!(rendered
+        // The 2026 Discord backend authenticated with DTLS and the old filter-l7
+        // matched nothing at all (pcap showed zero fakes). The profile must stay
+        // port-based and cover the DTLS handshake.
+        assert!(!rendered
             .args
             .iter()
             .any(|a| a == "--filter-l7=discord,stun"));
         assert!(rendered
             .args
             .iter()
-            .any(|a| a == "--payload=discord_ip_discovery,stun"));
+            .any(|a| a == "--payload=discord_ip_discovery,stun,dtls_client_hello"));
         assert!(rendered.args.iter().any(|a| {
             a == "--lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=6"
         }));

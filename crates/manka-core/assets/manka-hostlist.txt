@@ -159,3 +159,24 @@ sadnews.co.uk
 onedaychamp.co.uk
 stopblocking.co.uk
 nothingthere.co.uk
+# Apps use these beyond their probe URLs. Without them `bypass_scope = list`
+# silently skips the host: the service block covers TLS/443 only, and the main
+# strategy only processes what is in this list. Meta/TikTok CDNs and the
+# Cloudflare probe targets were the visible gaps.
+instagr.am
+ig.me
+igsonar.com
+igcdn.com
+facebook.net
+fbsbx.com
+threads.net
+threads.com
+byteoversea.net
+ibytedtos.com
+ibyteimg.com
+ipstatp.com
+# exact hosts: the exclude list protects challenges.cloudflare.com, and a bare
+# cloudflare.com entry would overlap with it (and with every CF site)
+www.cloudflare.com
+cdnjs.cloudflare.com
+speed.cloudflare.com
