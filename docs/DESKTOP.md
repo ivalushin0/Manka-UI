@@ -526,3 +526,11 @@ GoodbyeDPI #853): Doctor checks whether IPv6 TCP to YouTube fails while IPv4 wor
 even without bypass, whether every strategy made it worse, or whether the voice
 server is IP-blocked (baseline voice also dead). Voice is only probed when the
 Discord client log is younger than 24 hours; otherwise the score stays TLS-only.
+
+Live verification on 2026-12-11: the active composite was widened to
+`443,2053,2083,2087,2096,8443` (template and `--wf-tcp-out`). Before the change the
+RTC socket logged `HEARTBEAT ACK TIMEOUT` every ~2m20s; after the restart the next
+reconnect used the widened profile and ACKs were continuous for 5+ minutes. Two media
+servers (`104.29.136.184:19341`, `35.217.15.68:50019`) answered pings with 22-27 ms
+RTT, with inbound audio and 1280x720 screen share running. This confirms the failure
+was the un-desynced TCP control socket, not the UDP voice profile alone.
