@@ -217,6 +217,233 @@ fn discord_gateway_blocking(timeout_sec: u64) -> Result<(), String> {
     Ok(())
 }
 
+/// Last Discord voice media endpoint from the client log. The endpoint only
+/// exists during/after a call, so autoselect can check voice only when Discord
+/// has recently been used; otherwise the voice profile is left untested.
+pub fn parse_voice_endpoint(text: &str) -> Option<String> {
+    // Discord writes "RTC connected to media server: ..." (lowercase c), while
+    // older builds used "Connected to media server:". Match case-insensitively
+    // so both formats are understood; the offset is the same byte length.
+    const NEEDLE: &str = "connected to media server: ";
+    let mut out = None;
+    for line in text.lines() {
+        let lower = line.to_ascii_lowercase();
+        let Some(idx) = lower.find(NEEDLE) else {
+            continue;
+        };
+        let rest = &line[idx + NEEDLE.len()..];
+        let Some(hostport) = rest.split_whitespace().next() else {
+            continue;
+        };
+        let Some((ip, port)) = hostport.rsplit_once(':') else {
+            continue;
+        };
+        if ip.parse::<std::net::Ipv4Addr>().is_ok() && port.parse::<u16>().is_ok() {
+            out = Some(format!("{ip}:{port}"));
+        }
+    }
+    out
+}
+
+/// RTC control socket from the last call, e.g.
+/// `[RTCControlSocket(default)] [CONNECT] wss://c-arn09-....discord.media:8443/`.
+/// Discord opens this TCP/TLS WebSocket before the UDP media flow. Flowseal
+/// #18993 showed it hanging on 2053/2083/2087/8443 while 443 connected, so a
+/// voice score that only pings UDP misses the actual failure.
+pub fn parse_rtc_endpoint(text: &str) -> Option<String> {
+    let mut out = None;
+    for line in text.lines() {
+        let Some(idx) = line.find("[RTCControlSocket") else {
+            continue;
+        };
+        let Some(start) = line[idx..].find("wss://") else {
+            continue;
+        };
+        let rest = &line[idx + start + "wss://".len()..];
+        let Some(authority) = rest.split(['/', '?', ' ']).next() else {
+            continue;
+        };
+        let Some((host, port)) = authority.rsplit_once(':') else {
+            continue;
+        };
+        if !host.contains('.') || !host.contains("discord.media") {
+            continue;
+        }
+        if port.parse::<u16>().is_err() {
+            continue;
+        }
+        out = Some(format!("{host}:{port}"));
+    }
+    out
+}
+
+/// The newest webrtc log is the best source: Discord rotates it per session and
+/// the current call may not have reached `discord-last-webrtc_0` yet. Older
+/// than a day means the user has not joined voice since yesterday; probing a
+/// stale server would measure a decommissioned endpoint. Each log is tried in
+/// order because the fresh one may not contain the line yet (e.g. a call that
+/// just started), while the previous session still has a usable endpoint.
+fn recent_parse(parse: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let appdata = std::env::var_os("APPDATA")?;
+    let dir = std::path::PathBuf::from(appdata)
+        .join("discord")
+        .join("logs");
+    for name in ["discord-webrtc_0", "discord-last-webrtc_0"] {
+        let path = dir.join(name);
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        let fresh = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .map(|age| age < Duration::from_secs(24 * 3600))
+            .unwrap_or(false);
+        if !fresh {
+            continue;
+        }
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Some(found) = parse(&text) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+pub fn discord_voice_endpoint() -> Option<String> {
+    recent_parse(parse_voice_endpoint)
+}
+
+pub fn discord_rtc_endpoint() -> Option<String> {
+    recent_parse(parse_rtc_endpoint)
+}
+
+/// Send the 8-byte Discord voice ping (`13 37 ca fe` + sequence) and wait for
+/// a reply. This is the same packet the client uses; a fresh socket answers in
+/// ~30 ms on a working path. Used both as a liveness pre-check and as the
+/// per-candidate voice probe while the test engine is running.
+pub async fn check_discord_voice(endpoint: &str, timeout_sec: u32) -> SiteResult {
+    let started = Instant::now();
+    let timeout = Duration::from_secs(timeout_sec.clamp(2, 10) as u64);
+    let addr = endpoint.parse::<std::net::SocketAddr>().ok();
+    let socket = tokio::net::UdpSocket::bind("0.0.0.0:0").await;
+    let (Some(addr), Ok(socket)) = (addr, socket) else {
+        return SiteResult {
+            url: format!("voice://{endpoint}"),
+            ok: 0,
+            total: 1,
+            avg_ms: 0,
+            status: None,
+            bytes: 0,
+            error: Some("bad endpoint".into()),
+        };
+    };
+    let mut ok = 0;
+    let mut total = 0;
+    let mut total_ms = 0u64;
+    let mut last_error = None;
+    for seq in 0..2u32 {
+        total += 1;
+        let mut ping = [0u8; 8];
+        ping[..4].copy_from_slice(&[0x13, 0x37, 0xCA, 0xFE]);
+        ping[4..].copy_from_slice(&seq.to_le_bytes());
+        let t0 = Instant::now();
+        if let Err(e) = socket.send_to(&ping, addr).await {
+            last_error = Some(e.to_string());
+            continue;
+        }
+        let mut reply = [0u8; 64];
+        match tokio::time::timeout(timeout, socket.recv_from(&mut reply)).await {
+            Ok(Ok((n, _))) if n >= 8 && reply[..2] == [0x13, 0x37] => {
+                ok += 1;
+                total_ms += t0.elapsed().as_millis() as u64;
+            }
+            Ok(Ok(_)) => last_error = Some("unexpected voice reply".into()),
+            Ok(Err(e)) => last_error = Some(e.to_string()),
+            Err(_) => last_error = Some("timeout".into()),
+        }
+    }
+    let _ = started;
+    SiteResult {
+        url: format!("voice://{endpoint}"),
+        ok,
+        total,
+        avg_ms: if ok > 0 { total_ms / ok as u64 } else { 0 },
+        status: None,
+        bytes: 0,
+        error: if ok < total { last_error } else { None },
+    }
+}
+
+/// TLS handshake with the Discord RTC control host. This is the TCP half of
+/// voice: the WSS socket must open before Discord starts media, and Flowseal
+/// #18993 proved the same server can refuse 8443 while accepting 443. The
+/// handshake (not a plain TCP connect) is what the provider's DPI breaks.
+fn rtc_handshake_blocking(endpoint: &str, timeout: Duration) -> Result<(), String> {
+    use std::net::{TcpStream, ToSocketAddrs};
+
+    let (host, port) = endpoint
+        .rsplit_once(':')
+        .ok_or_else(|| "bad endpoint".to_string())?;
+    let port: u16 = port.parse().map_err(|_| "bad port".to_string())?;
+    let addrs = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| format!("DNS: {e}"))?;
+    let mut last_error = "не удалось подключиться".to_string();
+    let mut tcp = None;
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, timeout) {
+            Ok(stream) => {
+                tcp = Some(stream);
+                break;
+            }
+            Err(e) => last_error = e.to_string(),
+        }
+    }
+    let tcp = tcp.ok_or(last_error)?;
+    tcp.set_read_timeout(Some(timeout)).ok();
+    tcp.set_write_timeout(Some(timeout)).ok();
+    let connector = native_tls::TlsConnector::builder()
+        .build()
+        .map_err(|e| format!("TLS: {e}"))?;
+    connector
+        .connect(host, tcp)
+        .map_err(|e| format!("TLS: {e}"))?;
+    Ok(())
+}
+
+pub async fn check_discord_rtc(endpoint: &str, timeout_sec: u32) -> SiteResult {
+    let started = Instant::now();
+    let timeout = Duration::from_secs(timeout_sec.clamp(2, 10) as u64);
+    let endpoint = endpoint.to_string();
+    let probe_endpoint = endpoint.clone();
+    let result = tokio::time::timeout(
+        timeout,
+        tokio::task::spawn_blocking(move || rtc_handshake_blocking(&probe_endpoint, timeout)),
+    )
+    .await;
+    let (ok, error) = match result {
+        Ok(Ok(Ok(()))) => (1, None),
+        Ok(Ok(Err(e))) => (0, Some(e)),
+        Ok(Err(e)) => (0, Some(format!("rtc task: {e}"))),
+        Err(_) => (0, Some("timeout".into())),
+    };
+    SiteResult {
+        url: format!("voice-rtc://{endpoint}"),
+        ok,
+        total: 1,
+        avg_ms: if ok > 0 {
+            started.elapsed().as_millis() as u64
+        } else {
+            0
+        },
+        status: None,
+        bytes: 0,
+        error,
+    }
+}
+
 pub async fn check_discord_gateway(timeout_sec: u32) -> SiteResult {
     let started = Instant::now();
     let timeout = timeout_sec.clamp(2, 15) as u64;
@@ -474,6 +701,25 @@ mod tests {
         truncate_utf8(&mut text, 20);
         assert!(text.len() <= 20);
         assert!(text.chars().all(|c| c.is_alphabetic()));
+    }
+
+    #[test]
+    fn voice_and_rtc_endpoints_are_parsed() {
+        let log = "[2026-12-10 23:14:19.986] [23484] JS console: \
+                   [RTCControlSocket(default)] [CONNECT] wss://c-arn09-1c619aff.discord.media:8443/\n\
+                   [2026-12-10 23:14:20.448] [23484] JS console: \
+                   [RTCConnection(1, default)] RTC connected to media server: 104.29.136.184:19341\n";
+        assert_eq!(
+            parse_rtc_endpoint(log).as_deref(),
+            Some("c-arn09-1c619aff.discord.media:8443")
+        );
+        assert_eq!(
+            parse_voice_endpoint(log).as_deref(),
+            Some("104.29.136.184:19341")
+        );
+        // The gateway line is not a voice endpoint.
+        let gateway = "[GatewaySocket] [CONNECTED] wss://gateway.discord.gg/?v=9";
+        assert_eq!(parse_rtc_endpoint(gateway), None);
     }
 
     #[test]

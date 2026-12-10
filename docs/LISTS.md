@@ -171,3 +171,10 @@ group. Without the probe targets the autoselect measured hosts that were never
 processed, so a perfect score said nothing about the strategy.
 `challenges.cloudflare.com` is protected by `manka-exclude.txt`; a bare
 `cloudflare.com` entry would overlap it, hence `www.cloudflare.com`.
+
+Discord's service group also includes `discord.media` (see `group_domains`), because the
+voice control socket is `c-arnNN.discord.media` on ports 2053/2083/2087/2096/8443. The
+composite split applies the measured 443 TLS pipeline to those ports; a hostlist without
+`discord.media` would leave the RTC socket unmatched even though `discord.com` is listed.
+The UDP media server is an IP address, so it cannot be covered by a hostlist; it is
+handled by the port-based voice profile (`19294-19344`, `50000-50100`).

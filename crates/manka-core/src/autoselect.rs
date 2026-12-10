@@ -177,6 +177,19 @@ fn group_scores(result: &CandidateResult) -> Vec<GroupScore> {
                 ok += site.ok;
                 total += site.total;
             }
+            // Voice is the part of Discord that TLS probes cannot see: the RTC
+            // control socket is TCP/8443 and the media path is UDP. Counting both
+            // makes autoselection prefer a candidate whose voice pipeline really
+            // works, instead of a 100% TLS score with a dead call.
+            for site in result
+                .sites
+                .iter()
+                .filter(|s| s.url.starts_with("voice://") || s.url.starts_with("voice-rtc://"))
+            {
+                found = true;
+                ok += site.ok;
+                total += site.total;
+            }
         }
         if found && total > 0 {
             out.push(GroupScore {
@@ -368,6 +381,37 @@ fn choose_services(state: &AutoState) -> (Option<ServiceChoice>, Vec<ServiceChoi
     (common_choice, services)
 }
 
+/// Voice is the one path where "the provider blocks it by IP" and "our strategy
+/// broke it" look identical in the TLS score. The baseline (no bypass) tells
+/// them apart: if voice already failed there, no DPI trick will help; if it
+/// worked, the added voice/media profile is what killed it.
+fn voice_block_error(state: &AutoState) -> Option<String> {
+    let voice = |sites: &[SiteResult]| {
+        sites
+            .iter()
+            .find(|s| s.url.starts_with("voice://"))
+            .cloned()
+    };
+    let baseline = voice(&state.baseline)?;
+    let voices: Vec<SiteResult> = state
+        .results
+        .iter()
+        .filter_map(|r| voice(&r.sites))
+        .collect();
+    if voices.is_empty() || voices.iter().any(|v| v.ok > 0) {
+        return None;
+    }
+    if baseline.ok == 0 {
+        Some(
+            "Голосовой сервер Discord не отвечает даже без обхода: провайдер блокирует его по IP. Стратегии DPI это не лечат — нужен VPN/WARP или другой маршрут.".into(),
+        )
+    } else {
+        Some(
+            "Голос Discord работал без обхода, но ни одна стратегия его не сохранила. Отключите «Голос Discord» в настройках и запустите подбор заново, либо обновите Manka.".into(),
+        )
+    }
+}
+
 /// Telegram web/API cannot be fixed by a DPI desync: the endpoints are blocked
 /// at the IP level and are restored by the MTProto proxy. Probing them during
 /// DPI autoselection marks every candidate degraded and prevents "perfect".
@@ -507,10 +551,33 @@ fn dedup_candidates(list: &mut Vec<Strategy>) {
 /// the user with a half-working bypass.
 fn needs_generated(state: &AutoState) -> bool {
     const GOOD_ENOUGH: u32 = 80;
-    match state.best() {
-        Some(best) => !(best.control_ok && best.critical_ok && best.percent >= GOOD_ENOUGH),
-        None => true,
+    // Voice probes are advisory: when the provider blocks the voice server by
+    // IP, no candidate can pass them, and a Discord-only run would otherwise
+    // generate the whole catalogue on every start. Judge ready presets by the
+    // TLS/gateway part; voice quality still drives `choose_services`.
+    !state.results.iter().any(|r| {
+        r.start_error.is_none()
+            && r.control_ok
+            && r.critical_ok
+            && non_voice_percent(r) >= GOOD_ENOUGH
+    })
+}
+
+/// Percent without the synthetic voice probes. Used only for the "generate more
+/// candidates?" decision; ranking and service choice keep the voice weight.
+fn non_voice_percent(result: &CandidateResult) -> u32 {
+    let sites: Vec<SiteResult> = result
+        .sites
+        .iter()
+        .filter(|s| !s.url.starts_with("voice"))
+        .cloned()
+        .collect();
+    if sites.is_empty() {
+        // Synthetic candidates in tests (and an engine that returned no sites)
+        // still need the stored percentage to be meaningful.
+        return result.percent;
     }
+    probe::score(&sites).0
 }
 
 fn render_args(
@@ -533,6 +600,37 @@ fn tail(path: &std::path::Path, n: usize) -> String {
     crate::util::tail_lines(path, n).join(" | ")
 }
 
+/// Identify the voice pipeline of a rendered candidate. Built-ins append one
+/// shared profile, store kits carry their own UDP rules; only the voice profile
+/// decides whether the UDP ping can pass, so KEY must ignore the TLS/QUIC
+/// profiles (otherwise every candidate would ping the server separately).
+fn voice_profile_key(args: &[String]) -> String {
+    let is_voice = |profile: &[String]| {
+        profile.iter().any(|a| {
+            (a.starts_with("--filter-udp=")
+                && (a.contains("19294-19344") || a.contains("50000-50100")))
+                || a.contains("discord_ip_discovery")
+                || a.contains("dtls_client_hello")
+        })
+    };
+    let mut key: Vec<String> = Vec::new();
+    let mut profile: Vec<String> = Vec::new();
+    for arg in args {
+        if arg == "--new" {
+            if is_voice(&profile) {
+                key.extend(profile.iter().cloned());
+            }
+            profile.clear();
+        } else {
+            profile.push(arg.clone());
+        }
+    }
+    if is_voice(&profile) {
+        key.extend(profile.iter().cloned());
+    }
+    key.join("|")
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn test_candidate(
     paths: &Paths,
@@ -540,6 +638,9 @@ async fn test_candidate(
     processes: &ProcessManager,
     request: &AutoRequest,
     targets: &[String],
+    voice_endpoint: Option<&str>,
+    rtc_endpoint: Option<&str>,
+    voice_cache: &mut std::collections::HashMap<String, crate::model::SiteResult>,
     candidate: &Strategy,
     engine_log: &std::path::Path,
     perfect: &mut std::collections::BTreeMap<Engine, u32>,
@@ -637,6 +738,25 @@ async fn test_candidate(
         .any(|u| u.contains("discord.com") || u.contains("discord.gg"))
     {
         sites.push(probe::check_discord_gateway(request.timeout_sec).await);
+        if let Some(endpoint) = voice_endpoint {
+            // The voice result depends on the candidate's voice pipeline, not on
+            // its TLS profile. Built-ins share one appended profile, every store
+            // kit carries its own; cache by that pipeline so a 50-candidate run
+            // does not ping the voice server 50 times.
+            let voice_key = voice_profile_key(&rendered.args);
+            let result = match voice_cache.get(&voice_key) {
+                Some(cached) => cached.clone(),
+                None => {
+                    let r = probe::check_discord_voice(endpoint, request.timeout_sec).await;
+                    voice_cache.insert(voice_key, r.clone());
+                    r
+                }
+            };
+            sites.push(result);
+        }
+        if let Some(endpoint) = rtc_endpoint {
+            sites.push(probe::check_discord_rtc(endpoint, request.timeout_sec).await);
+        }
     }
     let (percent, avg_ms) = probe::score(&sites);
     let ok: u32 = sites.iter().map(|s| s.ok).sum();
@@ -709,6 +829,29 @@ where
     let targets = probe_targets(settings, request);
     state.targets = targets.clone();
 
+    // Autoselection must score the voice path, not only the Discord web page:
+    // the 2026 backend blocks DTLS/RTP and the TCP/8443 control socket while
+    // TLS/443 stays alive, so a TLS-only run happily picks a strategy with a
+    // dead call. Both endpoints come from the recent Discord client log and
+    // are only used when Discord is among the selected targets; the probes run
+    // through each candidate's test engine, so the candidate's own voice/media
+    // profile is what gets measured.
+    let discord_run = targets
+        .iter()
+        .any(|u| u.contains("discord.com") || u.contains("discord.gg"));
+    let voice_endpoint = if discord_run {
+        probe::discord_voice_endpoint()
+    } else {
+        None
+    };
+    let rtc_endpoint = if discord_run {
+        probe::discord_rtc_endpoint()
+    } else {
+        None
+    };
+    let mut voice_cache: std::collections::HashMap<String, crate::model::SiteResult> =
+        std::collections::HashMap::new();
+
     let _ = processes.stop_engine(&engine_log).await;
     // Only one winws may exist while candidates are tested; leftovers from a
     // crash would attach a second WinDivert filter and poison every probe.
@@ -722,6 +865,24 @@ where
         8,
     )
     .await;
+    // The "before" picture must include the same Discord paths as the
+    // candidates, otherwise a dead voice baseline is invisible and the user
+    // cannot tell a provider block from a strategy failure.
+    if discord_run {
+        state
+            .baseline
+            .push(probe::check_discord_gateway(request.timeout_sec).await);
+        if let Some(endpoint) = voice_endpoint.as_deref() {
+            state
+                .baseline
+                .push(probe::check_discord_voice(endpoint, request.timeout_sec).await);
+        }
+        if let Some(endpoint) = rtc_endpoint.as_deref() {
+            state
+                .baseline
+                .push(probe::check_discord_rtc(endpoint, request.timeout_sec).await);
+        }
+    }
     state.phase = "testing".into();
     progress(&state);
 
@@ -749,6 +910,9 @@ where
             processes,
             request,
             &targets,
+            voice_endpoint.as_deref(),
+            rtc_endpoint.as_deref(),
+            &mut voice_cache,
             candidate,
             &engine_log,
             &mut perfect,
@@ -794,6 +958,9 @@ where
                 processes,
                 request,
                 &targets,
+                voice_endpoint.as_deref(),
+                rtc_endpoint.as_deref(),
+                &mut voice_cache,
                 candidate,
                 &engine_log,
                 &mut perfect,
@@ -807,6 +974,19 @@ where
 
     if state.phase != "cancelled" {
         state.phase = "done".into();
+        let baseline_ok: u32 = state.baseline.iter().map(|s| s.ok).sum();
+        let best = state.results.iter().map(|r| r.percent).max().unwrap_or(0);
+        if baseline_ok == 0 && best == 0 {
+            state.error = Some(
+                "Ни одна проверка не прошла даже без обхода: провайдер блокирует по адресу или DNS, включён нерабочий IPv6 либо мешает другая программа. Запустите «Доктор»: IPv6, конфликты, антивирус.".into(),
+            );
+        } else if best == 0 {
+            state.error = Some(
+                "Без обхода адреса открываются, но ни одна стратегия не улучшила результат. Проверьте «Доктор»: второй DPI-инструмент, антивирус, IPv6.".into(),
+            );
+        } else if let Some(error) = voice_block_error(&state) {
+            state.error = Some(error);
+        }
         if request.service_id.is_none() {
             let (common, services) = choose_services(&state);
             state.common = common;
@@ -940,6 +1120,72 @@ mod tests {
     }
 
     #[test]
+    fn voice_failure_lowers_discord_group() {
+        let mut candidate = synthetic_candidate("A", true, &[("discord", 100)]);
+        let group = |c: &CandidateResult| {
+            group_scores(c)
+                .into_iter()
+                .find(|g| g.id == "discord")
+                .expect("discord group")
+                .percent
+        };
+        assert_eq!(group(&candidate), 100);
+        candidate.sites.push(SiteResult {
+            url: "voice-rtc://c-arn09.discord.media:8443".into(),
+            ok: 0,
+            total: 1,
+            avg_ms: 0,
+            status: None,
+            bytes: 0,
+            error: Some("timeout".into()),
+        });
+        candidate.sites.push(SiteResult {
+            url: "voice://104.29.136.184:19341".into(),
+            ok: 2,
+            total: 2,
+            avg_ms: 31,
+            status: None,
+            bytes: 0,
+            error: None,
+        });
+        // 12 ok of 13 total: the dead RTC socket pulls Discord down.
+        assert_eq!(group(&candidate), 92);
+    }
+
+    #[test]
+    fn voice_cache_key_ignores_tls_and_tracks_voice_desync() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let base = args(&[
+            "--filter-tcp=443 --filter-l7=tls",
+            "--lua-desync=multisplit:pos=1",
+            "--new",
+            "--filter-udp=19294-19344,50000-50100",
+            "--payload=discord_ip_discovery,stun,dtls_client_hello",
+            "--lua-desync=fake:blob=manka_voice:repeats=6",
+        ]);
+        let other_tls = args(&[
+            "--filter-tcp=443 --filter-l7=tls",
+            "--lua-desync=hostfakesplit:host=www.google.com",
+            "--new",
+            "--filter-udp=19294-19344,50000-50100",
+            "--payload=discord_ip_discovery,stun,dtls_client_hello",
+            "--lua-desync=fake:blob=manka_voice:repeats=6",
+        ]);
+        let other_voice = args(&[
+            "--filter-tcp=443 --filter-l7=tls",
+            "--lua-desync=multisplit:pos=1",
+            "--new",
+            "--filter-udp=19294-19344,50000-50100",
+            "--payload=discord_ip_discovery,stun,dtls_client_hello",
+            "--lua-desync=fake:blob=0x00000000:repeats=6",
+        ]);
+        assert_eq!(voice_profile_key(&base), voice_profile_key(&other_tls));
+        assert_ne!(voice_profile_key(&base), voice_profile_key(&other_voice));
+        let no_voice = args(&["--filter-tcp=443 --filter-l7=tls"]);
+        assert!(voice_profile_key(&no_voice).is_empty());
+    }
+
+    #[test]
     fn generates_only_when_ready_presets_are_weak() {
         let good = AutoState {
             results: vec![CandidateResult {
@@ -974,6 +1220,39 @@ mod tests {
         };
         assert!(needs_generated(&youtube_broken));
         assert!(needs_generated(&AutoState::default()));
+
+        // A dead voice path must not trigger the generated catalogue when the
+        // TLS part is already perfect: the provider may block voice by IP.
+        let voice_dead = AutoState {
+            results: vec![CandidateResult {
+                percent: 33,
+                control_ok: true,
+                critical_ok: true,
+                sites: vec![
+                    SiteResult {
+                        url: "https://www.youtube.com/".into(),
+                        ok: 1,
+                        total: 1,
+                        avg_ms: 50,
+                        status: Some(200),
+                        bytes: 1,
+                        error: None,
+                    },
+                    SiteResult {
+                        url: "voice://104.29.136.184:19341".into(),
+                        ok: 0,
+                        total: 2,
+                        avg_ms: 0,
+                        status: None,
+                        bytes: 0,
+                        error: Some("timeout".into()),
+                    },
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert!(!needs_generated(&voice_dead));
     }
 
     #[test]

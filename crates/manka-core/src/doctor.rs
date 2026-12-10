@@ -156,6 +156,33 @@ fn enabled_chrome_proxy_extensions() -> Vec<String> {
     out
 }
 
+/// Windows prefers IPv6, but a provider can announce an AAAA record and
+/// blackhole the route. Apps then stall on IPv6 while IPv4 works, and every
+/// strategy looks broken. Report only the clear split: IPv6 TCP fails while
+/// IPv4 TCP to the same host connects.
+fn ipv6_blackholed() -> bool {
+    use std::net::{TcpStream, ToSocketAddrs};
+
+    let Ok(addrs) = ("www.youtube.com", 443).to_socket_addrs() else {
+        return false;
+    };
+    let (v6, v4): (Vec<_>, Vec<_>) = addrs.partition(|a| a.is_ipv6());
+    if v6.is_empty() || v4.is_empty() {
+        return false;
+    }
+    let one = std::time::Duration::from_secs(2);
+    let v6_ok = v6
+        .iter()
+        .take(2)
+        .any(|a| TcpStream::connect_timeout(a, one).is_ok());
+    if v6_ok {
+        return false;
+    }
+    v4.iter()
+        .take(2)
+        .any(|a| TcpStream::connect_timeout(a, one).is_ok())
+}
+
 pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
     let mut r = DoctorReport {
         generated_at: util::now_ms(),
@@ -283,6 +310,42 @@ pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
                 "в Chrome включены прокси/VPN-расширения: {}. Они перехватывают трафик и мешают Manka — отключите их в chrome://extensions.",
                 proxy_ext.join(", ")
             ),
+        );
+    }
+
+    // 4d. IPv6 route: a blackholed AAAA record makes every strategy red.
+    if ipv6_blackholed() {
+        r.push(
+            "ipv6",
+            "IPv6",
+            "warn",
+            "IPv6-адрес получен, но соединение по нему не устанавливается, а по IPv4 работает. Windows и приложения сначала пробуют IPv6 — отсюда «все стратегии красные» и зависания. Отключите IPv6 у активного адаптера: Win+R → ncpa.cpl → свойства → снимите «IP версии 6 (TCP/IPv6)», затем переподключитесь к сети.",
+        );
+    } else {
+        r.push(
+            "ipv6",
+            "IPv6",
+            "ok",
+            "IPv6 либо не используется, либо отвечает",
+        );
+    }
+
+    // 4e. Global scope: desyncing every TLS connection breaks protocols and
+    // apps whose traffic is not in the curated list (ByeDPI #424: SSH, RDP,
+    // banking apps). List scope is the safe default.
+    if settings.bypass_scope == "all" {
+        r.push(
+            "scope",
+            "Охват обхода",
+            "warn",
+            "включён режим «весь трафик»: обход применяется ко всем TLS/HTTP-соединениям, включая банки, SSH/RDP и игры. Если они перестали работать — верните «только список».",
+        );
+    } else {
+        r.push(
+            "scope",
+            "Охват обхода",
+            "ok",
+            "обход применяется только к доменам из списка",
         );
     }
 

@@ -100,6 +100,15 @@
     return `${runId}::${strategyId}`;
   }
 
+  // Autoselect now probes both halves of Discord voice. A raw scheme in the
+  // results table ("voice://104.29...") means nothing to the user, so label
+  // the synthetic probes while keeping the real host visible.
+  function siteLabel(url: string): string {
+    if (url.startsWith("voice-rtc://")) return `Discord RTC ${url.slice("voice-rtc://".length)}`;
+    if (url.startsWith("voice://")) return `Discord voice ${url.slice("voice://".length)}`;
+    return url;
+  }
+
   function toggleSites(key: string) {
     const next = new Set(expandedSites);
     if (next.has(key)) next.delete(key);
@@ -395,7 +404,7 @@
                   <div class="sites">
                     {#each r.sites as site (site.url)}
                       <div class="site">
-                        <span class="mono wrap grow">{site.url}</span>
+                        <span class="mono wrap grow">{siteLabel(site.url)}</span>
                         <span class="badge {site.ok === site.total ? 'ok' : site.ok ? 'warn' : 'bad'}">{site.ok}/{site.total}</span>
                         {#if site.avg_ms}<span class="small dim">{site.avg_ms} {t("common.ms")}</span>{/if}
                       </div>
@@ -474,7 +483,7 @@
                           {#each run.baseline as site (site.url)}
                             <div class="site">
                               <span class="badge {site.ok === site.total ? 'ok' : site.ok ? 'warn' : 'bad'}">{site.ok}/{site.total}</span>
-                              <span class="mono wrap grow">{site.url}</span>
+                              <span class="mono wrap grow">{siteLabel(site.url)}</span>
                               {#if site.status}<span class="small dim">HTTP {site.status}</span>{/if}
                               {#if site.error}<span class="small" style="color:var(--bad-ink)">{site.error}</span>{/if}
                             </div>
@@ -529,7 +538,7 @@
                             {#each r.sites as site (site.url)}
                               <div class="site">
                                 <span class="badge {site.ok === site.total ? 'ok' : site.ok ? 'warn' : 'bad'}">{site.ok}/{site.total}</span>
-                                <span class="mono wrap grow">{site.url}</span>
+                                <span class="mono wrap grow">{siteLabel(site.url)}</span>
                                 {#if site.avg_ms}<span class="small dim">{site.avg_ms} {t("common.ms")}</span>{/if}
                                 {#if site.error}<span class="small" style="color:var(--bad-ink)">{site.error}</span>{/if}
                               </div>

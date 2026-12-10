@@ -485,3 +485,44 @@ Three separate defects made services look "broken again every day":
 Practical consequence: when an app stops while autoselect still reports 100 %, check
 **what protocol** it uses (voice/DTLS, QUIC, another port) and whether the host is
 covered at all. A new strategy cannot fix a profile that does not match the flow.
+
+## 16. Voice-aware autoselect and the 2053-8443 control socket (0.7.4)
+
+The 0.7.3 voice profile fixed the UDP media flow, but Discord opens a **TCP/TLS
+WebSocket to `*.discord.media` on a random port** before it starts media: 443, 2053,
+2083, 2087, 2096 or 8443. Flowseal #18993 documented the same provider behaviour:
+443 connected, 2053-8443 hung in `CONNECTING`, so calls worked only when Discord
+happened to assign an edge listening on 443. The kit's own "media" profile is not the
+pipeline autoselect measured on 443, so keeping it was a gamble.
+
+Two rules now apply:
+
+1. `compose::service_profiles` takes the **generic 443 TLS pipeline of the winning
+   strategy** (the one without its own hostlist, i.e. the one the probes scored) and
+   rewrites its `--filter-tcp=` to the union of all TLS ports that strategy uses
+   (`443,2053,2083,2087,2096,8443`). For a Discord domain set the known media ports are
+   added even when the winner is a plain 443-only candidate, because Discord picks the
+   RTC port at random. `append_service_profiles` adds those ports to `--wf-tcp-out`;
+   when a template has no WinDivert filter at all, it synthesizes one from the profile
+   ports instead of letting render fall back to `80,443` and lose 8443. The kit's
+   separate media pipeline is dropped by `compose_base` when the service domains cover
+   it.
+2. Autoselect probes both halves of voice through the candidate's own engine:
+   - `voice://<ip>:<port>` - the 8-byte Discord ping to the last media server
+     (`RTC connected to media server:` line, case-insensitive; the old parser looked
+     for uppercase `Connected` and silently skipped the check);
+   - `voice-rtc://<host>:<port>` - a real Schannel TLS handshake to the last
+     `[RTCControlSocket] [CONNECT] wss://…` host.
+   Both results are added to the `discord` group score and to the baseline. A dead
+   RTC socket therefore lowers the Discord percentage even when `discord.com` and
+   YouTube are green, and `choose_services` can pick a dedicated voice-capable
+   strategy. The UDP ping is cached by the candidate's voice arguments, because most
+   built-ins share one appended profile.
+
+Diagnostics added for the "all strategies red" class of reports (Flowseal #19647,
+GoodbyeDPI #853): Doctor checks whether IPv6 TCP to YouTube fails while IPv4 works
+(the provider announced AAAA and blackholed it), warns about `bypass_scope = all`
+(breaks SSH/RDP/banking, ByeDPI #424), and autoselect reports whether nothing worked
+even without bypass, whether every strategy made it worse, or whether the voice
+server is IP-blocked (baseline voice also dead). Voice is only probed when the
+Discord client log is younger than 24 hours; otherwise the score stays TLS-only.
