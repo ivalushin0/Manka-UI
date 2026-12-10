@@ -65,3 +65,24 @@ jobs:
             throw "Release notes file '$notes' is missing. Add human-readable notes before releasing (see AGENTS.md)."
           }
           gh release edit "${{ github.ref_name }}" --notes-file $notes
+
+      # tauri-action embeds its `releaseBody` into latest.json, and that path
+      # mangles Cyrillic (the in-app update screen showed replacement chars).
+      # Replace the updater notes with the same UTF-8 file the GitHub release
+      # uses, so the app and the release page tell the same story.
+      - name: Fix updater notes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $notes = ".github/release-notes/$tag.md"
+          $dir = Join-Path $env:RUNNER_TEMP "updater"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          gh release download $tag --pattern latest.json --dir $dir --clobber
+          $file = Join-Path $dir "latest.json"
+          $json = [IO.File]::ReadAllText($file, [Text.Encoding]::UTF8) | ConvertFrom-Json
+          $json.notes = [IO.File]::ReadAllText($notes, [Text.Encoding]::UTF8)
+          $out = $json | ConvertTo-Json -Depth 20
+          [IO.File]::WriteAllText($file, $out, [Text.UTF8Encoding]::new($false))
+          gh release upload $tag $file --clobber
