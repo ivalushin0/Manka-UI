@@ -376,6 +376,14 @@ pub fn render(
     // "Discord voice" option is on. It filters only the voice UDP ports and
     // leaves games and ordinary UDP alone. The WinDivert port filter must
     // include the same ports or winws never sees the packets.
+    //
+    // The decoy payload matters. 16 zero bytes are ignored by the DPI and the
+    // real DTLS handshake is still classified; the voice flow is then blackholed
+    // (a live call: first ping answered, every next one timed out, inbound audio
+    // 0, while a replayed Discord ping from a fresh socket worked). Flowseal's
+    // ACTIVE_DISCORD_UDP.bin decoy made the same call work: pings every 5 s and
+    // growing inbound audio. MIT, from Flowseal/zapret-discord-youtube.
+    const DISCORD_VOICE_FAKE: &[u8] = include_bytes!("../assets/discord-voice.bin");
     if settings.discord_voice && strategy.engine.supports_windows() {
         const VOICE_PORTS: &str = "19294-19344,50000-50100";
         let voice_filter = "--filter-udp=19294-19344,50000-50100";
@@ -407,10 +415,13 @@ pub fn render(
             // old behaviour for the legacy flow.
             if strategy.engine == Engine::Zapret2 {
                 args.push("--payload=discord_ip_discovery,stun,dtls_client_hello".into());
-                // 16 zero bytes, as in the Android profile.
-                args.push(
-                    "--lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=6".into(),
-                );
+                // A realistic Discord voice datagram as the decoy, not zero bytes:
+                // the DPI skipped the zeros and still blocked the DTLS/RTP flow.
+                let blob = format!("--blob=manka_voice:0x{}", hex::encode(DISCORD_VOICE_FAKE));
+                if !args.iter().any(|a| a.starts_with("--blob=manka_voice:")) {
+                    args.insert(0, blob);
+                }
+                args.push("--lua-desync=fake:blob=manka_voice:repeats=6".into());
             } else {
                 args.push("--payload=discord_ip_discovery,stun,dtls_client_hello".into());
                 args.push("--dpi-desync=fake".into());
@@ -872,9 +883,19 @@ mod tests {
             .args
             .iter()
             .any(|a| a == "--payload=discord_ip_discovery,stun,dtls_client_hello"));
-        assert!(rendered.args.iter().any(|a| {
-            a == "--lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=6"
-        }));
+        assert!(rendered
+            .args
+            .iter()
+            .any(|a| a.starts_with("--blob=manka_voice:0x")));
+        assert!(rendered
+            .args
+            .iter()
+            .any(|a| a == "--lua-desync=fake:blob=manka_voice:repeats=6"));
+        // the zero blob was ignored by the DPI; keep the realistic decoy
+        assert!(!rendered
+            .args
+            .iter()
+            .any(|a| a.contains("blob=0x00000000000000000000000000000000")));
     }
 
     #[test]

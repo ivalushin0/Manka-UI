@@ -463,8 +463,11 @@ Three separate defects made services look "broken again every day":
    authenticated with DTLS; `pktmon` showed 3136 outgoing packets and **zero fake**
    packets, so the voice flow went through unprotected and the provider blackholed it
    after the first ping. Text (TLS/443) kept working, which is why re-picking a TLS
-   strategy never helped. The profile is now port-based and its payload set is
-   `discord_ip_discovery,stun,dtls_client_hello`.
+   strategy never helped. The profile is now port-based, its payload set is
+   `discord_ip_discovery,stun,dtls_client_hello`, and the decoy is Flowseal's
+   `ACTIVE_DISCORD_UDP.bin` (`assets/discord-voice.bin`, MIT): 16 zero bytes were
+   ignored by the DPI and the DTLS/RTP flow was still blocked. Live call after the
+   change: pings every 5 s (RTT 31-42 ms), inbound audio 1704 -> 2352 packets.
 2. **Split excluded HTTP.** `compose_base` inserted `--hostlist-exclude-domains` into
    every HTTP/TLS profile of the main strategy, but only a TLS/443 profile was added
    for the service. HTTP/80 for those domains was processed by nobody.
