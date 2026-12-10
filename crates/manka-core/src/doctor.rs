@@ -156,13 +156,32 @@ fn enabled_chrome_proxy_extensions() -> Vec<String> {
     out
 }
 
+/// Whether Windows actually has an IPv6 default route. Without it, the AAAA
+/// lookup simply means IPv6 is off (or the adapter has no IPv6 gateway), not
+/// that the provider blackholes a working address. Warning in that case would
+/// punish users who disabled IPv6 on purpose.
+fn has_ipv6_default_route() -> bool {
+    let Ok(out) = util::hidden_command("netsh")
+        .args(["interface", "ipv6", "show", "route"])
+        .output()
+    else {
+        return false;
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .any(|line| line.split_whitespace().any(|part| part == "::/0"))
+}
+
 /// Windows prefers IPv6, but a provider can announce an AAAA record and
 /// blackhole the route. Apps then stall on IPv6 while IPv4 works, and every
-/// strategy looks broken. Report only the clear split: IPv6 TCP fails while
-/// IPv4 TCP to the same host connects.
+/// strategy looks broken. Report only the clear split: a configured IPv6
+/// default route, IPv6 TCP failing, and IPv4 TCP to the same host connecting.
 fn ipv6_blackholed() -> bool {
     use std::net::{TcpStream, ToSocketAddrs};
 
+    if !has_ipv6_default_route() {
+        return false;
+    }
     let Ok(addrs) = ("www.youtube.com", 443).to_socket_addrs() else {
         return false;
     };
@@ -181,6 +200,26 @@ fn ipv6_blackholed() -> bool {
     v4.iter()
         .take(2)
         .any(|a| TcpStream::connect_timeout(a, one).is_ok())
+}
+
+/// DNS that answers 0.0.0.0/127.0.0.1 for a blocked service makes every
+/// strategy look broken: the TLS handshake never leaves the machine. Detect the
+/// sinkhole instead of blaming the bypass.
+fn dns_sinkhole() -> Option<String> {
+    use std::net::ToSocketAddrs;
+
+    for host in ["www.youtube.com", "discord.com"] {
+        let Ok(addrs) = (host, 443).to_socket_addrs() else {
+            continue;
+        };
+        for addr in addrs {
+            let ip = addr.ip();
+            if ip.is_unspecified() || ip.is_loopback() {
+                return Some(format!("{host} → {ip}"));
+            }
+        }
+    }
+    None
 }
 
 pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
@@ -347,6 +386,19 @@ pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
             "ok",
             "обход применяется только к доменам из списка",
         );
+    }
+
+    // 4f. DNS sinkhole: the provider resolves blocked services to 0.0.0.0.
+    match dns_sinkhole() {
+        Some(detail) => r.push(
+            "dns",
+            "DNS",
+            "warn",
+            format!(
+                "DNS возвращает непубличный адрес ({detail}) — провайдер подменяет ответы. С обходом DPI это не лечится: включите DNS-over-HTTPS в браузере/системе или смените DNS на 1.1.1.1 / 8.8.8.8."
+            ),
+        ),
+        None => r.push("dns", "DNS", "ok", "DNS возвращает публичные адреса"),
     }
 
     // 5. драйвер WinDivert

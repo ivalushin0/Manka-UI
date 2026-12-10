@@ -521,11 +521,14 @@ Two rules now apply:
 
 Diagnostics added for the "all strategies red" class of reports (Flowseal #19647,
 GoodbyeDPI #853): Doctor checks whether IPv6 TCP to YouTube fails while IPv4 works
-(the provider announced AAAA and blackholed it), warns about `bypass_scope = all`
-(breaks SSH/RDP/banking, ByeDPI #424), and autoselect reports whether nothing worked
-even without bypass, whether every strategy made it worse, or whether the voice
-server is IP-blocked (baseline voice also dead). Voice is only probed when the
-Discord client log is younger than 24 hours; otherwise the score stays TLS-only.
+(only when a `::/0` route exists, so intentionally disabled IPv6 is not flagged) and
+whether DNS answers with `0.0.0.0`/loopback (a sinkhole no DPI strategy can fix),
+warns about `bypass_scope = all` (breaks SSH/RDP/banking, ByeDPI #424), and
+autoselect reports whether nothing worked even without bypass, whether every
+strategy made it worse, or whether the voice server is IP-blocked (baseline voice
+also dead). Voice is only probed when the Discord client log is younger than 24
+hours; otherwise the score stays TLS-only. The Doctor report runs on a blocking
+thread so the window stays responsive.
 
 Live verification on 2026-12-11: the active composite was widened to
 `443,2053,2083,2087,2096,8443` (template and `--wf-tcp-out`). Before the change the

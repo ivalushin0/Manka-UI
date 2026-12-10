@@ -449,8 +449,16 @@ pub async fn lists_update_now(
 }
 
 #[tauri::command]
-pub fn doctor_run(state: State<'_, CoreState>) -> manka_core::doctor::DoctorReport {
-    manka_core::doctor::run(&state.paths, &settings_of(&state))
+pub async fn doctor_run(
+    state: State<'_, CoreState>,
+) -> Result<manka_core::doctor::DoctorReport, String> {
+    // The report probes adapters and DNS; keep it off the main thread so the
+    // window does not freeze for a few seconds while the Doctor runs.
+    let paths = state.paths.clone();
+    let settings = settings_of(&state);
+    tauri::async_runtime::spawn_blocking(move || manka_core::doctor::run(&paths, &settings))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
