@@ -462,9 +462,18 @@ pub async fn doctor_run(
 }
 
 #[tauri::command]
-pub fn doctor_export(state: State<'_, CoreState>) -> Result<String, String> {
-    let path = manka_core::doctor::export(&state.paths, &settings_of(&state))?;
-    app_log(&state, &format!("diagnostics exported: {}", path.display()));
+pub async fn doctor_export(state: State<'_, CoreState>) -> Result<String, String> {
+    let paths = state.paths.clone();
+    let settings = settings_of(&state);
+    let log_paths = paths.clone();
+    let path =
+        tauri::async_runtime::spawn_blocking(move || manka_core::doctor::export(&paths, &settings))
+            .await
+            .map_err(|e| e.to_string())??;
+    manka_core::util::append_log(
+        &log_paths.logs().join("app.log"),
+        &format!("diagnostics exported: {}", path.display()),
+    );
     Ok(path.to_string_lossy().to_string())
 }
 
