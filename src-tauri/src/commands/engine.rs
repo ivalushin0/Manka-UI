@@ -206,7 +206,19 @@ pub async fn save_settings(
         || old.tgws_dc_ips != settings.tgws_dc_ips
         || old.tgws_extra != settings.tgws_extra
         || old.debug_logs != settings.debug_logs;
+    let pac_changed = old.meta_pac_enabled != settings.meta_pac_enabled;
     persist_settings(&state, &settings)?;
+    if pac_changed {
+        crate::whatsapp_media::set_enabled(settings.meta_pac_enabled);
+        app_log(
+            &state,
+            if settings.meta_pac_enabled {
+                "Meta PAC enabled by user"
+            } else {
+                "Meta PAC disabled by user"
+            },
+        );
+    }
     if engine_changed && settings.enabled {
         bring_engine_up(&state).await?;
     }

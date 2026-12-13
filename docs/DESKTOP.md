@@ -573,3 +573,22 @@ was the un-desynced TCP control socket, not the UDP voice profile alone.
   changes.
 - **Engine lock.** Start/stop transitions share a `tokio::Mutex`, so UI commands,
   the supervisor, app rules and list refreshes cannot kill a freshly started engine.
+
+## 18. Meta PAC toggle, network events and DoH diagnostics (0.7.7)
+
+- **PAC toggle.** `Settings::meta_pac_enabled` (default true) gates only the system
+  PAC publication, not the local proxy server. `whatsapp_media::set_enabled`
+  removes our exact `AutoConfigURL` when disabled and wakes the maintenance loop
+  when enabled. The server can stay in standby; removing a foreign local PAC is
+  never attempted.
+- **Network watcher.** `network_watch.rs` arms `NotifyAddrChange` and signals
+  `CoreState::network_changed`. The background loop selects on that notification
+  instead of always sleeping 60 s, so a Wi-Fi/address change applies the saved
+  network profile and re-probes Meta edges immediately. A sleep gap over 90 s is
+  treated as resume and does the same; `WM_POWERBROADCAST` is still future work.
+- **DoH diagnostics.** Doctor runs `netsh dns show encryption` and reports the
+  number of configured DoH templates. Windows has no single global "DoH on" flag,
+  so this is deliberately informational; zero templates is a warning.
+- **Telegram CF source.** `lists.rs` uses the same
+  `Flowseal/tg-ws-proxy/.github/cfproxy-domains.txt` as the Rust fork's
+  `src/default_domains.rs`; the comment there is the guard against future drift.

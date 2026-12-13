@@ -57,6 +57,10 @@ pub fn tgws_domains_file(paths: &Paths) -> PathBuf {
 }
 
 const TGWS_DOMAINS_ASSET: &str = include_str!("../assets/tgws-cf-domains.txt");
+/// This is the same source hard-coded in `valnesfjord/tg-ws-proxy-rs`
+/// (`src/default_domains.rs`, `DOMAINS_URL_PATH`). Keeping one URL means the
+/// proxy binary and Manka's hostlist can never drift to different CF domains;
+/// the fork's embedded fallback is only used when GitHub is unreachable.
 const TGWS_DOMAINS_URL: &str =
     "https://raw.githubusercontent.com/Flowseal/tg-ws-proxy/refs/heads/main/.github/cfproxy-domains.txt";
 const TGWS_DOMAINS_MAX_BYTES: u64 = 256 * 1024;

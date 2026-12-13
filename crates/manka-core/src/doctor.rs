@@ -222,6 +222,22 @@ fn dns_sinkhole() -> Option<String> {
     None
 }
 
+/// Count configured DNS-over-HTTPS templates. `netsh dns show encryption`
+/// lists templates per resolver, but Windows does not expose a single
+/// "enabled" flag; reporting the templates is honest and still tells the user
+/// whether DoH was ever configured.
+fn doh_templates() -> Option<usize> {
+    let out = util::hidden_command("netsh")
+        .args(["dns", "show", "encryption"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    Some(text.matches("https://").count())
+}
+
 pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
     let mut r = DoctorReport {
         generated_at: util::now_ms(),
@@ -399,6 +415,30 @@ pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
             ),
         ),
         None => r.push("dns", "DNS", "ok", "DNS возвращает публичные адреса"),
+    }
+
+    // 4h. DoH templates: plain DNS is the most common silent failure mode when
+    // the provider rewrites answers. Windows stores templates per resolver;
+    // report how many exist instead of pretending there is one global switch.
+    match doh_templates() {
+        Some(0) => r.push(
+            "doh",
+            "DNS-over-HTTPS",
+            "warn",
+            "DoH-шаблоны не настроены. Если провайдер подменяет DNS, включите DoH в свойствах DNS-сервера (Windows 11) или в браузере.",
+        ),
+        Some(n) => r.push(
+            "doh",
+            "DNS-over-HTTPS",
+            "ok",
+            format!("настроено DoH-шаблонов: {n}; включение проверяется в свойствах DNS-сервера"),
+        ),
+        None => r.push(
+            "doh",
+            "DNS-over-HTTPS",
+            "warn",
+            "не удалось прочитать DoH-шаблоны (`netsh dns show encryption`); проверьте DNS вручную.",
+        ),
     }
 
     // 5. драйвер WinDivert

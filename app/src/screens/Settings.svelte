@@ -307,6 +307,17 @@
       <div class="small dim" style="line-height:1.5;margin:-2px 0 2px 26px">
         {t("settings.discordVoiceDesc")}
       </div>
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={settings?.meta_pac_enabled ?? true}
+          onchange={(e) => store.saveSettings({ meta_pac_enabled: (e.target as HTMLInputElement).checked })}
+        />
+        {t("settings.metaPac")}
+      </label>
+      <div class="small dim" style="line-height:1.5;margin:-2px 0 2px 26px">
+        {t("settings.metaPacDesc")}
+      </div>
     </div>
   </div>
 

@@ -15,6 +15,9 @@ pub struct CoreState {
     /// Serialises start/stop transitions of the DPI engine across UI commands,
     /// the supervisor and app rules so concurrent callers cannot kill each other.
     pub engine_lock: tokio::sync::Mutex<()>,
+    /// Woken by the Windows address-change watcher and by resume detection.
+    /// The background loop reacts immediately instead of waiting a full minute.
+    pub network_changed: tokio::sync::Notify,
     /// Full hostlist health check: separate from autoselect so it can run
     /// while the engine is up and be cancelled independently.
     pub list_check_cancel: AtomicBool,

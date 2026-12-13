@@ -593,6 +593,9 @@ const ru = {
   "settings.discordVoice": "Обход голоса и трансляции Discord (UDP)",
   "settings.discordVoiceDesc":
     "Добавляет UDP-профиль для портов 19294–19344 и 50000–50100 (Discord/STUN). Помогает при обрывах голоса; заблокированный IP сервера трансляции этим не обойти.",
+  "settings.metaPac": "Локальный PAC для WhatsApp/Instagram",
+  "settings.metaPacDesc":
+    "Включает системный PAC-прокси Manka для обхода IP-блокировок Meta. Если выключить, Manka не трогает настройки прокси Windows; локальный сервер остаётся в режиме ожидания.",
   "settings.gameFilter": "Игровой фильтр (TCP/UDP)",
   "settings.gameFilterDesc":
     "Расширяет захват WinDivert на игровые порты и добавляет отдельный профиль обхода. Не включает игры «магически»: помогает только там, где провайдер режет игровой трафик.",
@@ -1363,6 +1366,9 @@ const en: Record<Key, string> = {
   "settings.discordVoice": "Discord voice and stream bypass (UDP)",
   "settings.discordVoiceDesc":
     "Adds a UDP profile for ports 19294-19344 and 50000-50100 (Discord/STUN). Helps with voice drops; it cannot unblock a blackholed stream server IP.",
+  "settings.metaPac": "Local PAC for WhatsApp/Instagram",
+  "settings.metaPacDesc":
+    "Publishes Manka's PAC proxy in Windows to work around Meta IP blocks. When off, Manka leaves Windows proxy settings alone; the local server stays in standby.",
   "settings.gameFilter": "Game filter (TCP/UDP)",
   "settings.gameFilterDesc":
     "Widens WinDivert capture to game ports and adds a separate bypass profile. It does not magically fix games: it only helps where the provider throttles game traffic.",
@@ -2130,6 +2136,9 @@ const uk: Record<Key, string> = {
   "settings.discordVoice": "Обхід голосу та трансляції Discord (UDP)",
   "settings.discordVoiceDesc":
     "Додає UDP-профіль для портів 19294-19344 і 50000-50100 (Discord/STUN). Допомагає при обривах голосу; заблокований IP сервера трансляції цим не обійти.",
+  "settings.metaPac": "Локальний PAC для WhatsApp/Instagram",
+  "settings.metaPacDesc":
+    "Публікує PAC-проксі Manka у Windows для обходу IP-блокувань Meta. Коли вимкнено, Manka не чіпає налаштування проксі Windows; локальний сервер залишається в режимі очікування.",
   "settings.gameFilter": "Ігровий фільтр (TCP/UDP)",
   "settings.gameFilterDesc":
     "Розширює захоплення WinDivert на ігрові порти й додає окремий профіль обходу. Це не «магія»: допомагає лише там, де провайдер ріже ігровий трафік.",

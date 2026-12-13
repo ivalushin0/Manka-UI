@@ -75,6 +75,7 @@ export interface Settings {
   fake_sni: string;
   block_quic: boolean;
   discord_voice: boolean;
+  meta_pac_enabled: boolean;
   game_filter_mode: "off" | "tcp" | "udp" | "all";
   game_filter_tcp: string;
   game_filter_udp: string;

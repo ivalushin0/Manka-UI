@@ -14,6 +14,7 @@
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -52,6 +53,40 @@ const STATIC_EDGES: &[Ipv4Addr] = &[
 ];
 
 static PAC_URL: OnceLock<String> = OnceLock::new();
+/// User setting: may Manka publish its PAC into Windows? The local proxy is
+/// allowed to stay alive in standby; only the system proxy switch is gated.
+static PAC_ENABLED: AtomicBool = AtomicBool::new(true);
+/// Wakes the maintenance loop when the user toggles PAC or a network change
+/// makes the current edge stale.
+static REPROBE: OnceLock<std::sync::Arc<tokio::sync::Notify>> = OnceLock::new();
+
+pub fn enabled() -> bool {
+    PAC_ENABLED.load(Ordering::Relaxed)
+}
+
+/// Apply the UI toggle. Called before the first `start` and from save_settings.
+pub fn set_enabled(enabled: bool) {
+    PAC_ENABLED.store(enabled, Ordering::Relaxed);
+    if !enabled {
+        // Only remove our exact PAC. Before `start` there is no PAC_URL and
+        // there is nothing Manka can safely clean up.
+        if let Some(url) = PAC_URL.get() {
+            if read_autoconfig() == *url {
+                clear_own_pac();
+            }
+        }
+    } else if let Some(reprobe) = REPROBE.get() {
+        reprobe.notify_one();
+    }
+}
+
+/// Ask the maintenance loop to re-check Meta edges immediately (network change,
+/// resume from sleep, or a PAC toggle).
+pub fn request_reprobe() {
+    if let Some(reprobe) = REPROBE.get() {
+        reprobe.notify_one();
+    }
+}
 
 /// Chrome caches the PAC URL aggressively. An ephemeral port changed on every
 /// app start, so after a restart Chrome kept asking the old, dead port and
@@ -451,6 +486,9 @@ async fn serve(
 /// point strategy probes at it. Refuses to clobber a foreign PAC or a system
 /// static proxy.
 fn activate(port: u16) -> Result<(), String> {
+    if !enabled() {
+        return Err("Meta PAC disabled by setting".into());
+    }
     let subkey = REG_KEY.trim_start_matches(r"HKCU\");
     let existing = read_autoconfig();
     if !existing.is_empty() && !existing.starts_with("http://127.0.0.1:") {
@@ -507,13 +545,12 @@ pub async fn start(
     };
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let _ = PAC_URL.set(format!("http://127.0.0.1:{port}/proxy.pac"));
-    let mut active = match initial.any() {
-        true => activate(port).is_ok(),
-        false => {
-            // If an earlier crash left our own local PAC behind while no edge
-            // is reachable now, clean it up instead of leaving a dead proxy.
-            // Compare the exact URL, not just the 127.0.0.1 shape: another
-            // portable app may legitimately use its own local PAC.
+    let allowed = enabled();
+    let mut active = match (allowed, initial.any()) {
+        (true, true) => activate(port).is_ok(),
+        _ => {
+            // Disabled by the user, or no verified edge. Clean only our own
+            // PAC left by an earlier crash; never touch a foreign local PAC.
             let current_pac = read_autoconfig();
             let ours = PAC_URL
                 .get()
@@ -528,7 +565,9 @@ pub async fn start(
     if !active {
         manka_core::util::append_log(
             &log,
-            if initial.any() {
+            if !allowed {
+                "whatsapp/instagram proxy disabled by setting; system proxy untouched"
+            } else if initial.any() {
                 "whatsapp/instagram proxy: edge found but system proxy settings are owned by another tool"
             } else {
                 "whatsapp/instagram proxy standby: no verified Meta edge on this network; system proxy untouched"
@@ -538,6 +577,7 @@ pub async fn start(
     let pac = pac_body(port);
     let edges = std::sync::Arc::new(tokio::sync::RwLock::new(initial));
     let reprobe = std::sync::Arc::new(tokio::sync::Notify::new());
+    let _ = REPROBE.set(reprobe.clone());
     let shared = edges.clone();
     let shared_reprobe = reprobe.clone();
     tokio::spawn(async move {
@@ -559,6 +599,7 @@ pub async fn start(
     tokio::spawn(async move {
         let mut last_probe = tokio::time::Instant::now();
         let mut empty_streak = 0u32;
+        let mut last_allowed = enabled();
         loop {
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(120)) => {}
@@ -568,6 +609,26 @@ pub async fn start(
                         continue;
                     }
                 }
+            }
+            if !enabled() {
+                if active {
+                    clear_own_pac();
+                    active = false;
+                    manka_core::util::append_log(
+                        &maintenance_log,
+                        "whatsapp/instagram proxy disabled by setting",
+                    );
+                }
+                last_allowed = false;
+                continue;
+            }
+            if !last_allowed {
+                last_allowed = true;
+                empty_streak = 0;
+                manka_core::util::append_log(
+                    &maintenance_log,
+                    "whatsapp/instagram proxy enabled by setting",
+                );
             }
             last_probe = tokio::time::Instant::now();
             let candidates = edge_candidates().await;

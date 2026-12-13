@@ -140,6 +140,11 @@ pub struct Settings {
     /// blackholed voice/stream IP.
     #[serde(default = "default_true")]
     pub discord_voice: bool,
+    /// Local PAC/CONNECT proxy for Meta edge IP blocks (WhatsApp/Instagram).
+    /// The proxy server may already be running in standby; this flag controls
+    /// whether Manka is allowed to publish/activate its PAC in Windows.
+    #[serde(default = "default_true")]
+    pub meta_pac_enabled: bool,
     /// off | tcp | udp | all. Widens WinDivert capture to the high game
     /// ports and adds the matching desync profile. Off by default: a wide
     /// UDP filter can interfere with games that do not need help.
@@ -266,6 +271,7 @@ impl Default for Settings {
             fake_sni: "www.google.com".into(),
             block_quic: true,
             discord_voice: true,
+            meta_pac_enabled: true,
             game_filter_mode: "off".into(),
             game_filter_tcp: default_game_ports(),
             game_filter_udp: default_game_ports(),

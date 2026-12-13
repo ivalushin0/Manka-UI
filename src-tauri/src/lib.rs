@@ -1,6 +1,7 @@
 mod background;
 mod commands;
 mod engine;
+mod network_watch;
 mod state;
 mod tray;
 mod updater;
@@ -93,6 +94,7 @@ pub fn run() {
         cancel: AtomicBool::new(false),
         auto_lock: tokio::sync::Mutex::new(()),
         engine_lock: tokio::sync::Mutex::new(()),
+        network_changed: tokio::sync::Notify::new(),
         list_check_cancel: AtomicBool::new(false),
         list_check_lock: tokio::sync::Mutex::new(()),
         monitor: Mutex::new(manka_core::monitor::MonitorState::default()),
@@ -205,6 +207,7 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 let state = wa.state::<CoreState>();
                 let log = state.paths.logs().join("app.log");
+                whatsapp_media::set_enabled(settings_of(&state).meta_pac_enabled);
                 match whatsapp_media::start(log).await {
                     Ok((port, wa, ig)) => {
                         let edge = |ip: Option<std::net::IpAddr>| {

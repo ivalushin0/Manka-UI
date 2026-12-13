@@ -101,6 +101,7 @@ fn spawn_app_rule_watcher(app: tauri::AppHandle) {
 /// Background loop: scheduled list refresh, process supervision (restart of
 /// dead engine/proxy) and the conservative self-healing watchdog.
 pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
+    crate::network_watch::spawn(app.clone());
     spawn_app_rule_watcher(app.clone());
     tauri::async_runtime::spawn(async move {
         let mut last_cf_refresh = manka_core::util::now_ms();
@@ -114,8 +115,24 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
         let mut last_net_check = 0i64;
 
         loop {
-            tokio::time::sleep(Duration::from_secs(60)).await;
             let state = app.state::<CoreState>();
+            let sleep_started = tokio::time::Instant::now();
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+                _ = state.network_changed.notified() => {
+                    // Address change event: force the 5-minute network check
+                    // immediately and re-check the Meta edges.
+                    last_net_check = 0;
+                    crate::whatsapp_media::request_reprobe();
+                }
+            }
+            // A normal sleep is 60 s. A larger gap means the machine was
+            // suspended; the network key and PAC can both be stale.
+            if sleep_started.elapsed() > Duration::from_secs(90) {
+                last_net_check = 0;
+                crate::whatsapp_media::request_reprobe();
+                app_log(&state, "network watcher: resume from sleep detected");
+            }
             let mut settings = settings_of(&state);
             let now = manka_core::util::now_ms();
 
