@@ -175,7 +175,7 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                 last_cf_refresh = now;
                 if manka_core::lists::refresh_tgws_domains(&state.paths).await {
                     app_log(&state, "telegram proxy domain list updated");
-                    if state.processes.engine_running().await {
+                    if crate::engine::engine_running(&state).await {
                         let _ = bring_engine_up(&state).await;
                     }
                     if settings_of(&state).tgws_enabled {
@@ -205,7 +205,7 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                     );
                     if s.enabled
                         && s.bypass_scope != "all"
-                        && state.processes.engine_running().await
+                        && crate::engine::engine_running(&state).await
                         && manka_core::util::is_elevated()
                     {
                         let _ = bring_engine_up(&state).await;
@@ -273,7 +273,7 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             if now - settings.last_watchdog_check < min_gap {
                 continue;
             }
-            if !state.processes.engine_running().await {
+            if !crate::engine::engine_running(&state).await {
                 continue; // the supervisor is already trying to bring it back
             }
             let mut report = watchdog::check(&settings).await;
@@ -286,8 +286,7 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                     &state,
                     "watchdog: control sites unreachable — stopping the engine to test the line",
                 );
-                let engine_log = state.paths.logs().join("engine.log");
-                let _ = state.processes.stop_engine(&engine_log).await;
+                let _ = crate::engine::stop_engine_keep_settings(&state).await;
                 tokio::time::sleep(Duration::from_millis(1500)).await;
                 let line_ok = watchdog::control_reachable().await;
                 if !line_ok {
@@ -644,7 +643,7 @@ async fn supervise_engine(
         *failures = 0;
         return;
     }
-    if state.processes.engine_running().await {
+    if crate::engine::engine_running(state).await {
         *failures = 0;
         return;
     }
@@ -687,8 +686,7 @@ async fn supervise_proxy(
         *failures = 0;
         return;
     }
-    let log = state.paths.logs().join("tgws.log");
-    if state.processes.proxy_status(&log).await.running {
+    if crate::engine::proxy_status(state).await.running {
         *failures = 0;
         return;
     }
@@ -750,7 +748,7 @@ async fn run_post_fix_recheck(
         s.watchdog_recheck_at = 0;
         let _ = persist_settings(state, &s);
     }
-    let (healthy, percent) = if state.processes.engine_running().await {
+    let (healthy, percent) = if crate::engine::engine_running(state).await {
         let report = watchdog::check(settings).await;
         let _ = app.emit("watchdog", &report);
         app_log(

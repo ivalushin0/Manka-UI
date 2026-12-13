@@ -88,14 +88,7 @@ fn detect_orphans(
 #[tauri::command]
 pub async fn get_state(state: State<'_, CoreState>) -> Result<AppDto, String> {
     let settings = settings_of(&state);
-    let engine = state
-        .processes
-        .engine_status(&state.paths.logs().join("engine.log"))
-        .await;
-    let proxy = state
-        .processes
-        .proxy_status(&state.paths.logs().join("tgws.log"))
-        .await;
+    let (engine, proxy) = crate::engine::statuses(&state).await;
     let components = components::status(&state.paths);
     let target_groups = manka_core::TARGET_GROUPS
         .iter()
@@ -149,16 +142,8 @@ pub struct StatusDto {
 
 #[tauri::command]
 pub async fn get_status(state: State<'_, CoreState>) -> Result<StatusDto, String> {
-    Ok(StatusDto {
-        engine: state
-            .processes
-            .engine_status(&state.paths.logs().join("engine.log"))
-            .await,
-        proxy: state
-            .processes
-            .proxy_status(&state.paths.logs().join("tgws.log"))
-            .await,
-    })
+    let (engine, proxy) = crate::engine::statuses(&state).await;
+    Ok(StatusDto { engine, proxy })
 }
 
 #[derive(Serialize)]
@@ -223,10 +208,7 @@ pub async fn save_settings(
         bring_engine_up(&state).await?;
     }
     if proxy_changed {
-        let proxy = state
-            .processes
-            .proxy_status(&state.paths.logs().join("tgws.log"))
-            .await;
+        let proxy = crate::engine::proxy_status(&state).await;
         if proxy.running {
             start_proxy_impl(&state).await?;
         }
@@ -359,13 +341,11 @@ pub async fn install_component(
     let progress = move |p: components::Progress| {
         let _ = app_progress.emit("component-progress", &p);
     };
-    let engine_log = state.paths.logs().join("engine.log");
-    let proxy_log = state.paths.logs().join("tgws.log");
     match id.as_str() {
         "zapret" => {
-            let was_running = state.processes.engine_running().await;
+            let was_running = crate::engine::engine_running(&state).await;
             if was_running {
-                state.processes.stop_engine(&engine_log).await;
+                let _ = crate::engine::stop_engine_keep_settings(&state).await;
             }
             // Files being replaced must be unlocked: kill leftover winws
             // processes (crash/AV) and stop an idle WinDivert driver — the
@@ -392,9 +372,9 @@ pub async fn install_component(
             app_log(&state, &format!("component zapret installed: {version}"));
         }
         "tgws" => {
-            let was_running = state.processes.proxy_status(&proxy_log).await.running;
+            let was_running = crate::engine::proxy_running(&state).await;
             if was_running {
-                state.processes.stop_proxy(&proxy_log).await;
+                let _ = crate::engine::stop_proxy_keep_settings(&state).await;
             }
             let _ = manka_core::util::kill_orphan_proxies(&state.paths.components());
             let release = components::latest_tgws_release().await?;

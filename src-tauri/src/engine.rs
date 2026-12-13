@@ -94,19 +94,24 @@ pub(crate) fn active_command_line(
     .map(|r| r.command_line)
 }
 
-pub(crate) async fn bring_engine_up(state: &CoreState) -> Result<ProcessStatus, String> {
+// ---------------------------------------------------------------------------
+// Child-process transitions
+//
+// These functions own only the processes. Persisting the user's intent
+// (`enabled` / `tgws_enabled`) happens in the GUI wrappers below: the service
+// runs as LocalSystem and must never race the GUI for settings.json, otherwise
+// a service restart could resurrect an engine the user switched off.
+// ---------------------------------------------------------------------------
+
+pub(crate) async fn start_engine_process(state: &CoreState) -> Result<ProcessStatus, String> {
     let _guard = state.engine_lock.lock().await;
-    let result = bring_engine_up_inner(state).await;
-    // Remember the failure reason so the UI can show it instead of a bare
-    // "engine stopped"; clear it on success.
-    if let Ok(mut slot) = state.last_engine_error.lock() {
-        *slot = result.as_ref().err().cloned();
-    }
-    result
+    start_engine_process_locked(state).await
 }
 
-async fn bring_engine_up_inner(state: &CoreState) -> Result<ProcessStatus, String> {
-    let mut settings = settings_of(state);
+pub(crate) async fn start_engine_process_locked(
+    state: &CoreState,
+) -> Result<ProcessStatus, String> {
+    let settings = settings_of(state);
     let strategy = repository::active(&state.paths, &settings, settings.engine)
         .ok_or("Нет активной стратегии для этого движка")?;
     let kit = strategy.kit_id.as_ref().map(|id| state.paths.kit(id));
@@ -139,8 +144,6 @@ async fn bring_engine_up_inner(state: &CoreState) -> Result<ProcessStatus, Strin
             format!("Движок завершился: {tail}")
         });
     }
-    settings.enabled = true;
-    persist_settings(state, &settings)?;
     app_log(
         state,
         &format!(
@@ -151,34 +154,26 @@ async fn bring_engine_up_inner(state: &CoreState) -> Result<ProcessStatus, Strin
     Ok(status)
 }
 
-pub(crate) async fn bring_engine_down(state: &CoreState) -> Result<ProcessStatus, String> {
+pub(crate) async fn stop_engine_process(state: &CoreState) -> Result<ProcessStatus, String> {
     let _guard = state.engine_lock.lock().await;
+    stop_engine_process_locked(state).await
+}
+
+async fn stop_engine_process_locked(state: &CoreState) -> Result<ProcessStatus, String> {
     let log = state.paths.logs().join("engine.log");
     state.processes.stop_engine(&log).await;
     let _ = manka_core::util::kill_orphan_engines(&state.paths.components());
-    let mut settings = settings_of(state);
-    settings.enabled = false;
-    persist_settings(state, &settings)?;
     app_log(state, "engine stopped");
     Ok(ProcessStatus::default())
 }
 
-pub(crate) async fn stop_everything(state: &CoreState) {
+pub(crate) async fn start_proxy_process(state: &CoreState) -> Result<ProcessStatus, String> {
     let _guard = state.engine_lock.lock().await;
-    let engine_log = state.paths.logs().join("engine.log");
-    let proxy_log = state.paths.logs().join("tgws.log");
-    state.processes.stop_all(&engine_log, &proxy_log).await;
-    let _ = manka_core::util::kill_orphan_engines(&state.paths.components());
-    let _ = manka_core::util::kill_orphan_proxies(&state.paths.components());
-    let mut settings = settings_of(state);
-    settings.enabled = false;
-    settings.tgws_enabled = false;
-    let _ = persist_settings(state, &settings);
-    crate::whatsapp_media::stop(state);
+    start_proxy_process_locked(state).await
 }
 
-pub(crate) async fn start_proxy_impl(state: &CoreState) -> Result<ProcessStatus, String> {
-    let mut settings = settings_of(state);
+pub(crate) async fn start_proxy_process_locked(state: &CoreState) -> Result<ProcessStatus, String> {
+    let settings = settings_of(state);
     let exe = state
         .paths
         .tgws_exe()
@@ -187,7 +182,15 @@ pub(crate) async fn start_proxy_impl(state: &CoreState) -> Result<ProcessStatus,
     // our own proxy may be running on the same port: stop it before the check
     state.processes.stop_proxy(&log).await;
     let _ = manka_core::util::kill_orphan_proxies(&state.paths.components());
-    if let Some((pid, name)) = manka_core::util::port_owner(settings.tgws_port) {
+    let mut owner = manka_core::util::port_owner(settings.tgws_port);
+    if owner.is_some() {
+        // TerminateProcess returns before the socket leaves the TCP table.
+        // Without this retry the first proxy start after an upgrade fails with
+        // "port 1443 busy" even though the process was already killed.
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        owner = manka_core::util::port_owner(settings.tgws_port);
+    }
+    if let Some((pid, name)) = owner {
         return Err(format!(
             "Порт {} занят: {name} (PID {pid}). Остановите его на экране Telegram или смените порт.",
             settings.tgws_port
@@ -204,25 +207,209 @@ pub(crate) async fn start_proxy_impl(state: &CoreState) -> Result<ProcessStatus,
         let tail = manka_core::util::tail_lines(&log, 10).join(" | ");
         return Err(format!("Прокси завершился: {tail}"));
     }
-    settings.tgws_enabled = true;
-    persist_settings(state, &settings)?;
     app_log(state, "tgws started");
     Ok(status)
 }
 
-pub(crate) async fn stop_proxy_impl(state: &CoreState) -> Result<ProcessStatus, String> {
+pub(crate) async fn stop_proxy_process(state: &CoreState) -> Result<ProcessStatus, String> {
+    let _guard = state.engine_lock.lock().await;
+    stop_proxy_process_locked(state).await
+}
+
+async fn stop_proxy_process_locked(state: &CoreState) -> Result<ProcessStatus, String> {
     let log = state.paths.logs().join("tgws.log");
     state.processes.stop_proxy(&log).await;
     let _ = manka_core::util::kill_orphan_proxies(&state.paths.components());
-    let mut settings = settings_of(state);
-    settings.tgws_enabled = false;
-    persist_settings(state, &settings)?;
     app_log(state, "tgws stopped");
     Ok(ProcessStatus::default())
+}
+
+pub(crate) async fn stop_all_processes(state: &CoreState) {
+    let _guard = state.engine_lock.lock().await;
+    stop_all_processes_locked(state).await;
+}
+
+async fn stop_all_processes_locked(state: &CoreState) {
+    let engine_log = state.paths.logs().join("engine.log");
+    let proxy_log = state.paths.logs().join("tgws.log");
+    state.processes.stop_all(&engine_log, &proxy_log).await;
+    let _ = manka_core::util::kill_orphan_engines(&state.paths.components());
+    let _ = manka_core::util::kill_orphan_proxies(&state.paths.components());
+    app_log(state, "engine and proxy stopped");
+}
+
+// ---------------------------------------------------------------------------
+// Status
+// ---------------------------------------------------------------------------
+
+/// Status straight from this process' child handles. The service answers its
+/// own clients with this; the GUI asks the service first (`statuses`).
+pub(crate) async fn statuses_local(state: &CoreState) -> (ProcessStatus, ProcessStatus) {
+    let engine = state
+        .processes
+        .engine_status(&state.paths.logs().join("engine.log"))
+        .await;
+    let proxy = state
+        .processes
+        .proxy_status(&state.paths.logs().join("tgws.log"))
+        .await;
+    (engine, proxy)
+}
+
+/// Status from the service when it runs, otherwise from local child handles.
+/// One pipe round-trip returns both processes, so tray/UI polling is cheap.
+pub(crate) async fn statuses(state: &CoreState) -> (ProcessStatus, ProcessStatus) {
+    if let Some(Ok(pair)) = crate::hub_client::status().await {
+        return pair;
+    }
+    statuses_local(state).await
+}
+
+pub(crate) async fn engine_status(state: &CoreState) -> ProcessStatus {
+    statuses(state).await.0
+}
+
+pub(crate) async fn proxy_status(state: &CoreState) -> ProcessStatus {
+    statuses(state).await.1
+}
+
+pub(crate) async fn engine_running(state: &CoreState) -> bool {
+    engine_status(state).await.running
+}
+
+pub(crate) async fn proxy_running(state: &CoreState) -> bool {
+    proxy_status(state).await.running
+}
+
+// ---------------------------------------------------------------------------
+// User-intent wrappers (GUI)
+// ---------------------------------------------------------------------------
+
+fn set_engine_enabled(state: &CoreState, enabled: bool) -> Result<(), String> {
+    let mut settings = settings_of(state);
+    settings.enabled = enabled;
+    persist_settings(state, &settings)
+}
+
+fn set_proxy_enabled(state: &CoreState, enabled: bool) -> Result<(), String> {
+    let mut settings = settings_of(state);
+    settings.tgws_enabled = enabled;
+    persist_settings(state, &settings)
+}
+
+fn note_engine_result(state: &CoreState, result: &Result<ProcessStatus, String>) {
+    if let Ok(mut slot) = state.last_engine_error.lock() {
+        *slot = result.as_ref().err().cloned();
+    }
+}
+
+pub(crate) async fn bring_engine_up(state: &CoreState) -> Result<ProcessStatus, String> {
+    // The same lock serialises a hub command and a direct start: a user
+    // "stop" must never race a background "start" into a second engine.
+    let _guard = state.engine_lock.lock().await;
+    let result = if let Some(result) = crate::hub_client::engine_up().await {
+        result.and_then(|status| {
+            set_engine_enabled(state, true)?;
+            Ok(status)
+        })
+    } else {
+        start_engine_process_locked(state).await.and_then(|status| {
+            set_engine_enabled(state, true)?;
+            Ok(status)
+        })
+    };
+    note_engine_result(state, &result);
+    result
+}
+
+pub(crate) async fn bring_engine_down(state: &CoreState) -> Result<ProcessStatus, String> {
+    let _guard = state.engine_lock.lock().await;
+    let result = if let Some(result) = crate::hub_client::engine_down().await {
+        result.and_then(|status| {
+            set_engine_enabled(state, false)?;
+            Ok(status)
+        })
+    } else {
+        stop_engine_process_locked(state).await.and_then(|status| {
+            set_engine_enabled(state, false)?;
+            Ok(status)
+        })
+    };
+    note_engine_result(state, &result);
+    result
+}
+
+/// Stop the engine but keep `enabled` as-is: component reinstall, update
+/// restart and the watchdog's "is the line itself down" probe. Through the
+/// service this sets its hold flag, so the supervisor does not undo it.
+pub(crate) async fn stop_engine_keep_settings(state: &CoreState) -> Result<ProcessStatus, String> {
+    let _guard = state.engine_lock.lock().await;
+    if let Some(result) = crate::hub_client::engine_down().await {
+        return result;
+    }
+    stop_engine_process_locked(state).await
+}
+
+pub(crate) async fn stop_proxy_keep_settings(state: &CoreState) -> Result<ProcessStatus, String> {
+    let _guard = state.engine_lock.lock().await;
+    if let Some(result) = crate::hub_client::proxy_down().await {
+        return result;
+    }
+    stop_proxy_process_locked(state).await
+}
+
+pub(crate) async fn start_proxy_impl(state: &CoreState) -> Result<ProcessStatus, String> {
+    let _guard = state.engine_lock.lock().await;
+    if let Some(result) = crate::hub_client::proxy_up().await {
+        return result.and_then(|status| {
+            set_proxy_enabled(state, true)?;
+            Ok(status)
+        });
+    }
+    start_proxy_process_locked(state).await.and_then(|status| {
+        set_proxy_enabled(state, true)?;
+        Ok(status)
+    })
+}
+
+pub(crate) async fn stop_proxy_impl(state: &CoreState) -> Result<ProcessStatus, String> {
+    let _guard = state.engine_lock.lock().await;
+    if let Some(result) = crate::hub_client::proxy_down().await {
+        return result.and_then(|status| {
+            set_proxy_enabled(state, false)?;
+            Ok(status)
+        });
+    }
+    stop_proxy_process_locked(state).await.and_then(|status| {
+        set_proxy_enabled(state, false)?;
+        Ok(status)
+    })
 }
 
 pub(crate) async fn tgws_restart_impl(state: &CoreState) -> Result<(), String> {
     // start_proxy_impl stops our own proxy, verifies the port is free and
     // marks tgws_enabled — everything a restart needs
     start_proxy_impl(state).await.map(|_| ())
+}
+
+/// Stop both children without touching `enabled`/`tgws_enabled`: the app is
+/// about to exit or restart, and the next launch must start them again.
+pub(crate) async fn stop_children(state: &CoreState) {
+    let _guard = state.engine_lock.lock().await;
+    if let Some(result) = crate::hub_client::stop_all().await {
+        if let Err(e) = result {
+            app_log(state, &format!("hubd stop_all failed: {e}"));
+        }
+        return;
+    }
+    stop_all_processes_locked(state).await;
+}
+
+pub(crate) async fn stop_everything(state: &CoreState) {
+    stop_children(state).await;
+    let mut settings = settings_of(state);
+    settings.enabled = false;
+    settings.tgws_enabled = false;
+    let _ = persist_settings(state, &settings);
+    crate::whatsapp_media::stop(state);
 }

@@ -1,6 +1,6 @@
 # Manka для Windows — архитектура и состояние
 
-Актуализировано 05.12.2026 под версию 0.7.1.
+Актуализировано 13.12.2026 под версию 0.8.0.
 
 ## 1. Что реализовано
 
@@ -592,3 +592,47 @@ was the un-desynced TCP control socket, not the UDP voice profile alone.
 - **Telegram CF source.** `lists.rs` uses the same
   `Flowseal/tg-ws-proxy/.github/cfproxy-domains.txt` as the Rust fork's
   `src/default_domains.rs`; the comment there is the guard against future drift.
+
+## 19. MankaHubd service (0.8.0)
+
+The engine and the Telegram proxy can now belong to a `LocalSystem` service instead
+of the user's GUI process. The GUI keeps working the old way on portable copies and
+older installs; the service is installed by the NSIS installer and starts at boot.
+
+- **One executable, two modes.** `manka.exe --hubd` branches in `main()` before Tauri
+  initialises, so the service never creates a WebView2 window or the single-instance
+  mutex. `StartServiceCtrlDispatcherW` reports `SERVICE_WIN32_OWN_PROCESS`; stop and
+  shutdown controls set a flag, the accept loop notices it within a second and the
+  child processes are terminated before the service reports `STOPPED`.
+- **IPC.** `\\.\pipe\manka-hubd`, one newline-delimited JSON request per connection:
+  `ping`, `status`, `start_engine`, `stop_engine`, `start_proxy`, `stop_proxy`,
+  `stop_all`. The pipe DACL is `SYSTEM + Administrators + INTERACTIVE` (no `AN`
+  network logon), so the pipe is not reachable over SMB. The server recreates the
+  next pipe instance before handling the current client, so status polling never
+  waits behind a slow start.
+- **Settings ownership.** The GUI remains the only writer of `settings.json`. The
+  service reloads the file before every mutating command and never saves it.
+  `stop_engine`/`stop_proxy`/`stop_all` set in-memory hold flags; the service
+  supervisor honours them so a user stop is not undone. Start commands clear the
+  flag. The direct-launch GUI keeps the old semantics.
+- **Supervision.** After a 3 s boot delay the service starts the engine/proxy from
+  saved settings. Every 20 s it checks the real child handles and restarts a dead
+  child with 60 s → 1800 s backoff. This is what keeps the bypass alive when the
+  GUI is closed; the GUI supervisor still runs while the GUI is open and both check
+  the same child, so no second winws is spawned.
+- **Fallback and status.** `hub_client` asks the SCM whether the service exists and
+  compares the service `ImagePath` with the current executable, so a portable copy or
+  a second install falls back instead of commanding the wrong `data` directory. If
+  the service is installed but stopped, an elevated GUI starts it; a non-elevated
+  GUI reports the service state instead of starting a second engine. Status reads
+  come from the service whenever it answers, so tray/UI see the real PIDs and
+  `detect_orphans` does not treat the service-owned engine as an orphan.
+- **Installer.** `src-tauri/nsis/hooks.nsh` creates `data/hubd.update`, stops and
+  deletes the old service in `PREINSTALL` (the binary is locked otherwise), creates
+  it with `start= auto` and SCM recovery in `POSTINSTALL`, and removes it in
+  `PREUNINSTALL`. While the marker exists a service start exits immediately, so a
+  GUI that reconnects during the upgrade cannot re-lock `manka.exe`; the marker
+  expires after 15 minutes. All SCM calls go through `nsExec` (no console window).
+- **Not in this stage.** The PAC and WhatsApp/Instagram probe remain in the GUI:
+  WinINET/Chrome settings are per-user. Per-app WARP/sing-box and split hostlists
+  are separate releases.

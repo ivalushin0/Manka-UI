@@ -71,9 +71,7 @@ pub(crate) async fn relaunch_elevated_impl(state: &CoreState) -> Result<(), Stri
     // Stop our children first: the process used to exit immediately, leaving
     // an orphaned winws intercepting traffic with no manager around. Settings
     // stay untouched, so the elevated instance starts the engine again.
-    let engine_log = state.paths.logs().join("engine.log");
-    let proxy_log = state.paths.logs().join("tgws.log");
-    state.processes.stop_all(&engine_log, &proxy_log).await;
+    crate::engine::stop_children(state).await;
     // Launch the elevated copy natively via ShellExecuteW("runas") instead of
     // hidden PowerShell (which triggers behavioral antivirus heuristics). The
     // `--relaunch-wait` flag makes the new instance wait briefly for us to
@@ -350,9 +348,14 @@ pub(crate) fn apply_autostart(state: &CoreState, enabled: bool) -> Result<(), St
 /// Kill winws/tg-ws-proxy processes left over from a previous run (crashes,
 /// exits without cleanup). Requires elevation: the orphans are elevated too.
 #[tauri::command]
-pub fn kill_orphans(state: State<'_, CoreState>) -> Result<usize, String> {
+pub async fn kill_orphans(state: State<'_, CoreState>) -> Result<usize, String> {
     if !manka_core::util::is_elevated() {
         return Err("Нужны права администратора, чтобы завершить процессы".into());
+    }
+    if crate::hub_client::is_active().await {
+        return Err(
+            "Движок управляется службой MankaHubd: остановите обход на главном экране".into(),
+        );
     }
     let killed = manka_core::util::kill_stale_components(&state.paths.components());
     app_log(&state, &format!("killed {killed} orphan process(es)"));
@@ -464,7 +467,7 @@ pub async fn scan_environment(
 ) -> Result<manka_core::conflicts::ScanResult, String> {
     let paths = state.paths.clone();
     let settings = settings_of(&state);
-    let engine_running = state.processes.engine_running().await;
+    let engine_running = crate::engine::engine_running(&state).await;
     tokio::task::spawn_blocking(move || {
         manka_core::conflicts::scan(&paths, &settings, engine_running)
     })
@@ -546,7 +549,7 @@ pub async fn lists_update_now(
     // list scope so newly downloaded domains apply right away.
     if s.enabled
         && s.bypass_scope != "all"
-        && state.processes.engine_running().await
+        && crate::engine::engine_running(&state).await
         && manka_core::util::is_elevated()
     {
         let _ = crate::engine::bring_engine_up(&state).await;

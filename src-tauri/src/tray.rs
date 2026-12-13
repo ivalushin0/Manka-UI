@@ -35,14 +35,7 @@ fn tray_image(healthy: bool) -> tauri::Result<Image<'static>> {
 
 async fn tray_snapshot(state: &CoreState) -> TraySnapshot {
     let settings = settings_of(state);
-    let engine = state
-        .processes
-        .engine_status(&state.paths.logs().join("engine.log"))
-        .await;
-    let proxy = state
-        .processes
-        .proxy_status(&state.paths.logs().join("tgws.log"))
-        .await;
+    let (engine, proxy) = crate::engine::statuses(state).await;
 
     let healthy = settings.enabled && engine.running && (!settings.tgws_enabled || proxy.running);
     let reason = if !settings.enabled {

@@ -1,6 +1,8 @@
 mod background;
 mod commands;
 mod engine;
+mod hub_client;
+mod hubd;
 mod network_watch;
 mod state;
 mod tray;
@@ -16,6 +18,7 @@ use manka_core::runner::ProcessManager;
 use manka_core::settings::Settings;
 use tauri::{Emitter, Manager};
 
+pub use hubd::run as run_hubd;
 pub use state::CoreState;
 
 use crate::background::spawn_background_tasks;
@@ -116,9 +119,15 @@ pub fn run() {
         .setup(|app| {
             // Only the primary instance reaches setup; a second launch just
             // focuses the running window. Cleaning stale components here keeps
-            // a second launch from killing the live engine.
-            if manka_core::util::is_elevated() {
-                let state = app.state::<CoreState>();
+            // a second launch from killing the live engine. With MankaHubd the
+            // engine belongs to the service, so the cleanup would kill healthy
+            // children — skip it while the pipe answers.
+            let cleanup = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let state = cleanup.state::<CoreState>();
+                if !manka_core::util::is_elevated() || crate::hub_client::is_active().await {
+                    return;
+                }
                 let killed = manka_core::util::kill_stale_components(&state.paths.components());
                 if killed > 0 {
                     app_log(
@@ -126,7 +135,7 @@ pub fn run() {
                         &format!("cleaned up {killed} stale component process(es)"),
                     );
                 }
-            }
+            });
             build_tray(app)?;
             create_tray_panel(app)?;
             // A fresh install must greet the user with the setup wizard, not

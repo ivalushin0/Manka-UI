@@ -357,29 +357,44 @@ impl Settings {
     /// up next to the original and reported in the app log instead of being
     /// silently discarded.
     pub fn load(paths: &Paths) -> Self {
+        Self::load_inner(paths, true)
+    }
+
+    /// Read settings without writing the file.
+    ///
+    /// The LocalSystem service uses this: the GUI stays the only writer of
+    /// `settings.json`, so a schema migration started by two processes cannot
+    /// race a normal GUI save.
+    pub fn load_read_only(paths: &Paths) -> Self {
+        Self::load_inner(paths, false)
+    }
+
+    fn load_inner(paths: &Paths, persist_migration: bool) -> Self {
         let file = paths.settings_file();
         if file.exists() {
             match std::fs::read_to_string(&file) {
                 Ok(text) => match serde_json::from_str::<Settings>(&text) {
                     Ok(mut settings) => {
-                        if settings.migrate() {
+                        if settings.migrate() && persist_migration {
                             let _ = settings.save(paths);
                         }
                         return settings;
                     }
                     Err(e) => {
-                        let backup = file.with_extension(format!(
-                            "corrupt-{}.json",
-                            chrono::Local::now().format("%Y%m%d-%H%M%S")
-                        ));
-                        let _ = std::fs::copy(&file, &backup);
-                        crate::util::append_log(
-                            &paths.logs().join("app.log"),
-                            &format!(
-                                "settings.json повреждён ({e}); копия сохранена в {}",
-                                backup.display()
-                            ),
-                        );
+                        if persist_migration {
+                            let backup = file.with_extension(format!(
+                                "corrupt-{}.json",
+                                chrono::Local::now().format("%Y%m%d-%H%M%S")
+                            ));
+                            let _ = std::fs::copy(&file, &backup);
+                            crate::util::append_log(
+                                &paths.logs().join("app.log"),
+                                &format!(
+                                    "settings.json повреждён ({e}); копия сохранена в {}",
+                                    backup.display()
+                                ),
+                            );
+                        }
                     }
                 },
                 Err(e) => {
