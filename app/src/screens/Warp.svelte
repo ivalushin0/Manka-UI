@@ -9,6 +9,12 @@
   const installed = $derived(warp?.installed ?? false);
   const status = $derived(store.warp);
   const connected = $derived(status?.connected ?? false);
+  const settings = $derived(store.settings);
+  const includeMode = $derived(status?.split_mode === "include");
+  const splitEnabled = $derived(settings?.warp_split_enabled ?? false);
+  let services = $state<string[]>([]);
+  let customHosts = $state("");
+  let splitLoaded = $state(false);
   const stateText = $derived(
     store.warpBusy
       ? connected
@@ -26,6 +32,25 @@
   onMount(() => {
     if (installed && !store.warp) void store.refreshWarp();
   });
+
+  $effect(() => {
+    if (splitLoaded || !settings) return;
+    services = [...(settings.warp_split_services ?? [])];
+    customHosts = (settings.warp_split_custom_hosts ?? []).join(", ");
+    splitLoaded = true;
+  });
+
+  function toggleService(id: string) {
+    services = services.includes(id) ? services.filter((s) => s !== id) : [...services, id];
+  }
+
+  function applySplit() {
+    const hosts = customHosts
+      .split(/[\s,;]+/)
+      .map((h) => h.trim())
+      .filter(Boolean);
+    void store.applyWarpSplit(services, hosts);
+  }
 
   async function openSite() {
     try {
@@ -124,6 +149,100 @@
       </div>
     {/if}
   </section>
+
+  {#if installed}
+    <section class="card split-card">
+      <div class="warp-head">
+        <span class="warp-icon" class:on={splitEnabled}><Icon name="globe" size={24} /></span>
+        <div class="grow">
+          <div class="row" style="gap:8px">
+            <span class="name">{t("warp.splitTitle")}</span>
+            <span class="badge" class:ok={includeMode} class:muted={!includeMode}>
+              {includeMode ? t("warp.splitInclude") : t("warp.splitExclude")}
+            </span>
+          </div>
+          <div class="small muted" style="margin-top:4px;line-height:1.55">{t("warp.splitDesc")}</div>
+        </div>
+      </div>
+
+      {#if !includeMode}
+        <div class="warp-note warn">
+          <Icon name="info" size={16} />
+          <span class="small">{t("warp.splitNoMode")}<br />{t("warp.splitModeHint")}</span>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn" onclick={() => store.openWarpApp()}>
+            <Icon name="external" size={14} /> {t("warp.splitOpen")}
+          </button>
+        </div>
+      {:else}
+        <div class="split-options">
+          <label class="split-check">
+            <input
+              type="checkbox"
+              checked={services.includes("x")}
+              onchange={() => toggleService("x")}
+            />
+            <span>{t("warp.splitX")}</span>
+          </label>
+          <label class="split-check">
+            <input
+              type="checkbox"
+              checked={services.includes("discord_voice")}
+              onchange={() => toggleService("discord_voice")}
+            />
+            <span>{t("warp.splitDiscord")}</span>
+          </label>
+        </div>
+
+        <label class="field split-custom">
+          {t("warp.splitCustom")}
+          <input bind:value={customHosts} placeholder="example.com, site.org" />
+        </label>
+
+        <div class="warp-actions">
+          <button class="btn primary" disabled={store.warpBusy} onclick={applySplit}>
+            <Icon name="check" size={15} /> {t("warp.splitApply")}
+          </button>
+          {#if splitEnabled}
+            <button
+              class="btn ghost"
+              disabled={store.warpBusy}
+              onclick={() => store.disableWarpSplit()}
+            >
+              <Icon name="stop" size={15} /> {t("warp.splitDisable")}
+            </button>
+          {/if}
+        </div>
+
+        {#if splitEnabled}
+          <div class="warp-state" style="margin-top:12px">
+            <span class="dot ok"></span>
+            <span>
+              {t("warp.splitActive", {
+                hosts: status?.split_hosts.length ?? 0,
+                ips: status?.split_ips.length ?? 0,
+              })}
+            </span>
+          </div>
+        {/if}
+
+        {#if status?.split_errors?.length}
+          <div class="warp-note warn">
+            <Icon name="info" size={16} />
+            <span class="small">
+              {t("warp.splitErrors", { errors: status.split_errors.join("; ") })}
+            </span>
+          </div>
+        {/if}
+
+        <div class="warp-note">
+          <Icon name="info" size={16} />
+          <span class="small">{t("warp.splitConnectHint")}</span>
+        </div>
+      {/if}
+    </section>
+  {/if}
 </div>
 
 <style>
@@ -187,5 +306,34 @@
     border-radius: 13px;
     background: var(--inset-bg);
     color: var(--muted);
+  }
+
+  .warp-note.warn {
+    color: var(--warn-ink);
+  }
+
+  .split-card {
+    margin-top: 14px;
+  }
+
+  .split-options {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    margin-top: 16px;
+  }
+
+  .split-check {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 14px;
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .split-custom {
+    margin-top: 16px;
+    max-width: 460px;
   }
 </style>

@@ -412,6 +412,28 @@ pub async fn full_uninstall(
     // 3. system proxy (WhatsApp PAC) — only if it is ours
     crate::whatsapp_media::revert_system_pac(&state);
 
+    // 3b. WARP split routes are a system-wide side effect too. Remove only the
+    // entries Manka added to the include list; the user's own entries stay.
+    let warp_settings = settings_of(&state);
+    if !warp_settings.warp_split_managed_hosts.is_empty()
+        || !warp_settings.warp_split_managed_ips.is_empty()
+    {
+        let sync = manka_core::warp_split::disable(
+            &warp_settings.warp_split_managed_hosts,
+            &warp_settings.warp_split_managed_ips,
+        )
+        .await;
+        app_log(
+            &state,
+            &format!(
+                "warp split cleanup: removed {} host(s), {} ip(s), {} error(s)",
+                sync.removed_hosts.len(),
+                sync.removed_ips.len(),
+                sync.errors.len()
+            ),
+        );
+    }
+
     // 4. WinDivert driver: winws registers it on demand; stop and delete the
     // service entries so no kernel driver remains after uninstall (native SCM)
     if manka_core::util::is_elevated() {

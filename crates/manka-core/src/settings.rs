@@ -181,6 +181,24 @@ pub struct Settings {
     pub tgws_dc_ips: String,
     pub tgws_extra: String,
 
+    // ---- WARP split tunnel (selected sites/apps through WARP)
+    /// Include-mode split: only these services/custom hosts go through WARP.
+    #[serde(default)]
+    pub warp_split_enabled: bool,
+    #[serde(default)]
+    pub warp_split_services: Vec<String>,
+    #[serde(default)]
+    pub warp_split_custom_hosts: Vec<String>,
+    /// Entries Manka added to the WARP lists. Kept so disabling the feature
+    /// removes only our entries and never the user's own split-tunnel rules.
+    #[serde(default)]
+    pub warp_split_managed_hosts: Vec<String>,
+    #[serde(default)]
+    pub warp_split_managed_ips: Vec<String>,
+    /// Recent Discord media servers; the client uses a different IP per call.
+    #[serde(default)]
+    pub warp_split_voice_ips: Vec<String>,
+
     // ---- diagnostics / autoselect
     pub targets: Vec<String>,
     pub custom_targets: String,
@@ -290,6 +308,13 @@ impl Default for Settings {
             tgws_cloudflare: true,
             tgws_dc_ips: String::new(),
             tgws_extra: String::new(),
+
+            warp_split_enabled: false,
+            warp_split_services: Vec::new(),
+            warp_split_custom_hosts: Vec::new(),
+            warp_split_managed_hosts: Vec::new(),
+            warp_split_managed_ips: Vec::new(),
+            warp_split_voice_ips: Vec::new(),
 
             targets: default_targets(),
             custom_targets: String::new(),

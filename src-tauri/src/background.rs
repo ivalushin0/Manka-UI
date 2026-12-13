@@ -113,6 +113,7 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
         let mut proxy_failures = 0u32;
         let mut proxy_retry_at = 0i64;
         let mut last_net_check = 0i64;
+        let mut warp_split_error = String::new();
 
         loop {
             let state = app.state::<CoreState>();
@@ -135,6 +136,11 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             }
             let mut settings = settings_of(&state);
             let now = manka_core::util::now_ms();
+
+            // WARP split tunnel: the Discord media IP changes per call, and the
+            // user can switch WARP back to exclude mode in its own GUI. Repair
+            // our include list and disable the feature if the mode is wrong.
+            maintain_warp_split(&state, &mut warp_split_error).await;
 
             // ---- network identity (every 5 minutes): strategies are not
             // portable between ISPs, so a switch must load that network's
@@ -626,6 +632,137 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             let _ = app.emit("status-changed", ());
         }
     });
+}
+
+/// Keep WARP split tunnel in sync with the selected services.
+///
+/// WARP owns the TUN and the routes; Manka only maintains the include lists.
+/// The Discord voice IP changes from call to call, and the user may switch WARP
+/// back to exclude mode in its own app, so this runs on the regular 60 s tick.
+async fn maintain_warp_split(state: &CoreState, last_error: &mut String) {
+    let mut settings = settings_of(state);
+    if !settings.warp_split_enabled {
+        last_error.clear();
+        return;
+    }
+    if manka_core::detect::warp_cli().is_none() {
+        settings.warp_split_enabled = false;
+        let _ = persist_settings(state, &settings);
+        app_log(
+            state,
+            "warp split: client is gone, feature disabled (managed routes left as-is)",
+        );
+        last_error.clear();
+        return;
+    }
+
+    let current = match manka_core::warp::split_config().await {
+        Ok(current) => current,
+        Err(e) => {
+            if *last_error != e {
+                app_log(state, &format!("warp split: {e}"));
+                *last_error = e;
+            }
+            return;
+        }
+    };
+    if current.mode != "include" {
+        let sync = manka_core::warp_split::disable(
+            &settings.warp_split_managed_hosts,
+            &settings.warp_split_managed_ips,
+        )
+        .await;
+        settings.warp_split_enabled = false;
+        settings.warp_split_managed_hosts = sync.managed_hosts.clone();
+        settings.warp_split_managed_ips = sync.managed_ips.clone();
+        settings.warp_split_voice_ips.clear();
+        let _ = persist_settings(state, &settings);
+        app_log(
+            state,
+            &format!(
+                "warp split: WARP is in exclude mode, feature disabled \
+                 ({} route(s) left, {} error(s))",
+                sync.managed_hosts.len() + sync.managed_ips.len(),
+                sync.errors.len()
+            ),
+        );
+        last_error.clear();
+        return;
+    }
+
+    let rtc = manka_core::probe::discord_rtc_endpoint();
+    let desired_hosts = match manka_core::warp_split::desired_hosts(
+        &settings.warp_split_services,
+        &settings.warp_split_custom_hosts,
+        rtc.as_deref(),
+    ) {
+        Ok(hosts) => hosts,
+        Err(e) => {
+            if *last_error != e {
+                app_log(state, &format!("warp split: {e}"));
+                *last_error = e;
+            }
+            return;
+        }
+    };
+    let voice_endpoint = manka_core::probe::discord_voice_endpoint();
+    let voice_ips = if settings
+        .warp_split_services
+        .iter()
+        .any(|service| service == "discord_voice")
+    {
+        manka_core::warp_split::voice_ips(&settings.warp_split_voice_ips, voice_endpoint.as_deref())
+    } else {
+        Vec::new()
+    };
+
+    let sync = manka_core::warp_split::sync(
+        &desired_hosts,
+        &voice_ips,
+        &settings.warp_split_managed_hosts,
+        &settings.warp_split_managed_ips,
+        &current,
+    )
+    .await;
+
+    let changed = sync.managed_hosts != settings.warp_split_managed_hosts
+        || sync.managed_ips != settings.warp_split_managed_ips
+        || voice_ips != settings.warp_split_voice_ips;
+    if changed {
+        settings.warp_split_managed_hosts = sync.managed_hosts.clone();
+        settings.warp_split_managed_ips = sync.managed_ips.clone();
+        settings.warp_split_voice_ips = voice_ips;
+        let _ = persist_settings(state, &settings);
+    }
+    if !sync.added_hosts.is_empty() || !sync.added_ips.is_empty() {
+        app_log(
+            state,
+            &format!(
+                "warp split: added {} host(s), {} ip(s)",
+                sync.added_hosts.len(),
+                sync.added_ips.len()
+            ),
+        );
+    }
+    if !sync.removed_hosts.is_empty() || !sync.removed_ips.is_empty() {
+        app_log(
+            state,
+            &format!(
+                "warp split: removed {} host(s), {} ip(s)",
+                sync.removed_hosts.len(),
+                sync.removed_ips.len()
+            ),
+        );
+    }
+    if sync.errors.is_empty() {
+        last_error.clear();
+    } else {
+        let joined = sync.errors.join("; ");
+        if *last_error != joined {
+            app_log(state, &format!("warp split: {joined}"));
+            *last_error = joined;
+        }
+    }
 }
 
 /// Restart the engine when it is enabled but dead. Backoff doubles on every

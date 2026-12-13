@@ -29,6 +29,7 @@ pub mod settings;
 pub mod store;
 pub mod util;
 pub mod warp;
+pub mod warp_split;
 pub mod watchdog;
 
 pub use model::{Engine, Source, Strategy};

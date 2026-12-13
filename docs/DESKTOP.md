@@ -1,6 +1,6 @@
 # Manka для Windows — архитектура и состояние
 
-Актуализировано 13.12.2026 под версию 0.8.0.
+Актуализировано 14.12.2026 под версию 0.9.0.
 
 ## 1. Что реализовано
 
@@ -634,5 +634,36 @@ older installs; the service is installed by the NSIS installer and starts at boo
   GUI that reconnects during the upgrade cannot re-lock `manka.exe`; the marker
   expires after 15 minutes. All SCM calls go through `nsExec` (no console window).
 - **Not in this stage.** The PAC and WhatsApp/Instagram probe remain in the GUI:
-  WinINET/Chrome settings are per-user. Per-app WARP/sing-box and split hostlists
-  are separate releases.
+  WinINET/Chrome settings are per-user. Per-app sing-box and split hostlists are
+  separate releases.
+
+## 20. WARP split tunnel (0.9.0)
+
+WARP used to be all-or-nothing: connecting it routed the whole machine through
+Cloudflare. The WARP screen now manages the client's **include** list, so only the
+selected sites and apps use the tunnel while everything else stays direct and keeps
+Zapret's desync.
+
+- **Include mode is a one-time manual choice.** `warp-cli` exposes
+  `tunnel host add/remove` and `tunnel ip add/remove` but no command to switch
+  `split_tunnel_mode`. In exclude mode adding an entry would route it *around* WARP,
+  so `warp_split::sync` refuses to run and the UI shows the exact steps (Cloudflare
+  WARP → Settings → Split Tunnel) plus a button that launches the official app.
+- **Service presets.** `x` adds the X/Twitter roots and CDN names; `discord_voice`
+  adds `discord.media` and the exact `c-arnNN.discord.media` RTC host from the client
+  log. Discord's UDP media server is an IP, not a domain, so it goes into the IP
+  list: `probe::discord_voice_endpoint` supplies it and the background loop keeps
+  the last few calls' addresses.
+- **Ownership.** Only entries Manka added are stored in
+  `warp_split_managed_hosts/ips` and may be removed. A host the user already had is
+  never recorded as managed, so disabling the feature cannot delete manual rules.
+  Disabling, uninstall, and detecting a switch back to exclude mode all remove the
+  managed entries.
+- **Background repair.** The 60 s loop in `background.rs` re-reads the WARP settings,
+  updates the voice IP when Discord logs a new media server, re-adds entries the
+  client dropped, and disables the feature when the mode is no longer include. Every
+  `warp-cli` call goes through `hidden_tokio_command` (no console windows).
+- **Scope.** This is WARP's own TUN, not a WinDivert per-process redirector and not
+  sing-box. It covers destination-based routing (hostnames and IPs), including
+  Discord voice UDP. Apps that cannot be identified by destination still need the
+  future TUN/proxy-source stage.

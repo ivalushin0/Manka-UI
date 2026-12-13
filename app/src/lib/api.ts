@@ -54,6 +54,10 @@ export const api = {
   warpConnect: () => invoke<WarpStatus>("warp_connect"),
   warpDisconnect: () => invoke<WarpStatus>("warp_disconnect"),
   warpSetMode: (mode: string) => invoke<WarpStatus>("warp_set_mode", { mode }),
+  warpOpenApp: () => invoke("warp_open_app"),
+  warpSplitApply: (services: string[], customHosts: string[]) =>
+    invoke<WarpStatus>("warp_split_apply", { services, customHosts }),
+  warpSplitDisable: () => invoke<WarpStatus>("warp_split_disable"),
   ipsetGet: () => invoke<string>("ipset_get"),
   ipsetSave: (text: string) => invoke<number>("ipset_save", { text }),
   ipsetBuild: (kind: string) => invoke<string>("ipset_build", { kind }),

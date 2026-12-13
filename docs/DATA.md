@@ -41,6 +41,15 @@
   "tgws_dc_ips": "2:149.154.167.220, 4:149.154.167.220",
   "tgws_extra": "",
 
+  // WARP include-mode split (0.9.0). managed_* is owned by Manka and removed
+  // when the feature is disabled; user-added WARP rules are never stored here.
+  "warp_split_enabled": false,
+  "warp_split_services": ["x", "discord_voice"],
+  "warp_split_custom_hosts": ["example.com"],
+  "warp_split_managed_hosts": ["x.com", "discord.media"], // entries Manka may remove
+  "warp_split_managed_ips": ["104.29.136.184"],
+  "warp_split_voice_ips": ["104.29.136.184"],
+
   "targets": ["youtube", "discord", "general", "instagram", "facebook", "tiktok", "cdn"],
   "custom_targets": "example.com",
   "custom_services": [

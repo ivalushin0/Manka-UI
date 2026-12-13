@@ -15,6 +15,21 @@ pub struct WarpStatus {
     pub proxy_port: Option<u16>,
     pub version: Option<String>,
     pub detail: Option<String>,
+    /// `include` means only the listed hosts/IPs go through WARP. Manka cannot
+    /// switch this through warp-cli; the user sets it once in the WARP app.
+    pub split_mode: String,
+    pub split_hosts: Vec<String>,
+    pub split_ips: Vec<String>,
+    /// Per-sync problems (a host was rejected by WARP, the daemon was down).
+    pub split_errors: Vec<String>,
+}
+
+/// The split-tunnel configuration as read from `warp-cli --json settings`.
+#[derive(Clone, Debug, Default)]
+pub struct WarpSplitConfig {
+    pub mode: String,
+    pub hosts: Vec<String>,
+    pub ips: Vec<String>,
 }
 
 fn cli() -> Option<std::path::PathBuf> {
@@ -49,6 +64,115 @@ async fn run(args: &[&str], timeout_sec: u64) -> Result<String, String> {
 
 fn parse_json(text: &str) -> Option<serde_json::Value> {
     serde_json::from_str(text).ok()
+}
+
+/// `warp-cli --json settings` returns arrays of plain strings or objects with
+/// a `value` field, depending on the client version. Normalise both.
+fn parse_value_list(value: Option<&serde_json::Value>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let Some(items) = value.and_then(|v| v.as_array()) else {
+        return out;
+    };
+    for item in items {
+        let raw = item.as_str().map(str::to_string).or_else(|| {
+            item.get("value")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        });
+        let Some(raw) = raw else { continue };
+        let raw = raw.trim().trim_end_matches('.').to_ascii_lowercase();
+        if !raw.is_empty() && !out.contains(&raw) {
+            out.push(raw);
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The split-tunnel lists currently configured in the WARP client.
+pub async fn split_config() -> Result<WarpSplitConfig, String> {
+    let text = run(&["--json", "settings"], 10).await?;
+    let value = parse_json(&text).ok_or("warp-cli settings: ответ не JSON")?;
+    let settings = value
+        .get("settings")
+        .ok_or("warp-cli settings: нет объекта settings")?;
+    Ok(WarpSplitConfig {
+        mode: settings
+            .get("split_tunnel_mode")
+            .and_then(|v| v.as_str())
+            .unwrap_or("exclude")
+            .to_ascii_lowercase(),
+        hosts: parse_value_list(settings.get("split_tunnel_hosts")),
+        ips: parse_value_list(settings.get("split_tunnel_ips")),
+    })
+}
+
+/// A public DNS name accepted by `warp-cli tunnel host add`. Rejects spaces,
+/// wildcards and raw IPs (those belong to the IP list) so the value cannot be
+/// confused with another CLI argument.
+pub fn valid_host(value: &str) -> bool {
+    let host = value.trim().trim_end_matches('.');
+    if host.is_empty() || host.len() > 253 || !host.contains('.') {
+        return false;
+    }
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return false;
+    }
+    host.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && label
+                .chars()
+                .next()
+                .map(|c| c.is_ascii_alphanumeric())
+                .unwrap_or(false)
+            && label
+                .chars()
+                .last()
+                .map(|c| c.is_ascii_alphanumeric())
+                .unwrap_or(false)
+            && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
+}
+
+pub fn valid_ip(value: &str) -> bool {
+    value.trim().parse::<std::net::IpAddr>().is_ok()
+}
+
+pub fn normalize_host(value: &str) -> Result<String, String> {
+    let host = value.trim().trim_end_matches('.').to_ascii_lowercase();
+    if !valid_host(&host) {
+        return Err(format!("Некорректный домен: {value}"));
+    }
+    Ok(host)
+}
+
+pub async fn tunnel_host_add(host: &str) -> Result<(), String> {
+    let host = normalize_host(host)?;
+    run(&["tunnel", "host", "add", &host], 20).await.map(|_| ())
+}
+
+pub async fn tunnel_host_remove(host: &str) -> Result<(), String> {
+    let host = normalize_host(host)?;
+    run(&["tunnel", "host", "remove", &host], 20)
+        .await
+        .map(|_| ())
+}
+
+pub async fn tunnel_ip_add(ip: &str) -> Result<(), String> {
+    let ip = ip.trim();
+    if !valid_ip(ip) {
+        return Err(format!("Некорректный IP: {ip}"));
+    }
+    run(&["tunnel", "ip", "add", ip], 20).await.map(|_| ())
+}
+
+pub async fn tunnel_ip_remove(ip: &str) -> Result<(), String> {
+    let ip = ip.trim();
+    if !valid_ip(ip) {
+        return Err(format!("Некорректный IP: {ip}"));
+    }
+    run(&["tunnel", "ip", "remove", ip], 20).await.map(|_| ())
 }
 
 pub async fn status() -> WarpStatus {
@@ -92,6 +216,13 @@ pub async fn status() -> WarpStatus {
             if let Some(mode) = settings.get("operation_mode").and_then(|v| v.as_str()) {
                 out.mode = mode.to_string();
             }
+            out.split_mode = settings
+                .get("split_tunnel_mode")
+                .and_then(|v| v.as_str())
+                .unwrap_or("exclude")
+                .to_ascii_lowercase();
+            out.split_hosts = parse_value_list(settings.get("split_tunnel_hosts"));
+            out.split_ips = parse_value_list(settings.get("split_tunnel_ips"));
             out.proxy_port = settings
                 .get("proxy_port")
                 .and_then(|v| v.as_u64())
@@ -177,5 +308,45 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let err = rt.block_on(set_mode("rm -rf")).unwrap_err();
         assert!(err.contains("Неизвестный режим"));
+    }
+
+    #[test]
+    fn parses_split_lists_from_both_client_formats() {
+        let value = serde_json::json!({
+            "settings": {
+                "split_tunnel_mode": "include",
+                "split_tunnel_hosts": [
+                    "Example.COM.",
+                    {"value": "x.com", "description": "CLI include"},
+                    {"value": "x.com"}
+                ],
+                "split_tunnel_ips": ["1.1.1.1", {"value": "8.8.8.8"}]
+            }
+        });
+        let settings = value.get("settings").unwrap();
+        assert_eq!(
+            parse_value_list(settings.get("split_tunnel_hosts")),
+            vec!["example.com".to_string(), "x.com".to_string()]
+        );
+        assert_eq!(
+            parse_value_list(settings.get("split_tunnel_ips")),
+            vec!["1.1.1.1".to_string(), "8.8.8.8".to_string()]
+        );
+    }
+
+    #[test]
+    fn validates_split_entries_before_passing_them_to_the_cli() {
+        assert!(valid_host("discord.media"));
+        assert!(valid_host("c-arn09-1c619aff.discord.media"));
+        assert!(!valid_host("1.1.1.1"));
+        assert!(!valid_host("-bad.example"));
+        assert!(!valid_host("bad..example"));
+        assert!(!valid_host("*.example.com"));
+        assert!(!valid_host("host name.example"));
+        assert_eq!(normalize_host("Example.COM.").unwrap(), "example.com");
+        assert!(valid_ip("104.29.136.184"));
+        assert!(valid_ip("2606:4700:110::1"));
+        assert!(!valid_ip("104.29.136.184:19341"));
+        assert!(!valid_ip("not-an-ip"));
     }
 }

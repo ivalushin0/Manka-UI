@@ -94,6 +94,12 @@ export interface Settings {
   tgws_cloudflare: boolean;
   tgws_dc_ips: string;
   tgws_extra: string;
+  warp_split_enabled: boolean;
+  warp_split_services: string[];
+  warp_split_custom_hosts: string[];
+  warp_split_managed_hosts: string[];
+  warp_split_managed_ips: string[];
+  warp_split_voice_ips: string[];
   targets: string[];
   custom_targets: string;
   custom_services: CustomService[];
@@ -451,6 +457,10 @@ export interface WarpStatus {
   proxy_port?: number | null;
   version?: string | null;
   detail?: string | null;
+  split_mode: string;
+  split_hosts: string[];
+  split_ips: string[];
+  split_errors: string[];
 }
 
 export interface LogInfo {

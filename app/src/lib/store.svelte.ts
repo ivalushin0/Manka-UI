@@ -343,6 +343,44 @@ class Store {
     }
   }
 
+  async applyWarpSplit(services: string[], customHosts: string[]) {
+    if (this.warpBusy) return;
+    this.warpBusy = true;
+    try {
+      this.warp = await api.warpSplitApply(services, customHosts);
+      this.notify(t("warp.splitApplied"));
+      await this.refresh();
+    } catch (e) {
+      this.fail(e);
+      await this.refreshWarp();
+    } finally {
+      this.warpBusy = false;
+    }
+  }
+
+  async disableWarpSplit() {
+    if (this.warpBusy) return;
+    this.warpBusy = true;
+    try {
+      this.warp = await api.warpSplitDisable();
+      this.notify(t("warp.splitDisabled"));
+      await this.refresh();
+    } catch (e) {
+      this.fail(e);
+      await this.refreshWarp();
+    } finally {
+      this.warpBusy = false;
+    }
+  }
+
+  async openWarpApp() {
+    try {
+      await api.warpOpenApp();
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
   async saveSettings(patch: Partial<Settings>) {
     const s = this.settings;
     if (!s) return;
