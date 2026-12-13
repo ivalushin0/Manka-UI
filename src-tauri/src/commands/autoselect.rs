@@ -180,19 +180,11 @@ pub struct CompositeSelection {
     pub services: Vec<CompositeService>,
 }
 
-/// Apply the global autoselection result as one strategy: the common winner
-/// for everything plus a narrow TLS profile for every service that needs a
-/// different one. This is the one-click path the user expects after a single
-/// autoselect run.
-#[tauri::command]
-pub async fn auto_apply_composite(
-    app: tauri::AppHandle,
-    state: State<'_, CoreState>,
+pub(crate) async fn apply_composite_impl(
+    app: &tauri::AppHandle,
+    state: &CoreState,
     selection: CompositeSelection,
 ) -> Result<Strategy, String> {
-    if !manka_core::util::is_elevated() {
-        return Err("Для применения стратегии нужны права администратора".into());
-    }
     if !template_allowed(&state.paths, Engine::Zapret2, &selection.base_template) {
         return Err("Шаблон общей стратегии не найден в каталоге".into());
     }
@@ -216,13 +208,14 @@ pub async fn auto_apply_composite(
         return Err("Автоподбор не выбрал отдельных сервисов".into());
     }
 
-    let settings = settings_of(&state);
+    let settings = settings_of(state);
     let mut current = Strategy::new(
         "composite-base",
         Engine::Zapret2,
         base.name.clone(),
         base.template.clone(),
     );
+    current.kit_id = base.kit_id.clone();
     current.variables = base.variables.clone();
     current.options = base.options.clone();
     current.flags = base.flags.clone();
@@ -260,6 +253,7 @@ pub async fn auto_apply_composite(
         current.template,
     );
     strategy.source = manka_core::model::Source::User;
+    strategy.kit_id = base.kit_id.clone();
     strategy.score = Some(selection.base_percent.min(100));
     strategy.created_at = manka_core::util::now_ms();
     strategy.variables = base.variables.clone();
@@ -272,7 +266,7 @@ pub async fn auto_apply_composite(
     );
     repository::save_user(&state.paths, strategy.clone())?;
 
-    let mut settings = settings_of(&state);
+    let mut settings = settings_of(state);
     settings.set_active(Engine::Zapret2, &strategy.id);
     settings.engine = Engine::Zapret2;
     settings.enabled = true;
@@ -311,11 +305,27 @@ pub async fn auto_apply_composite(
             },
         );
     }
-    persist_settings(&state, &settings)?;
-    bring_engine_up(&state).await?;
-    refresh_tray(&app).await;
+    persist_settings(state, &settings)?;
+    bring_engine_up(state).await?;
+    refresh_tray(app).await;
     let _ = app.emit("strategies-changed", ());
     Ok(strategy)
+}
+
+/// Apply the global autoselection result as one strategy: the common winner
+/// for everything plus a narrow TLS profile for every service that needs a
+/// different one. This is the one-click path the user expects after a single
+/// autoselect run.
+#[tauri::command]
+pub async fn auto_apply_composite(
+    app: tauri::AppHandle,
+    state: State<'_, CoreState>,
+    selection: CompositeSelection,
+) -> Result<Strategy, String> {
+    if !manka_core::util::is_elevated() {
+        return Err("Для применения стратегии нужны права администратора".into());
+    }
+    apply_composite_impl(&app, &state, selection).await
 }
 
 #[tauri::command]

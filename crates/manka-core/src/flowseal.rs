@@ -27,25 +27,29 @@ fn fs_strategy(id: &str, name: &str, template: String) -> Strategy {
     s
 }
 
-/// Shared multi-profile skeleton. `tls`, `quic`, `voice`, `media` and
-/// `youtube` are complete desync argument groups for each profile.
-fn skeleton(tls: &str, quic: &str, voice: &str, media: &str, youtube: &str) -> String {
+/// Shared multi-profile skeleton. `tls`, `quic`, `media` and `youtube` are
+/// complete desync argument groups for each profile. Discord voice UDP
+/// (`19294-19344,50000-50100`) is appended by `args::render` when
+/// `discord_voice` is enabled so it uses the verified `discord-voice.bin`
+/// decoy and `dtls_client_hello` payload.
+fn skeleton(tls: &str, quic: &str, media: &str, youtube: &str) -> String {
+    // Specific `--hostlist-domains` profiles (YouTube, Discord media) come
+    // before the generic TLS/443 profile so winws2 matches them first instead
+    // of letting the catch-all effective-hostlist rule shadow them.
     format!(
         "--wf-tcp-out=80,443,2053,2083,2087,2096,8443 \
---wf-udp-out=443,19294-19344,50000-50100 \
+--wf-udp-out=443 \
 \
 --filter-tcp=80 --filter-l7=http --hostlist-exclude=$EXCLUDE --payload=http_req \
 --lua-desync=fake:blob=fake_default_http:tcp_md5 \
 --new \
---filter-tcp=443 --filter-l7=tls --hostlist-exclude=$EXCLUDE --payload=tls_client_hello {tls} \
---new \
---filter-udp=443 --filter-l7=quic --hostlist-exclude=$EXCLUDE --payload=quic_initial {quic} \
---new \
---filter-udp=19294-19344,50000-50100 --filter-l7=discord,stun --payload=discord_ip_discovery,stun {voice} \
+--filter-tcp=443 --hostlist-domains=youtube.com,googlevideo.com,youtubei.googleapis.com --payload=tls_client_hello {youtube} \
 --new \
 --filter-tcp=2053,2083,2087,2096,8443 --hostlist-domains=discord.media --payload=tls_client_hello {media} \
 --new \
---filter-tcp=443 --hostlist-domains=youtube.com,googlevideo.com,youtubei.googleapis.com --payload=tls_client_hello {youtube}"
+--filter-tcp=443 --filter-l7=tls --hostlist-exclude=$EXCLUDE --payload=tls_client_hello {tls} \
+--new \
+--filter-udp=443 --filter-l7=quic --hostlist-exclude=$EXCLUDE --payload=quic_initial {quic}"
     )
 }
 
@@ -58,7 +62,6 @@ pub fn strategies() -> Vec<Strategy> {
             skeleton(
                 "--lua-desync=multisplit:pos=1:seqovl=681:seqovl_pattern=fake_default_tls:ip_id=zero",
                 "--lua-desync=fake:blob=fake_default_quic:repeats=6",
-                "--lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=6",
                 "--lua-desync=multisplit:pos=1:seqovl=681:seqovl_pattern=fake_default_tls",
                 "--lua-desync=multisplit:pos=1:seqovl=681:seqovl_pattern=fake_default_tls:ip_id=zero",
             ),
@@ -72,7 +75,6 @@ pub fn strategies() -> Vec<Strategy> {
                 "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:repeats=6 \
 --lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:repeats=6",
                 "--lua-desync=fake:blob=fake_default_quic:repeats=6",
-                "--lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=6",
                 "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:repeats=6 \
 --lua-desync=multisplit:pos=1:seqovl=681:seqovl_pattern=fake_default_tls",
                 "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:repeats=6",
@@ -86,7 +88,6 @@ pub fn strategies() -> Vec<Strategy> {
                 "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:repeats=8 \
 --lua-desync=multisplit:pos=1,midsld:seqovl=664:seqovl_pattern=fake_default_tls:optional",
                 "--lua-desync=fake:blob=fake_default_quic:repeats=6",
-                "--lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=6",
                 "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:repeats=8 \
 --lua-desync=multisplit:pos=1:seqovl=664:seqovl_pattern=fake_default_tls:optional",
                 "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:repeats=8 \
@@ -94,14 +95,13 @@ pub fn strategies() -> Vec<Strategy> {
             ),
         ),
         // ALT12: hostfakesplit (Google SNI substitution) for TLS, the same
-        // trick for Discord media; QUIC and voice stay close to ALT11.
+        // trick for Discord media; QUIC stays close to ALT11.
         fs_strategy(
             "flowseal-alt12",
             "Flowseal · ALT12 (hostfakesplit)",
             skeleton(
                 "--lua-desync=hostfakesplit:host=www.google.com:tcp_ts=-1000:tcp_md5:repeats=4",
                 "--lua-desync=fake:blob=fake_default_quic:repeats=6",
-                "--lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=6",
                 "--lua-desync=hostfakesplit:host=www.google.com:tcp_ts=-1000:tcp_md5:repeats=4",
                 "--lua-desync=hostfakesplit:host=www.google.com:tcp_ts=-1000:tcp_md5:repeats=4",
             ),
@@ -116,8 +116,6 @@ pub fn strategies() -> Vec<Strategy> {
 --lua-desync=multidisorder:pos=1,midsld",
                 "--lua-desync=fake:blob=fake_default_quic:repeats=6 \
 --lua-desync=udplen:increment=32:min=1200:max=1300",
-                "--lua-desync=fake:blob=0x00000000:tcp_seq=-10000:tcp_ack=-66000:repeats=5 \
---lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=2",
                 "--lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,dupsid,sni=www.google.com:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=7 \
 --lua-desync=multidisorder:pos=1,midsld",
                 "--lua-desync=fake:blob=0x00000000:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=11 \
@@ -133,7 +131,6 @@ pub fn strategies() -> Vec<Strategy> {
             skeleton(
                 "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:tcp_md5:repeats=6",
                 "--lua-desync=fake:blob=fake_default_quic:repeats=6",
-                "--lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=6",
                 "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:tcp_md5:repeats=6",
                 "--lua-desync=fake:blob=fake_default_tls:tcp_ts=-1000:tcp_md5:repeats=6",
             ),

@@ -63,7 +63,13 @@ async fn installs_and_renders() {
     let paths = Paths::new(dir.path());
     paths.ensure().unwrap();
     manka_core::settings::ensure_exclude_list(&paths).unwrap();
-    let settings = Settings::default();
+    // The smoke environment has no effective-hostlist; list scope would fail
+    // loudly (by design). Render with global scope so the test exercises the
+    // component download/parse path, not list provisioning.
+    let settings = Settings {
+        bypass_scope: "all".into(),
+        ..Default::default()
+    };
 
     // ---- Zapret bundle
     let commit = components::latest_zapret_commit().await.unwrap();

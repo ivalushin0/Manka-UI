@@ -153,6 +153,23 @@ fn service_profiles(
     if !chosen.iter().any(|a| a == "--payload=tls_client_hello") {
         chosen.insert(2, "--payload=tls_client_hello".into());
     }
+    // Carry any `--blob=<name>:...` definitions from the service strategy
+    // that the chosen TLS profile references (store kits declare blobs at the
+    // top of the command line before `--new`).
+    let joined_chosen = chosen.join(" ");
+    for arg in &rendered.args {
+        if let Some(rest) = arg.strip_prefix("--blob=") {
+            if let Some((name, _)) = rest.split_once(':') {
+                if !name.is_empty()
+                    && (joined_chosen.contains(&format!("blob={name}"))
+                        || joined_chosen.contains(&format!("pattern={name}")))
+                    && !chosen.iter().any(|c| c == arg)
+                {
+                    chosen.insert(0, arg.clone());
+                }
+            }
+        }
+    }
     Ok(vec![chosen])
 }
 
@@ -273,13 +290,21 @@ pub fn normalize_domains(input: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-fn compose_base(base: &Strategy, domains: &[String]) -> Result<String, String> {
+fn compose_base(
+    base: &Strategy,
+    domains: &[String],
+    settings: &Settings,
+) -> Result<String, String> {
     if base.engine != Engine::Zapret2 {
         return Err("Композитные профили поддерживаются для Zapret 2".into());
     }
     let domains = normalize_domains(domains)?;
     let domain_list = domains.join(",");
-    let mut profiles = split_profiles(&args::split(&base.template));
+    // Store kits put TLS arguments inside `%VAR%` / `$LOCALCONDITION(...)`.
+    // Expand those before inspecting profiles, otherwise `is_tls_profile`
+    // misses the base TLS block and fails to add domain exclusions.
+    let expanded = args::expand_variables(base, settings);
+    let mut profiles = split_profiles(&args::split(&expanded));
     if profiles.is_empty() {
         return Err("У базовой стратегии нет профилей".into());
     }
@@ -320,7 +345,7 @@ pub fn build(
     }
     let domains = normalize_domains(domains)?;
     let profiles = service_profiles(service, settings, paths, &domains)?;
-    let base_template = compose_base(base, &domains)?;
+    let base_template = compose_base(base, &domains, settings)?;
     append_service_profiles(base_template, &profiles, &domains)
 }
 
@@ -341,6 +366,22 @@ pub fn append_service_profiles(
     let mut ports: Vec<String> = Vec::new();
     for profile in profiles {
         let mut profile = profile.clone();
+        // Extract `--blob=` arguments so they sit at the global top of the
+        // template rather than inside the trailing `--new` block.
+        let mut global_blobs: Vec<String> = Vec::new();
+        profile.retain(|a| {
+            if a.starts_with("--blob=") {
+                global_blobs.push(a.clone());
+                false
+            } else {
+                true
+            }
+        });
+        for blob in global_blobs {
+            if !template.contains(&blob) {
+                template = format!("{} {template}", args::join(&[blob]));
+            }
+        }
         let position = profile
             .iter()
             .position(|a| a.starts_with("--payload=") || a.starts_with("--lua-desync="))
@@ -509,5 +550,33 @@ mod tests {
         .collect();
         let cleaned = strip_host_filters(&profile);
         assert!(!cleaned.iter().any(|a| a.starts_with("--hostlist")));
+    }
+
+    #[test]
+    fn composite_expands_variables_and_carries_blobs() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let settings = Settings::default();
+        let mut base = crate::Strategy::new(
+            "store-var",
+            Engine::Zapret2,
+            "store-var",
+            "--wf-tcp-out=443 --filter-tcp=443 %TLS_BLOCK%",
+        );
+        base.variables.insert(
+            "TLS_BLOCK".into(),
+            "--filter-l7=tls --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls"
+                .into(),
+        );
+        let service = crate::Strategy::new(
+            "svc-blob",
+            Engine::Zapret2,
+            "svc-blob",
+            "--blob=my_tls:0x160301 --filter-tcp=443 --filter-l7=tls --payload=tls_client_hello --lua-desync=fake:blob=my_tls",
+        );
+        let template = build(&base, &service, &["x.com".into()], &settings, &paths).unwrap();
+        assert!(template.contains("--hostlist-exclude-domains=x.com"));
+        assert!(template.contains("--blob=my_tls:0x160301"));
+        assert!(template.contains("--hostlist-domains=x.com"));
     }
 }

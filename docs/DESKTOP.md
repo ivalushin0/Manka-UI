@@ -537,3 +537,39 @@ reconnect used the widened profile and ACKs were continuous for 5+ minutes. Two 
 servers (`104.29.136.184:19341`, `35.217.15.68:50019`) answered pings with 22-27 ms
 RTT, with inbound audio and 1280x720 screen share running. This confirms the failure
 was the un-desynced TCP control socket, not the UDP voice profile alone.
+
+## 17. PAC hysteresis, composite watchdog and native autostart (0.7.6)
+
+- **Meta PAC flapping.** The live log showed
+  `whatsapp/instagram proxy disabled: every Meta edge became unreachable` followed by
+  `enabled: Meta edge became reachable` every ~2 minutes. The maintenance loop now:
+  wakes immediately on a failed CONNECT (debounced to 10 s), tries the alternate
+  verified edge after a 3 s connect timeout, and only removes our PAC after two
+  consecutive empty probes. It compares the exact PAC URL before clearing, so another
+  app's local `127.0.0.1/proxy.pac` is not touched. A crash that leaves our dead PAC
+  is cleaned on the next start.
+- **Watchdog and service splits.** When autoselect recommends dedicated service
+  profiles, the watchdog now applies a composite (common winner + splits) instead of
+  flattening to one rule. The comparison score is the average of the common strategy
+  and the services actually getting a dedicated profile. Recheck timestamps are
+  computed after the long autoselect run (so the 5-minute verification is real), and
+  a first degraded reading is confirmed after 45 seconds instead of waiting for the
+  next 15-minute interval. `kit_id` is preserved when a composite is built from a
+  store base.
+- **Autostart without PowerShell.** The task is written as UTF-16LE XML and registered
+  with `schtasks /Create /XML` (`InteractiveToken`, `HighestAvailable`, battery and
+  idle stops disabled, `PT0S`). `schtasks /Query /XML` is decoded from UTF-16 before
+  comparing, so an up-to-date task is not recreated on every start. UAC relaunch uses
+  `ShellExecuteW("runas")` with `--relaunch-wait`; no hidden PowerShell process is
+  spawned.
+- **Store/legacy rendering.** `compose_base` expands `%VAR%` and
+  `$LOCALCONDITION(...)` before splitting profiles and carries referenced `--blob=`
+  definitions into the global command line. Legacy `winws.exe` voice rules no longer
+  receive `--payload=...` (the option does not exist in winws and made the whole
+  strategy fail).
+- **Probes.** Discord gateway/RTC connections are IPv4-first with a hard per-address
+  and overall timeout; HTTP 5xx is a failed probe. The HTTP client and frequent
+  regexes are cached; GitHub pages fall back to the REST API if the HTML layout
+  changes.
+- **Engine lock.** Start/stop transitions share a `tokio::Mutex`, so UI commands,
+  the supervisor, app rules and list refreshes cannot kill a freshly started engine.

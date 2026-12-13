@@ -12,6 +12,9 @@ pub struct CoreState {
     pub processes: ProcessManager,
     pub cancel: AtomicBool,
     pub auto_lock: tokio::sync::Mutex<()>,
+    /// Serialises start/stop transitions of the DPI engine across UI commands,
+    /// the supervisor and app rules so concurrent callers cannot kill each other.
+    pub engine_lock: tokio::sync::Mutex<()>,
     /// Full hostlist health check: separate from autoselect so it can run
     /// while the engine is up and be cancelled independently.
     pub list_check_cancel: AtomicBool,

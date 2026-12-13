@@ -256,11 +256,22 @@ fn general_profile_domains() -> Vec<String> {
 /// internet alive and is perfect on the most groups; a group gets a dedicated
 /// profile only when another candidate is clearly better on that group.
 fn choose_services(state: &AutoState) -> (Option<ServiceChoice>, Vec<ServiceChoice>) {
-    let candidates: Vec<&CandidateResult> = state
+    // Build the split from atomic (non-composite) candidates so an older
+    // composite never hides that one service needed a dedicated profile.
+    let mut candidates: Vec<&CandidateResult> = state
         .results
         .iter()
-        .filter(|r| r.start_error.is_none() && r.total > 0)
+        .filter(|r| {
+            r.start_error.is_none() && r.total > 0 && !r.strategy_id.starts_with("user-composite-")
+        })
         .collect();
+    if candidates.is_empty() {
+        candidates = state
+            .results
+            .iter()
+            .filter(|r| r.start_error.is_none() && r.total > 0)
+            .collect();
+    }
     if candidates.is_empty() {
         return (None, Vec::new());
     }
@@ -473,9 +484,10 @@ fn ready_candidates(
     request: &AutoRequest,
 ) -> Vec<Strategy> {
     let mut out: Vec<Strategy> = Vec::new();
-    // A global run must start from atomic strategies. Feeding a previously
-    // built composite back into the split hides the fact that one service
-    // needed a dedicated profile: the composite already contains it.
+    // Feed atomic strategies into global autoselect so `choose_services` builds
+    // a clean split, while still keeping the currently active strategy (even if
+    // it is already a composite) so callers like the watchdog can compare new
+    // candidates against what is actually running.
     let global = request.service_id.is_none();
     for engine in &request.engines {
         let active = settings.active_strategy(*engine).and_then(|id| {
@@ -491,9 +503,7 @@ fn ready_candidates(
                 .cloned()
         });
         if let Some(c) = current {
-            if !(global && is_composite(&c)) {
-                out.push(c);
-            }
+            out.push(c);
         }
         out.extend(
             strategies
@@ -692,10 +702,17 @@ async fn test_candidate(
         };
     }
 
-    let settle = if candidate.source == Source::Store {
-        1600
+    // A large effective-hostlist (~81k lines) takes longer for winws2 to parse
+    // on startup; probing too early causes false failures on the first targets.
+    let large_hostlist = settings.bypass_scope != "all"
+        && crate::lists::effective_hostlist(paths)
+            .metadata()
+            .map(|m| m.len() > 256 * 1024)
+            .unwrap_or(false);
+    let settle = if candidate.source == Source::Store || large_hostlist {
+        1500
     } else {
-        800
+        900
     };
     tokio::time::sleep(Duration::from_millis(settle)).await;
     let status = processes.engine_status(engine_log).await;
@@ -1347,5 +1364,34 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(s.best().unwrap().percent, 60);
+    }
+
+    #[test]
+    fn ready_candidates_keeps_active_composite_while_split_skips_it() {
+        let mut comp = Strategy::new("user-composite-1234", Engine::Zapret2, "Композит", "--x");
+        comp.source = Source::User;
+        comp.tags = vec!["composite".into()];
+        let mut single = Strategy::new("builtin-z2-faketls", Engine::Zapret2, "Single", "--y");
+        single.source = Source::Builtin;
+        let mut settings = Settings::default();
+        settings.set_active(Engine::Zapret2, "user-composite-1234");
+        let req = AutoRequest {
+            engines: vec![Engine::Zapret2],
+            include_store: false,
+            ..Default::default()
+        };
+        let list = ready_candidates(&[comp, single], &settings, &req);
+        assert!(list.iter().any(|s| s.id == "user-composite-1234"));
+
+        let mut comp_res = synthetic_candidate("user-composite-1234", true, &[("youtube", 100)]);
+        comp_res.strategy_id = "user-composite-1234".into();
+        let mut single_res = synthetic_candidate("Single", true, &[("youtube", 80)]);
+        single_res.strategy_id = "builtin-z2-faketls".into();
+        let state = AutoState {
+            results: vec![comp_res, single_res],
+            ..Default::default()
+        };
+        let (common, _) = choose_services(&state);
+        assert_eq!(common.unwrap().strategy_id, "builtin-z2-faketls");
     }
 }

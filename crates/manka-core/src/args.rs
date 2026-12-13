@@ -119,15 +119,19 @@ fn guard_path_spaces(value: &str) -> String {
     value.replace(' ', "\u{1}")
 }
 
-fn condition_regex() -> Regex {
-    Regex::new(
-        r"\$LOCALCONDITION\(\s*([A-Za-z0-9_]+)\s*==\s*(true|false)\s*\?\s*([^:)]*?)\s*:\s*([^)]*?)\s*\)",
-    )
-    .expect("condition regex")
+fn condition_regex() -> &'static Regex {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"\$LOCALCONDITION\(\s*([A-Za-z0-9_]+)\s*==\s*(true|false)\s*\?\s*([^:)]*?)\s*:\s*([^)]*?)\s*\)",
+        )
+        .expect("condition regex")
+    })
 }
 
-fn variable_regex() -> Regex {
-    Regex::new(r"%([A-Za-z0-9_]+)%").expect("variable regex")
+fn variable_regex() -> &'static Regex {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"%([A-Za-z0-9_]+)%").expect("variable regex"))
 }
 
 fn eval_conditions(text: &str, flags: &std::collections::BTreeMap<String, bool>) -> String {
@@ -221,15 +225,69 @@ fn inject_hostlist(
     out
 }
 
-/// Substitute variables, options and conditions, then split into argv.
-pub fn render(
-    strategy: &Strategy,
-    settings: &Settings,
-    paths: &Paths,
-    engine_dir: Option<&Path>,
-    kit_dir: Option<&Path>,
-) -> Result<Rendered, String> {
-    // flags: saved value or the kit default
+/// Upgrade an existing Discord UDP voice profile in place: drop `--filter-l7`
+/// (which skips DTLS), ensure `dtls_client_hello` is in `--payload`, and
+/// replace any all-zero decoy blob with `manka_voice`.
+fn upgrade_discord_voice_profile(args: &mut Vec<String>, decoy: &[u8]) {
+    let mut needs_blob = false;
+    let mut in_voice = false;
+    let mut out: Vec<String> = Vec::with_capacity(args.len() + 2);
+    for mut arg in args.drain(..) {
+        if arg == "--new" {
+            in_voice = false;
+            out.push(arg);
+            continue;
+        }
+        if arg == "--filter-udp=19294-19344,50000-50100" {
+            in_voice = true;
+            out.push(arg);
+            continue;
+        }
+        if in_voice {
+            if arg.starts_with("--filter-l7=") && (arg.contains("discord") || arg.contains("stun"))
+            {
+                continue;
+            }
+            if let Some(rest) = arg.strip_prefix("--payload=") {
+                if !rest.split(',').any(|p| p == "dtls_client_hello") {
+                    arg = format!("{arg},dtls_client_hello");
+                }
+            } else if arg.starts_with("--lua-desync=") {
+                if let Some(updated) = replace_zero_blob(&arg) {
+                    arg = updated;
+                    needs_blob = true;
+                }
+            }
+        }
+        out.push(arg);
+    }
+    if needs_blob && !out.iter().any(|a| a.starts_with("--blob=manka_voice:")) {
+        out.insert(0, format!("--blob=manka_voice:0x{}", hex::encode(decoy)));
+    }
+    *args = out;
+}
+
+fn replace_zero_blob(arg: &str) -> Option<String> {
+    let mut changed = false;
+    let parts: Vec<String> = arg
+        .split(':')
+        .map(|part| {
+            if let Some(hex_val) = part.strip_prefix("blob=0x") {
+                if !hex_val.is_empty() && hex_val.chars().all(|c| c == '0') {
+                    changed = true;
+                    return "blob=manka_voice".to_string();
+                }
+            }
+            part.to_string()
+        })
+        .collect();
+    changed.then(|| parts.join(":"))
+}
+
+/// Expand `$LOCALCONDITION(...)` flags and `%VAR%` variables/options in a
+/// strategy template while keeping path placeholders (`$KIT`, `$EXCLUDE`, …)
+/// intact so the result stays portable as a reusable template.
+pub fn expand_variables(strategy: &Strategy, settings: &Settings) -> String {
     let mut flags = std::collections::BTreeMap::new();
     for f in &strategy.flags {
         flags.insert(
@@ -238,7 +296,6 @@ pub fn render(
         );
     }
 
-    // values: %NAME%=... definitions; values themselves may contain conditions
     let mut values: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     for (k, v) in &strategy.variables {
         values.insert(k.to_uppercase(), eval_conditions(v, &flags));
@@ -267,6 +324,18 @@ pub fn render(
         }
         line = next;
     }
+    line
+}
+
+/// Substitute variables, options and conditions, then split into argv.
+pub fn render(
+    strategy: &Strategy,
+    settings: &Settings,
+    paths: &Paths,
+    engine_dir: Option<&Path>,
+    kit_dir: Option<&Path>,
+) -> Result<Rendered, String> {
+    let mut line = expand_variables(strategy, settings);
 
     let kit = kit_dir
         .map(norm_dir)
@@ -423,19 +492,25 @@ pub fn render(
                 }
                 args.push("--lua-desync=fake:blob=manka_voice:repeats=6".into());
             } else {
-                args.push("--payload=discord_ip_discovery,stun,dtls_client_hello".into());
+                // winws.exe has no --payload option; the port filter is the
+                // only selector it understands. Passing --payload makes the
+                // whole legacy strategy fail with "unknown option".
                 args.push("--dpi-desync=fake".into());
                 args.push("--dpi-desync-repeats=6".into());
             }
+        } else if strategy.engine == Engine::Zapret2 {
+            // Store kits (e.g. Flowseal 2.0.0) still ship the legacy voice
+            // profile (`--filter-l7=discord,stun` + zero blob), which leaves
+            // DTLS voice traffic unprotected. Upgrade that profile in place.
+            upgrade_discord_voice_profile(&mut args, DISCORD_VOICE_FAKE);
         }
     }
 
     // In "list" scope an empty/missing hostlist must fail loudly. Otherwise
     // inject_hostlist silently degrades to desyncing ALL traffic except the
     // exclude list, which the user experiences as "the whole internet broke".
-    // Templates with their own --hostlist (CDPI kits) carry their own lists
-    // and are unaffected.
-    if settings.bypass_scope != "all" && !strategy.template.contains("--hostlist") {
+    // Templates with their own `--hostlist=<file>` carry their own lists.
+    if settings.bypass_scope != "all" && !args.iter().any(|a| a.starts_with("--hostlist=")) {
         let usable = crate::lists::effective_hostlist(paths)
             .metadata()
             .map(|m| m.len() > 0)
@@ -849,6 +924,31 @@ mod tests {
     }
 
     #[test]
+    fn legacy_voice_profile_has_no_payload_option() {
+        let (_dir, paths) = fixture();
+        let strategy = Strategy::new(
+            "voice-legacy",
+            Engine::Zapret,
+            "voice-legacy",
+            "--wf-tcp=80,443 --wf-udp=443 --filter-tcp=443 --dpi-desync=fake",
+        );
+        let settings = Settings {
+            bypass_scope: "all".into(),
+            block_quic: false,
+            ..Default::default()
+        };
+        let rendered = render(&strategy, &settings, &paths, None, None).unwrap();
+        assert!(rendered
+            .args
+            .iter()
+            .any(|a| a == "--filter-udp=19294-19344,50000-50100"));
+        // winws.exe rejects --payload; the port-only legacy voice rule must not
+        // make the whole strategy fail to start.
+        assert!(!rendered.args.iter().any(|a| a.starts_with("--payload=")));
+        assert!(rendered.args.iter().any(|a| a == "--dpi-desync-repeats=6"));
+    }
+
+    #[test]
     fn render_adds_discord_voice_udp_profile() {
         let (_dir, paths) = fixture();
         let strategy = Strategy::new(
@@ -1081,5 +1181,75 @@ mod tests {
         assert!(args.iter().any(|a| a == "-q"));
         let link = tgws_link(&settings);
         assert!(link.starts_with("tg://proxy?server=127.0.0.1&port=1443&secret=dd"));
+    }
+
+    #[test]
+    fn flowseal_uses_real_voice_decoy_and_youtube_before_generic() {
+        let (_dir, paths) = fixture();
+        let settings = Settings::default();
+        let alt12 = crate::builtin::builtin()
+            .into_iter()
+            .find(|s| s.id == "flowseal-alt12")
+            .unwrap();
+        let rendered = render(&alt12, &settings, &paths, None, None).unwrap();
+        assert!(rendered
+            .args
+            .iter()
+            .any(|a| a.starts_with("--blob=manka_voice:0x")));
+        assert!(rendered
+            .args
+            .iter()
+            .any(|a| a == "--payload=discord_ip_discovery,stun,dtls_client_hello"));
+        assert!(!rendered
+            .args
+            .iter()
+            .any(|a| a.contains("0x00000000000000000000000000000000")));
+        let yt_pos = rendered
+            .args
+            .iter()
+            .position(|a| a.starts_with("--hostlist-domains=youtube.com"))
+            .unwrap();
+        let tls_pos = rendered
+            .args
+            .iter()
+            .position(|a| a == "--filter-l7=tls")
+            .unwrap();
+        assert!(
+            yt_pos < tls_pos,
+            "YouTube profile must run before generic catch-all TLS"
+        );
+    }
+
+    #[test]
+    fn upgrades_legacy_store_discord_voice_profile() {
+        let (_dir, paths) = fixture();
+        let settings = Settings::default();
+        let kit_strategy = Strategy::new(
+            "store-voice",
+            Engine::Zapret2,
+            "store-voice",
+            "--wf-tcp-out=443 --wf-udp-out=443,19294-19344,50000-50100 \
+--filter-tcp=443 --filter-l7=tls --payload=tls_client_hello --lua-desync=fake \
+--new \
+--filter-udp=19294-19344,50000-50100 --filter-l7=discord,stun --payload=discord_ip_discovery,stun \
+--lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=6",
+        );
+        let rendered = render(&kit_strategy, &settings, &paths, None, None).unwrap();
+        assert!(!rendered
+            .args
+            .iter()
+            .any(|a| a == "--filter-l7=discord,stun"));
+        assert!(rendered
+            .args
+            .iter()
+            .any(|a| a == "--payload=discord_ip_discovery,stun,dtls_client_hello"));
+        assert!(rendered
+            .args
+            .iter()
+            .any(|a| a == "--lua-desync=fake:blob=manka_voice:repeats=6"));
+        assert!(rendered
+            .args
+            .iter()
+            .any(|a| a.starts_with("--blob=manka_voice:0x")));
     }
 }

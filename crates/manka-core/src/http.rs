@@ -9,6 +9,7 @@
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use futures_util::StreamExt;
 use regex::Regex;
@@ -28,19 +29,22 @@ pub struct Progress {
 
 pub type ProgressFn<'a> = &'a (dyn Fn(Progress) + Send + Sync);
 
-pub fn client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .user_agent(USER_AGENT)
-        .connect_timeout(std::time::Duration::from_secs(20))
-        .timeout(std::time::Duration::from_secs(300))
-        // Use Schannel (native-tls) for downloads as well. The rustls
-        // fingerprint is not what GitHub/browsers send, and on some providers
-        // the codeload connection opened but never delivered a byte — the
-        // Zapret component download sat at 0% forever. Schannel matches the
-        // browser that can download the same archive.
-        .use_native_tls()
-        .build()
-        .expect("http client")
+pub fn client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .connect_timeout(std::time::Duration::from_secs(20))
+            .timeout(std::time::Duration::from_secs(300))
+            // Use Schannel (native-tls) for downloads as well. The rustls
+            // fingerprint is not what GitHub/browsers send, and on some providers
+            // the codeload connection opened but never delivered a byte — the
+            // Zapret component download sat at 0% forever. Schannel matches the
+            // browser that can download the same archive.
+            .use_native_tls()
+            .build()
+            .expect("http client")
+    })
 }
 
 pub async fn get_json(url: &str) -> Result<Value, String> {
@@ -98,22 +102,29 @@ fn release_tag_from(html: &str, final_url: &str) -> Option<String> {
     }
     // The page contains the tag many times in links and in the embedded
     // React data; the first real tag is stable across GitHub layouts.
-    let re = Regex::new(r"releases/tag/([A-Za-z0-9._-]+)").ok()?;
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"releases/tag/([A-Za-z0-9._-]+)").expect("tag regex"));
     re.captures(html)
         .map(|caps| caps[1].to_string())
         .filter(|tag| tag != "latest")
 }
 
 fn parse_commit(html: &str) -> Option<String> {
-    let re = Regex::new(r"/commit/([a-f0-9]{40})").ok()?;
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"/commit/([a-f0-9]{40})").expect("commit regex"));
     re.captures(html).map(|caps| caps[1].to_string())
 }
 
 fn parse_release_assets(html: &str) -> Vec<GithubAsset> {
-    let li_re = Regex::new(r"(?s)<li\b.*?</li>").expect("asset list regex");
-    let href_re =
-        Regex::new(r#"href="([^"]*?/releases/download/[^"]+)""#).expect("asset href regex");
-    let digest_re = Regex::new(r"sha256:([a-fA-F0-9]{64})").expect("asset digest regex");
+    static LI_RE: OnceLock<Regex> = OnceLock::new();
+    static HREF_RE: OnceLock<Regex> = OnceLock::new();
+    static DIGEST_RE: OnceLock<Regex> = OnceLock::new();
+    let li_re = LI_RE.get_or_init(|| Regex::new(r"(?s)<li\b.*?</li>").expect("asset list regex"));
+    let href_re = HREF_RE.get_or_init(|| {
+        Regex::new(r#"href="([^"]*?/releases/download/[^"]+)""#).expect("asset href regex")
+    });
+    let digest_re = DIGEST_RE
+        .get_or_init(|| Regex::new(r"sha256:([a-fA-F0-9]{64})").expect("asset digest regex"));
     let mut out: Vec<GithubAsset> = Vec::new();
     for block in li_re.find_iter(html) {
         let text = block.as_str();
@@ -158,6 +169,13 @@ pub async fn github_latest_release(repo: &str) -> Result<GithubRelease, String> 
     if !valid_repo(repo) {
         return Err(format!("Некорректный GitHub-репозиторий: {repo}"));
     }
+    match github_latest_release_html(repo).await {
+        Ok(rel) => Ok(rel),
+        Err(html_err) => github_latest_release_api(repo).await.map_err(|_| html_err),
+    }
+}
+
+async fn github_latest_release_html(repo: &str) -> Result<GithubRelease, String> {
     let latest_url = format!("https://github.com/{repo}/releases/latest");
     let resp = client()
         .get(&latest_url)
@@ -198,24 +216,73 @@ pub async fn github_latest_release(repo: &str) -> Result<GithubRelease, String> 
     Ok(GithubRelease { tag, assets })
 }
 
-/// Head commit of a branch from the commits HTML page (no REST API quota).
+async fn github_latest_release_api(repo: &str) -> Result<GithubRelease, String> {
+    let json = get_json(&format!(
+        "https://api.github.com/repos/{repo}/releases/latest"
+    ))
+    .await?;
+    let tag = json
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("{repo}: missing tag_name"))?
+        .to_string();
+    let assets = json
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|a| {
+                    let name = a.get("name")?.as_str()?.to_string();
+                    let url = a.get("browser_download_url")?.as_str()?.to_string();
+                    let digest = a.get("digest").and_then(|v| v.as_str()).map(str::to_string);
+                    Some(GithubAsset { name, url, digest })
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if assets.is_empty() {
+        return Err(format!("{repo} {tag}: в релизе нет файлов"));
+    }
+    Ok(GithubRelease { tag, assets })
+}
+
+/// Head commit of a branch from the commits HTML page (no REST API quota),
+/// with REST API fallback if GitHub changes HTML markup.
 pub async fn github_head_commit(repo: &str, branch: &str) -> Result<String, String> {
     if !valid_repo(repo) || !valid_repo_part(branch) {
         return Err(format!("Некорректный GitHub-репозиторий: {repo}@{branch}"));
     }
     let url = format!("https://github.com/{repo}/commits/{branch}");
-    let resp = client()
-        .get(&url)
-        .header("Accept", "text/html")
-        .send()
-        .await
-        .map_err(|e| format!("{url}: {e}"))?;
-    let status = resp.status();
-    if !status.is_success() {
-        return Err(format!("{url}: HTTP {status}"));
+    let html_res = async {
+        let resp = client()
+            .get(&url)
+            .header("Accept", "text/html")
+            .send()
+            .await
+            .map_err(|e| format!("{url}: {e}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(format!("{url}: HTTP {status}"));
+        }
+        let html = resp.text().await.map_err(|e| format!("{url}: {e}"))?;
+        parse_commit(&html).ok_or_else(|| format!("{url}: не удалось найти SHA коммита"))
     }
-    let html = resp.text().await.map_err(|e| format!("{url}: {e}"))?;
-    parse_commit(&html).ok_or_else(|| format!("{url}: не удалось найти SHA коммита"))
+    .await;
+    match html_res {
+        Ok(sha) => Ok(sha),
+        Err(html_err) => {
+            let api_url = format!("https://api.github.com/repos/{repo}/commits/{branch}");
+            match get_json(&api_url).await {
+                Ok(v) => v
+                    .get("sha")
+                    .and_then(|s| s.as_str())
+                    .map(str::to_string)
+                    .ok_or(html_err),
+                Err(_) => Err(html_err),
+            }
+        }
+    }
 }
 
 /// Download a text file (domain lists) with a hard size limit.

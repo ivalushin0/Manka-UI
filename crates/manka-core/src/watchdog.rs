@@ -26,6 +26,10 @@ pub const CONTROL_URLS: &[&str] = &["https://www.gstatic.com/generate_204", "htt
 pub const HEALTHY_PERCENT: u32 = 60;
 /// Consecutive degraded checks required before auto-fix may run.
 pub const AUTOFIX_STREAK: u32 = 2;
+/// Wait before confirming a first degraded reading. Using 45s instead of the
+/// full 15-minute interval prevents a morning network/ISP shift from leaving
+/// the user without YouTube for 16 minutes while still ignoring single blips.
+pub const RECHECK_ON_FAIL_MS: i64 = 45_000;
 /// Minimum pause between auto-fix runs. A full autoselect keeps the engine
 /// down for minutes; running it often turns "self-healing" into self-harm.
 pub const AUTOFIX_COOLDOWN_MS: i64 = 2 * 3_600_000;

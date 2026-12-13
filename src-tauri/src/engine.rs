@@ -95,6 +95,7 @@ pub(crate) fn active_command_line(
 }
 
 pub(crate) async fn bring_engine_up(state: &CoreState) -> Result<ProcessStatus, String> {
+    let _guard = state.engine_lock.lock().await;
     let result = bring_engine_up_inner(state).await;
     // Remember the failure reason so the UI can show it instead of a bare
     // "engine stopped"; clear it on success.
@@ -151,6 +152,7 @@ async fn bring_engine_up_inner(state: &CoreState) -> Result<ProcessStatus, Strin
 }
 
 pub(crate) async fn bring_engine_down(state: &CoreState) -> Result<ProcessStatus, String> {
+    let _guard = state.engine_lock.lock().await;
     let log = state.paths.logs().join("engine.log");
     state.processes.stop_engine(&log).await;
     let _ = manka_core::util::kill_orphan_engines(&state.paths.components());
@@ -162,6 +164,7 @@ pub(crate) async fn bring_engine_down(state: &CoreState) -> Result<ProcessStatus
 }
 
 pub(crate) async fn stop_everything(state: &CoreState) {
+    let _guard = state.engine_lock.lock().await;
     let engine_log = state.paths.logs().join("engine.log");
     let proxy_log = state.paths.logs().join("tgws.log");
     state.processes.stop_all(&engine_log, &proxy_log).await;

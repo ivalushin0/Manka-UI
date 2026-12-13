@@ -68,25 +68,17 @@ pub async fn relaunch_elevated(state: State<'_, CoreState>) -> Result<(), String
 /// Shared with the startup path: a non-elevated launch with bypass enabled
 /// must not sit there doing nothing until the user notices.
 pub(crate) async fn relaunch_elevated_impl(state: &CoreState) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let exe = exe.to_string_lossy().replace('\'', "''");
     // Stop our children first: the process used to exit immediately, leaving
     // an orphaned winws intercepting traffic with no manager around. Settings
     // stay untouched, so the elevated instance starts the engine again.
     let engine_log = state.paths.logs().join("engine.log");
     let proxy_log = state.paths.logs().join("tgws.log");
     state.processes.stop_all(&engine_log, &proxy_log).await;
-    // The single-instance lock is held by this process, so the elevated copy
-    // must start after we exit. PowerShell waits 2s, shows the UAC prompt and
-    // launches the app; this process then terminates to release the lock.
-    let script = format!("Start-Sleep -Seconds 2; Start-Process -FilePath '{exe}' -Verb RunAs");
-    manka_core::util::hidden_command("powershell")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    // Launch the elevated copy natively via ShellExecuteW("runas") instead of
+    // hidden PowerShell (which triggers behavioral antivirus heuristics). The
+    // `--relaunch-wait` flag makes the new instance wait briefly for us to
+    // release the single-instance lock before initialising Tauri.
+    manka_core::util::relaunch_elevated_with_args("--relaunch-wait")?;
     std::process::exit(0);
 }
 
@@ -179,44 +171,150 @@ pub fn set_autostart(state: State<'_, CoreState>, enabled: bool) -> Result<(), S
     apply_autostart(state.inner(), enabled)
 }
 
+fn escape_xml(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// `schtasks /Create /XML` only accepts the task XML as UTF-16LE with a BOM.
+/// Writing plain UTF-8 (even with an XML declaration) fails with
+/// "XML-файл пуст или поврежден".
+fn autostart_xml_bytes(xml: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(2 + xml.len() * 2);
+    out.extend_from_slice(&[0xFF, 0xFE]);
+    for unit in xml.encode_utf16() {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+    out
+}
+
+/// `schtasks /Query /XML` returns UTF-16LE on Windows; accept UTF-8 too for
+/// older builds/forwarders.
+fn decode_schtasks_xml(bytes: &[u8]) -> String {
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        let mut units: Vec<u16> = Vec::with_capacity((bytes.len() - 2) / 2);
+        for chunk in bytes[2..].chunks(2) {
+            if chunk.len() == 2 {
+                units.push(u16::from_le_bytes([chunk[0], chunk[1]]));
+            }
+        }
+        String::from_utf16_lossy(&units)
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+fn autostart_xml(exe: &str, user_id: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      {user_id}
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{exe_xml}</Command>
+    </Exec>
+  </Actions>
+</Task>"#,
+        exe_xml = escape_xml(exe)
+    )
+}
+
 /// Also called at startup to migrate an existing task created by an older
 /// build (AC-power-only, stop-on-idle) to the current settings.
 pub(crate) fn apply_autostart(state: &CoreState, enabled: bool) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe = exe.to_string_lossy().to_string();
     if enabled {
-        // A scheduled task with the highest run level starts Manka elevated at
-        // logon without a UAC prompt (the task is created by the elevated app).
-        // The default schtasks settings start only on AC power and can stop the
-        // task when the machine is no longer idle — on a laptop that meant
-        // "Manka worked yesterday but not this morning".
-        let script = format!(
-            r#"$ErrorActionPreference='Stop'
-$exe = '{exe}'
-$action = New-ScheduledTaskAction -Execute $exe
-$trigger = New-ScheduledTaskTrigger -AtLogOn
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -DontStopOnIdleEnd -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable
-$principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Highest
-Register-ScheduledTask -TaskName 'Manka' -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
-"#,
-            exe = exe.replace('\'', "''")
-        );
-        let task_ok = manka_core::util::hidden_command("powershell")
-            .args([
-                "-NoProfile",
-                "-WindowStyle",
-                "Hidden",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                &script,
-            ])
-            .status()
-            .map(|s| s.success())
+        // Avoid re-writing the task on every startup when it is already
+        // configured with the current exe path and battery/idle settings.
+        let already_current = manka_core::util::hidden_command("schtasks")
+            .args(["/Query", "/TN", "Manka", "/XML"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| {
+                let xml = decode_schtasks_xml(&o.stdout);
+                xml.contains(&exe)
+                    && xml
+                        .contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>")
+                    && xml.contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>")
+                    && xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>")
+                    && xml.contains("<StopOnIdleEnd>false</StopOnIdleEnd>")
+                    && xml.contains("<RunLevel>HighestAvailable</RunLevel>")
+            })
             .unwrap_or(false);
-        if !task_ok {
-            // Older Windows versions without the ScheduledTasks PowerShell
-            // module: fall back to schtasks, then to the Run key.
+        if already_current {
+            let mut settings = settings_of(state);
+            if !settings.autostart {
+                settings.autostart = true;
+                persist_settings(state, &settings)?;
+            }
+            return Ok(());
+        }
+
+        // Register via `schtasks /Create /XML` with no PowerShell spawn:
+        // PowerShell `-ExecutionPolicy Bypass` on every boot is a behavioral AV
+        // trigger. The XML task runs elevated at logon, on battery, with no
+        // idle/time limits.
+        let user_id = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
+            (Ok(d), Ok(u)) if !d.is_empty() && !u.is_empty() => {
+                format!("<UserId>{}\\{}</UserId>", escape_xml(&d), escape_xml(&u))
+            }
+            (_, Ok(u)) if !u.is_empty() => format!("<UserId>{}</UserId>", escape_xml(&u)),
+            _ => String::new(),
+        };
+        let xml = autostart_xml(&exe, &user_id);
+        let xml_path = state.paths.temp().join("manka-autostart.xml");
+        let xml_ok = std::fs::create_dir_all(state.paths.temp())
+            .and_then(|_| std::fs::write(&xml_path, autostart_xml_bytes(&xml)))
+            .is_ok()
+            && manka_core::util::hidden_command("schtasks")
+                .args([
+                    "/Create",
+                    "/TN",
+                    "Manka",
+                    "/XML",
+                    &xml_path.to_string_lossy(),
+                    "/F",
+                ])
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+        let _ = std::fs::remove_file(&xml_path);
+        if !xml_ok {
             let task = manka_core::util::hidden_command("schtasks")
                 .args([
                     "/Create",
@@ -444,6 +542,15 @@ pub async fn lists_update_now(
             report.domains, report.sources_ok, report.sources_failed
         ),
     );
+    // winws/winws2 reads hostlist files at startup; restart when active in
+    // list scope so newly downloaded domains apply right away.
+    if s.enabled
+        && s.bypass_scope != "all"
+        && state.processes.engine_running().await
+        && manka_core::util::is_elevated()
+    {
+        let _ = crate::engine::bring_engine_up(&state).await;
+    }
     let _ = app.emit("lists-updated", &report);
     Ok(report)
 }
@@ -506,4 +613,30 @@ pub async fn watchdog_check_now(
     );
     let _ = app.emit("watchdog", &report);
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn autostart_xml_is_utf16_and_escaped() {
+        let xml = autostart_xml(
+            r"C:\Program Files\Manka & Co\manka.exe",
+            r"<UserId>TEST\user</UserId>",
+        );
+        assert!(xml.contains(r#"encoding="UTF-16""#));
+        assert!(xml.contains(r"<Command>C:\Program Files\Manka &amp; Co\manka.exe</Command>"));
+        assert!(xml.contains("<StopOnIdleEnd>false</StopOnIdleEnd>"));
+        assert!(xml.contains("<RunLevel>HighestAvailable</RunLevel>"));
+
+        let bytes = autostart_xml_bytes(&xml);
+        assert_eq!(&bytes[..2], &[0xFF, 0xFE]);
+        let decoded = decode_schtasks_xml(&bytes);
+        assert!(decoded.contains(r"Manka &amp; Co"));
+
+        // Older schtasks builds may print UTF-8; the decoder must not panic.
+        let utf8 = br#"<?xml version="1.0"?><Task/>"#;
+        assert!(decode_schtasks_xml(utf8).contains("<Task/>"));
+    }
 }

@@ -135,19 +135,20 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                             label
                         ),
                     );
-                    settings.network_key = detected.clone();
-                    settings.last_watchdog_check = 0;
+                    let mut s = settings_of(&state);
+                    s.network_key = detected;
+                    s.last_watchdog_check = 0;
                     // Check immediately, but require two degraded readings
                     // before replacing a strategy. One noisy probe should not
                     // start a full autoselect.
-                    settings.watchdog_fail_streak = 0;
-                    settings.last_watchdog_fix = 0;
-                    let _ = persist_settings(&state, &settings);
+                    s.watchdog_fail_streak = 0;
+                    s.last_watchdog_fix = 0;
+                    let _ = persist_settings(&state, &s);
                     let applied = crate::engine::apply_saved_network_profile(&state).is_some();
+                    settings = settings_of(&state);
                     if applied && settings.enabled && manka_core::util::is_elevated() {
                         let _ = bring_engine_up(&state).await;
                     }
-                    settings = settings_of(&state);
                 }
             }
 
@@ -160,7 +161,7 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                     if state.processes.engine_running().await {
                         let _ = bring_engine_up(&state).await;
                     }
-                    if settings.tgws_enabled {
+                    if settings_of(&state).tgws_enabled {
                         let _ = crate::engine::tgws_restart_impl(&state).await;
                     }
                     let _ = app.emit("lists-updated", ());
@@ -168,11 +169,12 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             }
 
             // ---- scheduled list refresh
-            if settings.lists_auto_update
-                && now - settings.last_lists_update
-                    >= (settings.lists_update_interval_hours.max(1) as i64) * 3_600_000
+            let list_settings = settings_of(&state);
+            if list_settings.lists_auto_update
+                && now - list_settings.last_lists_update
+                    >= (list_settings.lists_update_interval_hours.max(1) as i64) * 3_600_000
             {
-                let report = manka_core::lists::update(&state.paths, &settings).await;
+                let report = manka_core::lists::update(&state.paths, &list_settings).await;
                 let mut s = settings_of(&state);
                 s.last_lists_update = now;
                 let _ = persist_settings(&state, &s);
@@ -184,6 +186,13 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                             report.domains, report.sources_failed
                         ),
                     );
+                    if s.enabled
+                        && s.bypass_scope != "all"
+                        && state.processes.engine_running().await
+                        && manka_core::util::is_elevated()
+                    {
+                        let _ = bring_engine_up(&state).await;
+                    }
                     let _ = app.emit("lists-updated", &report);
                 }
             }
@@ -194,6 +203,10 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             let Ok(_guard) = state.auto_lock.try_lock() else {
                 continue;
             };
+
+            // Re-read after long network operations so UI changes made while
+            // lists were updating are never overwritten by a stale snapshot.
+            let settings = settings_of(&state);
 
             // ---- supervisor: an enabled engine/proxy must actually run.
             // Previously a dead winws (antivirus, crash) stayed dead until the
@@ -232,9 +245,15 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             if !settings.watchdog_enabled || !settings.enabled {
                 continue;
             }
-            if now - settings.last_watchdog_check
-                < (settings.watchdog_interval_min.max(5) as i64) * 60_000
-            {
+            // After a first degraded reading, re-check in 45s instead of waiting
+            // another 15 minutes — otherwise a morning ISP/strategy shift leaves
+            // the user without YouTube for 16+ minutes.
+            let min_gap = if settings.watchdog_fail_streak > 0 {
+                watchdog::RECHECK_ON_FAIL_MS
+            } else {
+                (settings.watchdog_interval_min.max(5) as i64) * 60_000
+            };
+            if now - settings.last_watchdog_check < min_gap {
                 continue;
             }
             if !state.processes.engine_running().await {
@@ -334,10 +353,14 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             );
             let _ = app.emit("watchdog", &report);
 
-            if report.healthy || !settings.watchdog_auto_fix || !manka_core::util::is_elevated() {
+            let live_settings = settings_of(&state);
+            if report.healthy
+                || !live_settings.watchdog_auto_fix
+                || !manka_core::util::is_elevated()
+            {
                 continue;
             }
-            if !watchdog::autofix_allowed(streak, settings.last_watchdog_fix, now) {
+            if !watchdog::autofix_allowed(streak, live_settings.last_watchdog_fix, now) {
                 app_log(
                     &state,
                     "watchdog: degraded but auto-fix not allowed yet (streak/cooldown)",
@@ -354,25 +377,33 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
 
             app_log(&state, "watchdog: starting auto-fix (autoselect)");
             state.cancel.store(false, Ordering::Relaxed);
-            let prev_active = repository::active(&state.paths, &settings, settings.engine);
+            let prev_active = repository::active(&state.paths, &s, s.engine);
+            // Match the watchdog's own targets (including real YouTube video
+            // edges) so auto-fix never picks a strategy that fails video CDN.
+            let mut auto_targets = manka_core::target_urls(&s, s.autoselect_full);
+            if auto_targets.iter().any(|u| u.contains("youtube.com")) {
+                auto_targets.extend(
+                    manka_core::probe::youtube_video_targets(s.autoselect_timeout.max(2)).await,
+                );
+            }
             let request = AutoRequest {
-                engines: vec![settings.engine],
-                targets: manka_core::target_urls(&settings, settings.autoselect_full),
+                engines: vec![s.engine],
+                targets: auto_targets,
                 full: false,
-                include_store: settings.autoselect_include_store,
-                requests: settings.autoselect_requests,
-                timeout_sec: settings.autoselect_timeout,
-                stop_after_perfect: settings.autoselect_stop_after_perfect,
+                include_store: s.autoselect_include_store,
+                requests: s.autoselect_requests,
+                timeout_sec: s.autoselect_timeout,
+                stop_after_perfect: s.autoselect_stop_after_perfect,
                 service_id: None,
             };
             let strategies = repository::all(&state.paths);
             let app_progress = app.clone();
-            let progress = move |s: &AutoState| {
-                let _ = app_progress.emit("auto-progress", s);
+            let progress = move |st: &AutoState| {
+                let _ = app_progress.emit("auto-progress", st);
             };
             let result = autoselect::run(
                 &state.paths,
-                &settings,
+                &s,
                 &strategies,
                 &state.processes,
                 &request,
@@ -380,6 +411,22 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                 progress,
             )
             .await;
+
+            // Compute timestamps AFTER the long autoselect run so the post-fix
+            // verification window is a real 5 minutes, not shortened by run time.
+            let finished_at = manka_core::util::now_ms();
+            let post_settings = settings_of(&state);
+            let rollback_id = {
+                let kg = &post_settings.last_known_good;
+                if !kg.is_empty() && repository::by_id(&state.paths, kg).is_some() {
+                    kg.clone()
+                } else {
+                    prev_active
+                        .as_ref()
+                        .map(|a| a.id.clone())
+                        .unwrap_or_default()
+                }
+            };
 
             // The active strategy is always a candidate: compare the winner
             // against it and switch only on a clear improvement. Otherwise a
@@ -406,6 +453,90 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                 })
                 .cloned();
 
+            // If autoselect recommends dedicated per-service splits on Zapret 2,
+            // keep service splitting intact instead of degrading to a single rule.
+            let dedicated: Vec<crate::commands::autoselect::CompositeService> = result
+                .services
+                .iter()
+                .filter(|svc| svc.dedicated && svc.percent > 0)
+                .map(|svc| crate::commands::autoselect::CompositeService {
+                    id: svc.id.clone(),
+                    name: svc.name.clone(),
+                    template: svc.template.clone(),
+                    percent: svc.percent,
+                    domains: svc.domains.clone(),
+                })
+                .collect();
+            let can_composite = post_settings.engine == manka_core::Engine::Zapret2
+                && !dedicated.is_empty()
+                && result.common.as_ref().is_some_and(|common| {
+                    let common_cand = result
+                        .results
+                        .iter()
+                        .find(|r| r.template == common.template && r.start_error.is_none());
+                    let common_control = common_cand.is_none_or(|c| c.control_ok);
+                    let common_critical = common_cand.is_none_or(|c| c.critical_ok);
+                    // Estimate the split result as the common score plus the
+                    // services that actually get a dedicated profile. Counting
+                    // every group would dilute a good split with groups that
+                    // deliberately stay on the common strategy.
+                    let mut sum = common.percent as u64;
+                    let mut count = 1u64;
+                    for svc in &dedicated {
+                        sum += svc.percent as u64;
+                        count += 1;
+                    }
+                    let split_percent = (sum / count) as u32;
+                    common_control
+                        && watchdog::is_worth_applying_ranked(
+                            split_percent,
+                            common_critical,
+                            current_percent,
+                            current_critical,
+                        )
+                });
+
+            if can_composite {
+                if let Some(common) = result.common.as_ref() {
+                    let selection = crate::commands::autoselect::CompositeSelection {
+                        base_template: common.template.clone(),
+                        base_percent: common.percent,
+                        services: dedicated,
+                    };
+                    match crate::commands::autoselect::apply_composite_impl(&app, &state, selection)
+                        .await
+                    {
+                        Ok(saved) => {
+                            let mut s = settings_of(&state);
+                            s.watchdog_prev_strategy = rollback_id;
+                            s.watchdog_applied_strategy = saved.id.clone();
+                            s.watchdog_recheck_at = finished_at + watchdog::RECHECK_DELAY_MS;
+                            let _ = persist_settings(&state, &s);
+                            app_log(
+                                &state,
+                                &format!(
+                                    "watchdog: applied composite «{}» ({}%), recheck scheduled",
+                                    saved.name, common.percent
+                                ),
+                            );
+                            let _ = app.emit(
+                                "watchdog-fixed",
+                                serde_json::json!({ "name": saved.name, "percent": common.percent }),
+                            );
+                            refresh_tray(&app).await;
+                            let _ = app.emit("status-changed", ());
+                            continue;
+                        }
+                        Err(e) => {
+                            app_log(
+                                &state,
+                                &format!("watchdog: composite apply failed ({e}), falling back to single"),
+                            );
+                        }
+                    }
+                }
+            }
+
             match applied {
                 Some(best) => {
                     if let Ok(saved) = repository::save_auto(
@@ -415,31 +546,21 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                         &best.template,
                         best.percent,
                     ) {
-                        // Roll back to the last *verified* strategy when we
-                        // have one; otherwise to whatever was active before.
-                        let rollback_id = {
-                            let kg = &settings.last_known_good;
-                            if !kg.is_empty() && repository::by_id(&state.paths, kg).is_some() {
-                                kg.clone()
-                            } else {
-                                prev_active
-                                    .as_ref()
-                                    .map(|a| a.id.clone())
-                                    .unwrap_or_default()
-                            }
-                        };
                         let mut s = settings_of(&state);
                         s.set_active(saved.engine, &saved.id);
                         s.engine = saved.engine;
-                        s.last_check = manka_core::util::now_ms();
+                        // Single strategy replaces any previous composite split.
+                        s.service_profiles
+                            .retain(|_, profile| profile.strategy_id == saved.id);
+                        s.last_check = finished_at;
                         s.last_check_rate = best.percent as i64;
                         // The scheduled recheck below is the next health
                         // check. Do not let the regular watchdog run first.
-                        s.last_watchdog_check = now;
+                        s.last_watchdog_check = finished_at;
                         s.watchdog_fail_streak = 0;
                         s.watchdog_prev_strategy = rollback_id;
                         s.watchdog_applied_strategy = saved.id.clone();
-                        s.watchdog_recheck_at = now + watchdog::RECHECK_DELAY_MS;
+                        s.watchdog_recheck_at = finished_at + watchdog::RECHECK_DELAY_MS;
                         if network::is_usable(&s.network_key) {
                             s.network_profiles.insert(
                                 s.network_key.clone(),
@@ -449,7 +570,7 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                                     strategy_id: saved.id.clone(),
                                     strategy_name: saved.name.clone(),
                                     percent: best.percent,
-                                    updated_at: now,
+                                    updated_at: finished_at,
                                 },
                             );
                         }

@@ -119,8 +119,10 @@ pub async fn youtube_video_targets(timeout_sec: u32) -> Vec<String> {
         return cached;
     };
 
-    let re =
-        Regex::new(r"(?i)rr[0-9]+---sn-[a-z0-9-]+\.googlevideo\.com").expect("video host regex");
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"(?i)rr[0-9]+---sn-[a-z0-9-]+\.googlevideo\.com").expect("video host regex")
+    });
     let mut hosts: Vec<String> = Vec::new();
     for m in re.find_iter(&html) {
         let host = m.as_str().to_ascii_lowercase();
@@ -146,6 +148,31 @@ pub async fn youtube_video_targets(timeout_sec: u32) -> Vec<String> {
 
 pub const DISCORD_GATEWAY_URL: &str = "wss://gateway.discord.gg/?v=10&encoding=json";
 
+/// Connect TCP preferring IPv4 addresses first with a short per-address
+/// timeout so a blackholed IPv6 route never consumes the whole probe budget.
+fn connect_tcp_v4_first(
+    host: &str,
+    port: u16,
+    total_timeout: Duration,
+) -> Result<std::net::TcpStream, String> {
+    use std::net::{TcpStream, ToSocketAddrs};
+
+    let mut addrs: Vec<std::net::SocketAddr> = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| format!("DNS: {e}"))?
+        .collect();
+    addrs.sort_by_key(|a| if a.is_ipv4() { 0 } else { 1 });
+    let per_addr = total_timeout.min(Duration::from_secs(3));
+    let mut last_error = "не удалось подключиться".to_string();
+    for addr in addrs.into_iter().take(4) {
+        match TcpStream::connect_timeout(&addr, per_addr) {
+            Ok(stream) => return Ok(stream),
+            Err(e) => last_error = e.to_string(),
+        }
+    }
+    Err(last_error)
+}
+
 /// Discord is not its web page. The desktop client lives on a WebSocket
 /// gateway: a strategy can return 200/404 for `discord.com` and still be
 /// useless because the gateway never upgrades to 101. The check is a real
@@ -153,17 +180,9 @@ pub const DISCORD_GATEWAY_URL: &str = "wss://gateway.discord.gg/?v=10&encoding=j
 /// the client uses.
 fn discord_gateway_blocking(timeout_sec: u64) -> Result<(), String> {
     use std::io::{Read, Write};
-    use std::net::{TcpStream, ToSocketAddrs};
 
     let timeout = Duration::from_secs(timeout_sec.clamp(2, 15));
-    let addrs = ("gateway.discord.gg", 443)
-        .to_socket_addrs()
-        .map_err(|e| format!("DNS: {e}"))?;
-    let mut last_error = "не удалось подключиться".to_string();
-    let tcp = addrs
-        .filter_map(|addr| TcpStream::connect_timeout(&addr, timeout).ok())
-        .next()
-        .ok_or(last_error.clone())?;
+    let tcp = connect_tcp_v4_first("gateway.discord.gg", 443, timeout)?;
     tcp.set_read_timeout(Some(timeout)).ok();
     tcp.set_write_timeout(Some(timeout)).ok();
 
@@ -208,8 +227,7 @@ fn discord_gateway_blocking(timeout_sec: u64) -> Result<(), String> {
     let text = String::from_utf8_lossy(&response);
     let first = text.lines().next().unwrap_or_default();
     if !first.contains(" 101 ") {
-        last_error = format!("gateway: {first}");
-        return Err(last_error);
+        return Err(format!("gateway: {first}"));
     }
     if !text.to_ascii_lowercase().contains("upgrade: websocket") {
         return Err("gateway: no Upgrade: websocket".into());
@@ -381,27 +399,11 @@ pub async fn check_discord_voice(endpoint: &str, timeout_sec: u32) -> SiteResult
 /// #18993 proved the same server can refuse 8443 while accepting 443. The
 /// handshake (not a plain TCP connect) is what the provider's DPI breaks.
 fn rtc_handshake_blocking(endpoint: &str, timeout: Duration) -> Result<(), String> {
-    use std::net::{TcpStream, ToSocketAddrs};
-
     let (host, port) = endpoint
         .rsplit_once(':')
         .ok_or_else(|| "bad endpoint".to_string())?;
     let port: u16 = port.parse().map_err(|_| "bad port".to_string())?;
-    let addrs = (host, port)
-        .to_socket_addrs()
-        .map_err(|e| format!("DNS: {e}"))?;
-    let mut last_error = "не удалось подключиться".to_string();
-    let mut tcp = None;
-    for addr in addrs {
-        match TcpStream::connect_timeout(&addr, timeout) {
-            Ok(stream) => {
-                tcp = Some(stream);
-                break;
-            }
-            Err(e) => last_error = e.to_string(),
-        }
-    }
-    let tcp = tcp.ok_or(last_error)?;
+    let tcp = connect_tcp_v4_first(host, port, timeout)?;
     tcp.set_read_timeout(Some(timeout)).ok();
     tcp.set_write_timeout(Some(timeout)).ok();
     let connector = native_tls::TlsConnector::builder()
@@ -419,7 +421,7 @@ pub async fn check_discord_rtc(endpoint: &str, timeout_sec: u32) -> SiteResult {
     let endpoint = endpoint.to_string();
     let probe_endpoint = endpoint.clone();
     let result = tokio::time::timeout(
-        timeout,
+        timeout + Duration::from_secs(2),
         tokio::task::spawn_blocking(move || rtc_handshake_blocking(&probe_endpoint, timeout)),
     )
     .await;
@@ -447,9 +449,13 @@ pub async fn check_discord_rtc(endpoint: &str, timeout_sec: u32) -> SiteResult {
 pub async fn check_discord_gateway(timeout_sec: u32) -> SiteResult {
     let started = Instant::now();
     let timeout = timeout_sec.clamp(2, 15) as u64;
-    let result = tokio::task::spawn_blocking(move || discord_gateway_blocking(timeout)).await;
+    let result = tokio::time::timeout(
+        Duration::from_secs(timeout + 2),
+        tokio::task::spawn_blocking(move || discord_gateway_blocking(timeout)),
+    )
+    .await;
     match result {
-        Ok(Ok(())) => SiteResult {
+        Ok(Ok(Ok(()))) => SiteResult {
             url: DISCORD_GATEWAY_URL.to_string(),
             ok: 1,
             total: 1,
@@ -458,7 +464,7 @@ pub async fn check_discord_gateway(timeout_sec: u32) -> SiteResult {
             bytes: 0,
             error: None,
         },
-        Ok(Err(e)) => SiteResult {
+        Ok(Ok(Err(e))) => SiteResult {
             url: DISCORD_GATEWAY_URL.to_string(),
             ok: 0,
             total: 1,
@@ -467,7 +473,7 @@ pub async fn check_discord_gateway(timeout_sec: u32) -> SiteResult {
             bytes: 0,
             error: Some(e),
         },
-        Err(e) => SiteResult {
+        Ok(Err(e)) => SiteResult {
             url: DISCORD_GATEWAY_URL.to_string(),
             ok: 0,
             total: 1,
@@ -475,6 +481,15 @@ pub async fn check_discord_gateway(timeout_sec: u32) -> SiteResult {
             status: None,
             bytes: 0,
             error: Some(format!("gateway task: {e}")),
+        },
+        Err(_) => SiteResult {
+            url: DISCORD_GATEWAY_URL.to_string(),
+            ok: 0,
+            total: 1,
+            avg_ms: 0,
+            status: None,
+            bytes: 0,
+            error: Some("timeout".into()),
         },
     }
 }
@@ -628,8 +643,12 @@ async fn once(client: &Client, url: &str) -> Result<(u16, u64), String> {
     let status = resp.status().as_u16();
     // `generate_204` is used for the real YouTube video edge. A 400/404 from
     // an edge that accepts TCP but cannot serve video must not count as a
-    // working video path.
+    // working video path. Likewise 5xx (502 from local PAC, 520-524 from CF)
+    // means the origin/edge failed, not that the bypass worked.
     if url.ends_with("/generate_204") && status != 204 {
+        return Err(format!("HTTP {status}"));
+    }
+    if status >= 500 {
         return Err(format!("HTTP {status}"));
     }
     let declared = resp.content_length();

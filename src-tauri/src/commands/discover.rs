@@ -97,6 +97,7 @@ pub async fn compose_service_strategy(
         template,
     );
     strategy.source = Source::User;
+    strategy.kit_id = base.kit_id.clone();
     strategy.score = Some(request.percent.min(100));
     strategy.created_at = manka_core::util::now_ms();
     strategy.variables = base.variables.clone();

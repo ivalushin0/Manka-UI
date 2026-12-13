@@ -236,6 +236,15 @@ impl Edges {
             self.whatsapp.or(self.instagram)
         }
     }
+
+    fn alternate(&self, host: &str, primary: IpAddr) -> Option<IpAddr> {
+        let other = if host.contains("instagram") || host.contains("fbcdn") {
+            self.whatsapp
+        } else {
+            self.instagram
+        };
+        other.filter(|ip| *ip != primary)
+    }
 }
 
 async fn all_ips(host: &'static str) -> Vec<IpAddr> {
@@ -322,16 +331,48 @@ async fn resolve_edges(candidates: &[IpAddr]) -> Edges {
     }
 }
 
+/// Read HTTP request headers up to `\r\n\r\n` with a short timeout so
+/// fragmented headers never spill into the upstream TLS stream.
+async fn read_http_head(client: &mut TcpStream) -> Option<(String, Vec<u8>)> {
+    let mut buf = Vec::with_capacity(1024);
+    let mut tmp = [0u8; 1024];
+    let deadline = Duration::from_secs(5);
+    loop {
+        let n = tokio::time::timeout(deadline, client.read(&mut tmp))
+            .await
+            .ok()?
+            .ok()?;
+        if n == 0 {
+            return None;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+            let head = String::from_utf8_lossy(&buf[..end + 4]).to_string();
+            let rest = buf[end + 4..].to_vec();
+            return Some((head, rest));
+        }
+        if buf.len() >= 8192 {
+            return None;
+        }
+    }
+}
+
+async fn connect_edge_fast(edge: IpAddr) -> Option<TcpStream> {
+    tokio::time::timeout(Duration::from_secs(3), TcpStream::connect((edge, 443)))
+        .await
+        .ok()?
+        .ok()
+}
+
 async fn serve(
     mut client: TcpStream,
     edges: std::sync::Arc<tokio::sync::RwLock<Edges>>,
     pac: String,
+    reprobe: std::sync::Arc<tokio::sync::Notify>,
 ) {
-    let mut buf = [0u8; 2048];
-    let Ok(n) = client.read(&mut buf).await else {
+    let Some((head, rest)) = read_http_head(&mut client).await else {
         return;
     };
-    let head = String::from_utf8_lossy(&buf[..n]);
     if head.starts_with("GET /proxy.pac") {
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/x-ns-proxy-autoconfig\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -355,29 +396,52 @@ async fn serve(
         .next()
         .unwrap_or_default()
         .to_lowercase();
-    let edge = {
+    let (primary, alt) = {
         let current = edges.read().await;
-        current.route(&host)
+        let Some(p) = current.route(&host) else {
+            // Standby: no verified edge for this role. Fail fast so the browser
+            // falls back to DIRECT (PAC lists `; DIRECT`) instead of hanging.
+            drop(current);
+            let _ = client
+                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                .await;
+            return;
+        };
+        (p, current.alternate(&host, p))
     };
-    let Some(edge) = edge else {
-        // Standby: no verified edge for this role. Fail fast so the browser
-        // falls back to DIRECT (PAC lists `; DIRECT`) instead of hanging.
-        let _ = client
-            .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
-            .await;
-        return;
-    };
-    let Ok(mut upstream) = TcpStream::connect((edge, 443)).await else {
-        let _ = client
-            .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
-            .await;
-        return;
+    let mut upstream = match connect_edge_fast(primary).await {
+        Some(s) => s,
+        None => {
+            // Primary edge stalled/blocked: trigger background re-probe and try
+            // the alternate role edge right away instead of hanging 21s.
+            reprobe.notify_one();
+            match alt {
+                Some(alt_ip) => match connect_edge_fast(alt_ip).await {
+                    Some(s) => s,
+                    None => {
+                        let _ = client
+                            .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                            .await;
+                        return;
+                    }
+                },
+                None => {
+                    let _ = client
+                        .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                        .await;
+                    return;
+                }
+            }
+        }
     };
     if client
         .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
         .await
         .is_err()
     {
+        return;
+    }
+    if !rest.is_empty() && upstream.write_all(&rest).await.is_err() {
         return;
     }
     let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
@@ -394,12 +458,12 @@ fn activate(port: u16) -> Result<(), String> {
             "уже настроен другой PAC ({existing}); не перезаписываю"
         ));
     }
-    // A corporate static proxy wins over Manka: switching ProxyEnable on with
-    // a ProxyServer configured would silently move company traffic onto the
-    // local proxy. Manka refuses instead and says so in the log.
+    // Never turn on ProxyEnable while a static ProxyServer is present in the
+    // registry (even if currently disabled): enabling ProxyEnable=1 would
+    // activate that stale manual proxy for all Windows traffic.
     let enable = manka_core::util::reg_get_dword_hkcu(subkey, PROXY_ENABLE).unwrap_or(0);
     let server = manka_core::util::reg_get_hkcu(subkey, PROXY_SERVER).unwrap_or_default();
-    if enable == 1 && !server.trim().is_empty() {
+    if !server.trim().is_empty() {
         return Err(format!(
             "в системе уже задан прокси ({server}); не перезаписываю настройки браузера"
         ));
@@ -445,7 +509,21 @@ pub async fn start(
     let _ = PAC_URL.set(format!("http://127.0.0.1:{port}/proxy.pac"));
     let mut active = match initial.any() {
         true => activate(port).is_ok(),
-        false => false,
+        false => {
+            // If an earlier crash left our own local PAC behind while no edge
+            // is reachable now, clean it up instead of leaving a dead proxy.
+            // Compare the exact URL, not just the 127.0.0.1 shape: another
+            // portable app may legitimately use its own local PAC.
+            let current_pac = read_autoconfig();
+            let ours = PAC_URL
+                .get()
+                .map(|url| current_pac == *url)
+                .unwrap_or(false);
+            if ours {
+                clear_own_pac();
+            }
+            false
+        }
     };
     if !active {
         manka_core::util::append_log(
@@ -459,7 +537,9 @@ pub async fn start(
     }
     let pac = pac_body(port);
     let edges = std::sync::Arc::new(tokio::sync::RwLock::new(initial));
+    let reprobe = std::sync::Arc::new(tokio::sync::Notify::new());
     let shared = edges.clone();
+    let shared_reprobe = reprobe.clone();
     tokio::spawn(async move {
         loop {
             let Ok((client, _)) = listener.accept().await else {
@@ -467,41 +547,63 @@ pub async fn start(
             };
             let pac = pac.clone();
             let edges = shared.clone();
-            tokio::spawn(async move { serve(client, edges, pac).await });
+            let reprobe = shared_reprobe.clone();
+            tokio::spawn(async move { serve(client, edges, pac, reprobe).await });
         }
     });
-    // Meta blocks individual IPs dynamically. Re-probe in the background,
-    // switch edges and (de)activate the system proxy without a restart.
+    // Meta blocks individual IPs dynamically. Re-probe in the background (or
+    // immediately when a CONNECT fails), switch edges and (de)activate the
+    // system proxy without a restart.
     let maintenance = edges.clone();
     let maintenance_log = log.clone();
     tokio::spawn(async move {
+        let mut last_probe = tokio::time::Instant::now();
+        let mut empty_streak = 0u32;
         loop {
-            tokio::time::sleep(Duration::from_secs(120)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(120)) => {}
+                _ = reprobe.notified() => {
+                    // Debounce bursts of concurrent CONNECT failures.
+                    if last_probe.elapsed() < Duration::from_secs(10) {
+                        continue;
+                    }
+                }
+            }
+            last_probe = tokio::time::Instant::now();
             let candidates = edge_candidates().await;
             let next = resolve_edges(&candidates).await;
             let any = next.any();
             *maintenance.write().await = next;
-            if any && !active {
-                match activate(port) {
-                    Ok(()) => {
-                        active = true;
-                        manka_core::util::append_log(
+            if any {
+                empty_streak = 0;
+                if !active {
+                    match activate(port) {
+                        Ok(()) => {
+                            active = true;
+                            manka_core::util::append_log(
+                                &maintenance_log,
+                                "whatsapp/instagram proxy enabled: Meta edge became reachable",
+                            );
+                        }
+                        Err(e) => manka_core::util::append_log(
                             &maintenance_log,
-                            "whatsapp/instagram proxy enabled: Meta edge became reachable",
-                        );
+                            &format!("whatsapp/instagram proxy could not enable: {e}"),
+                        ),
                     }
-                    Err(e) => manka_core::util::append_log(
-                        &maintenance_log,
-                        &format!("whatsapp/instagram proxy could not enable: {e}"),
-                    ),
                 }
-            } else if !any && active {
-                clear_own_pac();
-                active = false;
-                manka_core::util::append_log(
-                    &maintenance_log,
-                    "whatsapp/instagram proxy disabled: every Meta edge became unreachable",
-                );
+            } else if active {
+                // Require two consecutive misses before tearing down the PAC
+                // so a brief Wi-Fi reconnect after sleep does not drop Chrome
+                // into cached DIRECT mode.
+                empty_streak += 1;
+                if empty_streak >= 2 {
+                    clear_own_pac();
+                    active = false;
+                    manka_core::util::append_log(
+                        &maintenance_log,
+                        "whatsapp/instagram proxy disabled: every Meta edge became unreachable",
+                    );
+                }
             }
         }
     });

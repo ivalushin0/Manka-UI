@@ -406,10 +406,10 @@ pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
         Some(state) => {
             // A driver running while no winws exists is stuck: it keeps its
             // .sys locked (component reinstall fails with os error 32) and
-            // blocks a fresh engine start. Only a reboot releases it.
-            let busy = util::find_processes(&["winws.exe", "winws2.exe"])
-                .into_iter()
-                .any(|(_, _, p)| !p.is_empty());
+            // blocks a fresh engine start. Only a reboot releases it. Check
+            // process existence regardless of path visibility: an elevated
+            // winws2 hides its image path from a non-elevated Doctor query.
+            let busy = !util::find_processes(&["winws.exe", "winws2.exe"]).is_empty();
             let (status, detail) = match state.as_str() {
                 "RUNNING" if busy => ("ok", format!("состояние: {state}")),
                 "RUNNING" => (

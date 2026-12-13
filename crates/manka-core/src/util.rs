@@ -1041,9 +1041,9 @@ pub fn is_elevated() -> bool {
     true
 }
 
-/// Relaunch the current executable with a UAC prompt.
+/// Relaunch the current executable with a UAC prompt and optional arguments.
 #[cfg(windows)]
-pub fn relaunch_elevated() -> Result<(), String> {
+pub fn relaunch_elevated_with_args(args: &str) -> Result<(), String> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -1055,12 +1055,14 @@ pub fn relaunch_elevated() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let exe_w = wide(exe.as_os_str());
     let verb = wide(OsStr::new("runas"));
+    let args_w = (!args.is_empty()).then(|| wide(OsStr::new(args)));
+    let args_ptr = args_w.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
     let result = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
             verb.as_ptr(),
             exe_w.as_ptr(),
-            std::ptr::null(),
+            args_ptr,
             std::ptr::null(),
             SW_SHOWNORMAL,
         )
@@ -1070,6 +1072,17 @@ pub fn relaunch_elevated() -> Result<(), String> {
     } else {
         Err(format!("ShellExecuteW failed: {result}"))
     }
+}
+
+/// Relaunch the current executable with a UAC prompt.
+#[cfg(windows)]
+pub fn relaunch_elevated() -> Result<(), String> {
+    relaunch_elevated_with_args("")
+}
+
+#[cfg(not(windows))]
+pub fn relaunch_elevated_with_args(_args: &str) -> Result<(), String> {
+    Err("elevation is only needed on Windows".into())
 }
 
 #[cfg(not(windows))]

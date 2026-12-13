@@ -25,6 +25,29 @@ use crate::tray::{build_tray, create_tray_panel, refresh_tray};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // When relaunched with UAC (`--relaunch-wait`), wait briefly for the old
+    // non-elevated instance to exit so `tauri_plugin_single_instance` binds
+    // cleanly instead of waking up the dying instance.
+    if std::env::args().any(|a| a == "--relaunch-wait") {
+        let self_pid = std::process::id();
+        let self_name = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()));
+        if let Some(name) = self_name {
+            for _ in 0..30 {
+                let other_alive = manka_core::util::find_processes(&[&name])
+                    .into_iter()
+                    .any(|(pid, _, _)| pid != self_pid);
+                if !other_alive {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        } else {
+            std::thread::sleep(Duration::from_millis(800));
+        }
+    }
+
     let paths = Paths::detect();
     let _ = paths.ensure();
     let _ = manka_core::settings::ensure_exclude_list(&paths);
@@ -69,6 +92,7 @@ pub fn run() {
         processes: ProcessManager::default(),
         cancel: AtomicBool::new(false),
         auto_lock: tokio::sync::Mutex::new(()),
+        engine_lock: tokio::sync::Mutex::new(()),
         list_check_cancel: AtomicBool::new(false),
         list_check_lock: tokio::sync::Mutex::new(()),
         monitor: Mutex::new(manka_core::monitor::MonitorState::default()),

@@ -553,7 +553,7 @@ pub fn ensure_exclude_list(paths: &Paths) -> std::io::Result<()> {
         }
         kept.push(line);
     }
-    let existing: Vec<String> = kept
+    let existing: std::collections::HashSet<String> = kept
         .iter()
         .map(|l| l.trim().trim_start_matches('^').to_lowercase())
         .collect();
@@ -577,7 +577,7 @@ pub fn ensure_exclude_list(paths: &Paths) -> std::io::Result<()> {
     let mut missing: Vec<&str> = REQUIRED
         .iter()
         .copied()
-        .filter(|d| !existing.iter().any(|e| e == d))
+        .filter(|d| !existing.contains(*d))
         .collect();
     for entry in defaults {
         let key = entry.trim_start_matches('^').to_lowercase();
@@ -610,7 +610,7 @@ pub fn ensure_hostlist(paths: &Paths) -> std::io::Result<()> {
     // for YouTube sign-in added `accounts.youtube.com` here; without a merge
     // every existing installation kept the old file and stayed broken.
     let text = std::fs::read_to_string(&file)?;
-    let existing: Vec<String> = text
+    let existing: std::collections::HashSet<String> = text
         .lines()
         .map(|l| l.trim().trim_start_matches('^').to_lowercase())
         .collect();

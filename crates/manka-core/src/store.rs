@@ -41,7 +41,8 @@ fn json_of(text: &str) -> Option<Value> {
 
 /// `$LOADDYNAMIC(path)` fields of the store index.
 fn dynamic(paths: &Paths, value: &str, lang: &str) -> String {
-    let re = Regex::new(r"^\$LOADDYNAMIC\((.*)\)$").unwrap();
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"^\$LOADDYNAMIC\((.*)\)$").expect("loaddynamic regex"));
     let trimmed = value.trim();
     let Some(caps) = re.captures(trimmed) else {
         return value.to_string();
@@ -542,7 +543,9 @@ fn load_strings(kit: &Path) -> (BTreeMap<String, String>, String) {
 }
 
 fn localize(text: &str, strings: &BTreeMap<String, String>) -> String {
-    let re = Regex::new(r"\$LOADSTRING\(([^)]*)\)").unwrap();
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    static WS: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let re = RE.get_or_init(|| Regex::new(r"\$LOADSTRING\(([^)]*)\)").expect("loadstring regex"));
     let out = re.replace_all(text, |caps: &regex::Captures| {
         let key = caps[1].trim();
         strings
@@ -550,7 +553,7 @@ fn localize(text: &str, strings: &BTreeMap<String, String>) -> String {
             .cloned()
             .unwrap_or_else(|| caps[1].to_string())
     });
-    let ws = Regex::new(r"\s+").unwrap();
+    let ws = WS.get_or_init(|| Regex::new(r"\s+").expect("ws regex"));
     ws.replace_all(&out, " ").trim().to_string()
 }
 
