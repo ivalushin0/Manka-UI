@@ -634,14 +634,26 @@ pub fn render(
     }
 
     let exe = if strategy.engine.supports_windows() {
-        paths
-            .engine_dir()
-            .map(|dir| dir.join(strategy.engine.exe()))
-            .filter(|p| p.exists())
+        if strategy.engine == Engine::Byedpi {
+            // ByeDPI is distributed inside CDPI kits; the binary may sit in a
+            // subdirectory next to the preset. No separate component install
+            // is required when the kit ships ciadpi.exe.
+            kit_dir.and_then(|dir| crate::paths::find_exe(dir, "ciadpi"))
+        } else {
+            paths
+                .engine_dir()
+                .map(|dir| dir.join(strategy.engine.exe()))
+                .filter(|p| p.exists())
+        }
     } else {
         None
     };
-    let working_dir = paths.engine_dir();
+    let working_dir = if strategy.engine == Engine::Byedpi {
+        exe.as_ref()
+            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+    } else {
+        paths.engine_dir()
+    };
 
     Ok(Rendered {
         command_line: join(&cleaned),

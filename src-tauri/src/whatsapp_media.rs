@@ -56,6 +56,8 @@ static PAC_URL: OnceLock<String> = OnceLock::new();
 /// User setting: may Manka publish its PAC into Windows? The local proxy is
 /// allowed to stay alive in standby; only the system proxy switch is gated.
 static PAC_ENABLED: AtomicBool = AtomicBool::new(true);
+static WHATSAPP_ENABLED: AtomicBool = AtomicBool::new(true);
+static INSTAGRAM_ENABLED: AtomicBool = AtomicBool::new(true);
 /// Wakes the maintenance loop when the user toggles PAC or a network change
 /// makes the current edge stale.
 static REPROBE: OnceLock<std::sync::Arc<tokio::sync::Notify>> = OnceLock::new();
@@ -77,6 +79,21 @@ pub fn set_enabled(enabled: bool) {
         }
     } else if let Some(reprobe) = REPROBE.get() {
         reprobe.notify_one();
+    }
+}
+
+/// Select which Meta services the PAC sends through the local proxy. The
+/// master `set_enabled` still decides whether the PAC is published at all.
+pub fn set_services(whatsapp: bool, instagram: bool) {
+    WHATSAPP_ENABLED.store(whatsapp, Ordering::Relaxed);
+    INSTAGRAM_ENABLED.store(instagram, Ordering::Relaxed);
+    if enabled() {
+        // The PAC body is built per request, so only the browser cache needs
+        // a nudge. Re-publishing the same URL also refreshes WinINET.
+        if let Some(url) = PAC_URL.get() {
+            let _ = write_autoconfig(url);
+            notify_proxy_change();
+        }
     }
 }
 
@@ -118,27 +135,41 @@ fn notify_proxy_change() {
 #[cfg(not(windows))]
 fn notify_proxy_change() {}
 
-fn pac_body(port: u16) -> String {
-    format!(
-        r#"function FindProxyForURL(url, host) {{
-  host = host.toLowerCase();
-  // Media hosts on this subdomain use their own certificate and are reachable
+fn pac_body(port: u16, whatsapp: bool, instagram: bool) -> String {
+    let whatsapp_rules = if whatsapp {
+        r#"  // Media hosts on this subdomain use their own certificate and are reachable
   // directly; routing them through a shared edge breaks TLS verification.
-  if (dnsDomainIs(host, ".fna.whatsapp.net")) {{ return "DIRECT"; }}
+  if (dnsDomainIs(host, ".fna.whatsapp.net")) { return "DIRECT"; }
   if (host === "whatsapp.com" || dnsDomainIs(host, ".whatsapp.com") ||
-      host === "whatsapp.net" || dnsDomainIs(host, ".whatsapp.net") ||
-      host === "instagram.com" || dnsDomainIs(host, ".instagram.com")) {{
-    return "PROXY 127.0.0.1:{port}; DIRECT";
-  }}
+      host === "whatsapp.net" || dnsDomainIs(host, ".whatsapp.net")) {
+    return "PROXY 127.0.0.1:PORT; DIRECT";
+  }
+"#
+        .replace("PORT", &port.to_string())
+    } else {
+        String::new()
+    };
+    let instagram_rules = if instagram {
+        r#"  if (host === "instagram.com" || dnsDomainIs(host, ".instagram.com")) {
+    return "PROXY 127.0.0.1:PORT; DIRECT";
+  }
   // Instagram photo/video CDNs are reachable directly with the DPI bypass.
   // Proxying a signed `scontent*.cdninstagram.com` URL through a shared Meta
   // edge returned 404/ERR_FAILED: the signature belongs to a concrete CDN
   // node, not to the frontend that serves instagram.com. Leave media DIRECT.
   if (host === "cdninstagram.com" || dnsDomainIs(host, ".cdninstagram.com") ||
-      host === "fbcdn.net" || dnsDomainIs(host, ".fbcdn.net")) {{
+      host === "fbcdn.net" || dnsDomainIs(host, ".fbcdn.net")) {
     return "DIRECT";
-  }}
-  return "DIRECT";
+  }
+"#
+        .replace("PORT", &port.to_string())
+    } else {
+        String::new()
+    };
+    format!(
+        r#"function FindProxyForURL(url, host) {{
+  host = host.toLowerCase();
+{whatsapp_rules}{instagram_rules}  return "DIRECT";
 }}
 "#
     )
@@ -402,13 +433,18 @@ async fn connect_edge_fast(edge: IpAddr) -> Option<TcpStream> {
 async fn serve(
     mut client: TcpStream,
     edges: std::sync::Arc<tokio::sync::RwLock<Edges>>,
-    pac: String,
+    pac_port: u16,
     reprobe: std::sync::Arc<tokio::sync::Notify>,
 ) {
     let Some((head, rest)) = read_http_head(&mut client).await else {
         return;
     };
     if head.starts_with("GET /proxy.pac") {
+        let pac = pac_body(
+            pac_port,
+            WHATSAPP_ENABLED.load(Ordering::Relaxed),
+            INSTAGRAM_ENABLED.load(Ordering::Relaxed),
+        );
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/x-ns-proxy-autoconfig\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             pac.len(),
@@ -574,7 +610,6 @@ pub async fn start(
             },
         );
     }
-    let pac = pac_body(port);
     let edges = std::sync::Arc::new(tokio::sync::RwLock::new(initial));
     let reprobe = std::sync::Arc::new(tokio::sync::Notify::new());
     let _ = REPROBE.set(reprobe.clone());
@@ -585,10 +620,10 @@ pub async fn start(
             let Ok((client, _)) = listener.accept().await else {
                 break;
             };
-            let pac = pac.clone();
+            let pac_port = port;
             let edges = shared.clone();
             let reprobe = shared_reprobe.clone();
-            tokio::spawn(async move { serve(client, edges, pac, reprobe).await });
+            tokio::spawn(async move { serve(client, edges, pac_port, reprobe).await });
         }
     });
     // Meta blocks individual IPs dynamically. Re-probe in the background (or

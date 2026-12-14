@@ -217,6 +217,10 @@ pub fn run() {
                 let state = wa.state::<CoreState>();
                 let log = state.paths.logs().join("app.log");
                 whatsapp_media::set_enabled(settings_of(&state).meta_pac_enabled);
+                whatsapp_media::set_services(
+                    settings_of(&state).meta_pac_whatsapp,
+                    settings_of(&state).meta_pac_instagram,
+                );
                 match whatsapp_media::start(log).await {
                     Ok((port, wa, ig)) => {
                         let edge = |ip: Option<std::net::IpAddr>| {

@@ -318,6 +318,28 @@
       <div class="small dim" style="line-height:1.5;margin:-2px 0 2px 26px">
         {t("settings.metaPacDesc")}
       </div>
+      {#if settings?.meta_pac_enabled}
+        <div class="row" style="gap:16px;margin:4px 0 2px 26px;flex-wrap:wrap">
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={settings?.meta_pac_whatsapp ?? true}
+              onchange={(e) =>
+                store.saveSettings({ meta_pac_whatsapp: (e.target as HTMLInputElement).checked })}
+            />
+            WhatsApp
+          </label>
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={settings?.meta_pac_instagram ?? true}
+              onchange={(e) =>
+                store.saveSettings({ meta_pac_instagram: (e.target as HTMLInputElement).checked })}
+            />
+            Instagram
+          </label>
+        </div>
+      {/if}
     </div>
   </div>
 

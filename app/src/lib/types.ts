@@ -76,6 +76,8 @@ export interface Settings {
   block_quic: boolean;
   discord_voice: boolean;
   meta_pac_enabled: boolean;
+  meta_pac_whatsapp: boolean;
+  meta_pac_instagram: boolean;
   game_filter_mode: "off" | "tcp" | "udp" | "all";
   game_filter_tcp: string;
   game_filter_udp: string;

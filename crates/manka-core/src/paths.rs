@@ -184,7 +184,7 @@ pub struct ComponentCurrent {
     pub exe_rel: Option<String>,
 }
 
-fn find_exe(dir: &Path, stem: &str) -> Option<PathBuf> {
+pub(crate) fn find_exe(dir: &Path, stem: &str) -> Option<PathBuf> {
     let direct = dir.join(format!("{stem}.exe"));
     if direct.exists() {
         return Some(direct);

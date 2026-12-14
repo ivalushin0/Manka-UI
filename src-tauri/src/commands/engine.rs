@@ -192,6 +192,8 @@ pub async fn save_settings(
         || old.tgws_extra != settings.tgws_extra
         || old.debug_logs != settings.debug_logs;
     let pac_changed = old.meta_pac_enabled != settings.meta_pac_enabled;
+    let meta_services_changed = old.meta_pac_whatsapp != settings.meta_pac_whatsapp
+        || old.meta_pac_instagram != settings.meta_pac_instagram;
     persist_settings(&state, &settings)?;
     if pac_changed {
         crate::whatsapp_media::set_enabled(settings.meta_pac_enabled);
@@ -202,6 +204,19 @@ pub async fn save_settings(
             } else {
                 "Meta PAC disabled by user"
             },
+        );
+    }
+    if meta_services_changed {
+        crate::whatsapp_media::set_services(
+            settings.meta_pac_whatsapp,
+            settings.meta_pac_instagram,
+        );
+        app_log(
+            &state,
+            &format!(
+                "Meta PAC services: whatsapp={} instagram={}",
+                settings.meta_pac_whatsapp, settings.meta_pac_instagram
+            ),
         );
     }
     if engine_changed && settings.enabled {

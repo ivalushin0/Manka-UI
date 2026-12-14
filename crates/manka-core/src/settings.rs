@@ -158,6 +158,12 @@ pub struct Settings {
     /// whether Manka is allowed to publish/activate its PAC in Windows.
     #[serde(default = "default_true")]
     pub meta_pac_enabled: bool,
+    /// Which Meta services the PAC routes through the local proxy. The master
+    /// switch above still controls whether the PAC is published at all.
+    #[serde(default = "default_true")]
+    pub meta_pac_whatsapp: bool,
+    #[serde(default = "default_true")]
+    pub meta_pac_instagram: bool,
     /// off | tcp | udp | all. Widens WinDivert capture to the high game
     /// ports and adds the matching desync profile. Off by default: a wide
     /// UDP filter can interfere with games that do not need help.
@@ -335,6 +341,8 @@ impl Default for Settings {
             block_quic: true,
             discord_voice: true,
             meta_pac_enabled: true,
+            meta_pac_whatsapp: true,
+            meta_pac_instagram: true,
             game_filter_mode: "off".into(),
             game_filter_tcp: default_game_ports(),
             game_filter_udp: default_game_ports(),
