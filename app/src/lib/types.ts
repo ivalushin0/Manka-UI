@@ -105,6 +105,11 @@ export interface Settings {
   dns_custom_v6: string;
   dns_custom_doh: string;
   dns_backup: DnsBackup | null;
+  dns_local_enabled: boolean;
+  dns_local_provider: string;
+  dns_local_doh_url: string;
+  dns_local_upstream: string;
+  dns_local_block_aaaa: boolean;
   ipv6_mode: string;
   ipv6_backup: number | null;
   targets: string[];
@@ -483,6 +488,14 @@ export interface DnsBackup {
   saved_at: number;
 }
 
+export interface ResolverStatus {
+  running: boolean;
+  bound: string[];
+  error: string | null;
+  doh: boolean;
+  hosts_error: string | null;
+}
+
 export interface DnsStatus {
   adapter: string;
   guid: string;
@@ -500,6 +513,11 @@ export interface DnsStatus {
   ipv6_mode: string;
   ipv6_managed: boolean;
   disabled_components: number | null;
+  local_provider: string;
+  local_doh_url: string;
+  local_upstream: string;
+  local_block_aaaa: boolean;
+  resolver: ResolverStatus | null;
 }
 
 export interface LogInfo {

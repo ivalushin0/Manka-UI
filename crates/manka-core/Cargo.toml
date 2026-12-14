@@ -1,6 +1,6 @@
 [package]
 name = "manka-core"
-version = "0.10.0"
+version = "0.10.1"
 edition = "2021"
 description = "Manka core: models, component providers, strategy catalogue, runner, probes"
 
@@ -12,7 +12,7 @@ sha2 = "0.10"
 hex = "0.4"
 rand = "0.10"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
-tokio = { version = "1", features = ["process", "io-util", "sync", "time", "rt", "rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["process", "io-util", "sync", "time", "rt", "rt-multi-thread", "macros", "net"] }
 # native-tls (Schannel on Windows) is used for probes: their TLS fingerprint
 # must look like a regular Windows app, not like rustls, or the watchdog
 # measures a different reality than the browser does.

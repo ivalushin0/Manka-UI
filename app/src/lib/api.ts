@@ -65,6 +65,10 @@ export const api = {
   dnsRevert: () => invoke<DnsStatus>("dns_revert"),
   dnsSetIpv6Mode: (mode: string) =>
     invoke<DnsStatus>("dns_set_ipv6_mode", { mode }),
+  dnsApplyLocal: (localProvider: string, localDoh: string, localUpstream: string, blockAaaa: boolean) =>
+    invoke<DnsStatus>("dns_apply_local", { localProvider, localDoh, localUpstream, blockAaaa }),
+  hostsLoad: () => invoke<string>("hosts_load"),
+  hostsSave: (text: string) => invoke("hosts_save", { text }),
   ipsetGet: () => invoke<string>("ipset_get"),
   ipsetSave: (text: string) => invoke<number>("ipset_save", { text }),
   ipsetBuild: (kind: string) => invoke<string>("ipset_build", { kind }),

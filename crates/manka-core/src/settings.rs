@@ -21,6 +21,14 @@ fn default_ipv6_mode() -> String {
     "default".into()
 }
 
+fn default_dns_local_provider() -> String {
+    "cloudflare".into()
+}
+
+fn default_dns_local_upstream() -> String {
+    "1.1.1.1:53".into()
+}
+
 fn default_targets() -> Vec<String> {
     // All probe groups except Telegram Web. Telegram is restored by the
     // MTProto proxy, not by a DPI desync, so selecting it by default only
@@ -217,6 +225,18 @@ pub struct Settings {
     /// Adapter settings captured before Manka changed DNS; restore on revert.
     #[serde(default)]
     pub dns_backup: Option<DnsBackup>,
+    /// Local DNS resolver in MankaHubd: DoH upstream, hosts overrides and an
+    /// AAAA filter. Works on Windows 10 too because DoH is done in userspace.
+    #[serde(default)]
+    pub dns_local_enabled: bool,
+    #[serde(default = "default_dns_local_provider")]
+    pub dns_local_provider: String,
+    #[serde(default)]
+    pub dns_local_doh_url: String,
+    #[serde(default = "default_dns_local_upstream")]
+    pub dns_local_upstream: String,
+    #[serde(default)]
+    pub dns_local_block_aaaa: bool,
     /// default | prefer_ipv4 | disable_ipv6 — what Manka last applied.
     #[serde(default = "default_ipv6_mode")]
     pub ipv6_mode: String,
@@ -346,6 +366,11 @@ impl Default for Settings {
             dns_custom_v6: String::new(),
             dns_custom_doh: String::new(),
             dns_backup: None,
+            dns_local_enabled: false,
+            dns_local_provider: "cloudflare".into(),
+            dns_local_doh_url: String::new(),
+            dns_local_upstream: "1.1.1.1:53".into(),
+            dns_local_block_aaaa: false,
             ipv6_mode: "default".into(),
             ipv6_backup: None,
 

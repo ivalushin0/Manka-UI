@@ -180,6 +180,13 @@ pub fn resolve_provider(
             &["2620:fe::fe", "2620:fe::9"],
             "https://dns.quad9.net/dns-query",
         ),
+        "local" => {
+            return Ok(ResolvedProvider {
+                v4: vec!["127.0.0.1".into()],
+                v6: vec!["::1".into()],
+                doh: None,
+            });
+        }
         "custom" => {
             let v4 = parse_custom(custom_v4, false)?;
             if v4.is_empty() {

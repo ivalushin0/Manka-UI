@@ -60,6 +60,12 @@
   "dns_backup": null,
   "ipv6_mode": "default",
   "ipv6_backup": null,
+  // Local resolver (0.10.1): MankaHubd listens on 127.0.0.1:53 and ::1:53.
+  "dns_local_enabled": false,
+  "dns_local_provider": "cloudflare",
+  "dns_local_doh_url": "",
+  "dns_local_upstream": "1.1.1.1:53",
+  "dns_local_block_aaaa": false,
 
   "targets": ["youtube", "discord", "general", "instagram", "facebook", "tiktok", "cdn"],
   "custom_targets": "example.com",

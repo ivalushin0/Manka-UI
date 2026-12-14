@@ -438,6 +438,21 @@ class Store {
     }
   }
 
+  async applyLocalDns(localProvider: string, localDoh: string, localUpstream: string, blockAaaa: boolean) {
+    if (this.dnsBusy) return;
+    this.dnsBusy = true;
+    try {
+      this.dns = await api.dnsApplyLocal(localProvider, localDoh, localUpstream, blockAaaa);
+      this.notify(t("dns.applied"));
+      await this.refresh();
+    } catch (e) {
+      this.fail(e);
+      await this.refreshDns();
+    } finally {
+      this.dnsBusy = false;
+    }
+  }
+
   async saveSettings(patch: Partial<Settings>) {
     const s = this.settings;
     if (!s) return;

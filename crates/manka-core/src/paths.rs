@@ -76,6 +76,11 @@ impl Paths {
         self.root.join("settings.json")
     }
 
+    /// User-editable hosts overrides served by the local DNS resolver.
+    pub fn hosts_file(&self) -> PathBuf {
+        self.root.join("hosts.txt")
+    }
+
     pub fn presets_file(&self) -> PathBuf {
         self.root.join("presets.json")
     }

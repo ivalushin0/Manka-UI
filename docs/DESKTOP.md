@@ -1,6 +1,6 @@
 # Manka для Windows — архитектура и состояние
 
-Актуализировано 14.12.2026 под версию 0.10.0.
+Актуализировано 14.12.2026 под версию 0.10.1.
 
 ## 1. Что реализовано
 
@@ -698,3 +698,42 @@ Zapret's desync.
   `--hostlist-domains=<service set>` and the base TLS profiles exclude those
   domains via `--hostlist-exclude-domains`. The common `effective-hostlist.txt`
   remains only for the base profile; no 0.10.0 change was needed.
+
+## 22. Local DNS resolver in MankaHubd (0.10.1)
+
+The DNS screen can switch from "set a public resolver" to **Manka local DNS**:
+the service listens on `127.0.0.1:53` and `[::1]:53` (UDP and TCP), performs
+DNS-over-HTTPS itself, serves user hosts overrides and optionally refuses AAAA.
+
+- **Why in the service.** A resident resolver must outlive the GUI and must not
+  create a console window. `manka-core/src/dns_server.rs` runs as a task inside
+  `MankaHubd`; `Hub::sync_dns_resolver` starts, restarts or stops it from the
+  current `dns_local_*` settings. `dns_ensure_local` over the pipe waits for the
+  bind before the GUI changes the adapter to `127.0.0.1`, so a failed bind never
+  leaves the machine without DNS. `dns_reload` stops it after the adapter has
+  been restored.
+- **DoH in userspace.** Queries are POSTed to the configured DoH template with
+  `application/dns-message` (reqwest, `no_proxy`, 5 s timeout). If DoH fails, the
+  resolver falls back to the UDP upstream; that is also the Windows 10 path,
+  where native DoH templates are unavailable. AAAA queries are answered with
+  `NOERROR/0 answers` before any upstream call when blocking is enabled.
+- **Hosts.** `data/hosts.txt` (`IP domain [alias...]`, `#` comments) is validated
+  on save and reloaded every two seconds by the resolver, so no service restart
+  is needed. It applies only in local-resolver mode; the Windows hosts file is
+  never edited.
+- **Windows UDP reset.** A UDP socket on Windows can return
+  `WSAECONNRESET`/`ConnectionReset` after an ICMP port-unreachable from a client
+  that closed early. Treating that as fatal silently killed the IPv4 listener;
+  the loop now ignores it and keeps serving.
+- **Tests.** Pure tests cover hosts parsing, DNS wire question/reply building,
+  AAAA blocking and empty host families. An ignored live test binds
+  `127.0.0.1:15353`, sends real UDP queries and checks hosts + AAAA; the live
+  system test switched the adapter to 127.0.0.1, resolved a hosts entry and
+  `example.com` through DoH, saw empty AAAA, then restored `77.88.8.8/7`.
+
+## 23. WM_POWERBROADCAST (0.10.1)
+
+A hidden top-level window in `network_watch.rs` handles
+`WM_POWERBROADCAST`/`PBT_APMRESUMEAUTOMATIC`/`PBT_APMRESUMESUSPEND` and signals
+`CoreState::network_changed`, alongside `NotifyAddrChange`. The existing 90 s
+sleep-gap detector remains as a fallback for missed broadcasts.

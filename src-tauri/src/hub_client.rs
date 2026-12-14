@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use manka_core::dns_server::ResolverStatus;
 use manka_core::model::ProcessStatus;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -275,4 +276,31 @@ pub async fn status() -> Option<Result<(ProcessStatus, ProcessStatus), String>> 
 /// "kill orphans" from killing the service-owned engine.
 pub async fn is_active() -> bool {
     matches!(call("ping").await, Some(Ok(_)))
+}
+
+fn resolver_status(value: Value) -> Result<ResolverStatus, String> {
+    if value["ok"].as_bool() != Some(true) {
+        return Err(value["error"]
+            .as_str()
+            .unwrap_or("hubd DNS command failed")
+            .to_string());
+    }
+    serde_json::from_value(value["status"].clone()).map_err(|e| format!("hubd DNS status: {e}"))
+}
+
+pub async fn dns_local_status() -> Option<Result<ResolverStatus, String>> {
+    let value = call("dns_local_status").await?;
+    Some(value.and_then(resolver_status))
+}
+
+/// Ask the service to start the local resolver now and wait until it is bound.
+pub async fn dns_ensure_local() -> Option<Result<ResolverStatus, String>> {
+    let value = call("dns_ensure_local").await?;
+    Some(value.and_then(resolver_status))
+}
+
+/// Re-read settings and apply the resolver state without waiting for the 20 s
+/// supervisor tick (used after reverting the adapter DNS to stop the resolver).
+pub async fn dns_reload() {
+    let _ = call("dns_reload").await;
 }

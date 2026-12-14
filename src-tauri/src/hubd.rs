@@ -13,6 +13,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tokio::sync::watch;
+
+use manka_core::dns_server::{self, ResolverConfig, ResolverStatus};
 use manka_core::paths::Paths;
 use manka_core::runner::ProcessManager;
 use manka_core::settings::Settings;
@@ -35,6 +38,9 @@ struct Hub {
     core: CoreState,
     engine_hold: AtomicBool,
     proxy_hold: AtomicBool,
+    dns_task: tokio::sync::Mutex<Option<(watch::Sender<()>, tokio::task::JoinHandle<()>)>>,
+    dns_key: tokio::sync::Mutex<String>,
+    dns_status: Arc<Mutex<ResolverStatus>>,
 }
 
 impl Hub {
@@ -59,6 +65,9 @@ impl Hub {
             },
             engine_hold: AtomicBool::new(false),
             proxy_hold: AtomicBool::new(false),
+            dns_task: tokio::sync::Mutex::new(None),
+            dns_key: tokio::sync::Mutex::new(String::new()),
+            dns_status: Arc::new(Mutex::new(ResolverStatus::default())),
         }
     }
 
@@ -76,10 +85,128 @@ impl Hub {
     }
 
     async fn shutdown(&self) {
+        if let Some((stop, task)) = self.dns_task.lock().await.take() {
+            drop(stop);
+            let _ = task.await;
+        }
         // Wait for an in-flight start to finish (the handler holds the engine
         // lock), then kill whatever it managed to spawn.
         engine::stop_all_processes(&self.core).await;
         self.log("service stopped, engine and proxy terminated");
+    }
+
+    /// Start, restart or stop the local DNS resolver from the current settings.
+    async fn sync_dns_resolver(&self) -> ResolverStatus {
+        let settings = crate::state::settings_of(&self.core);
+        let mut task_slot = self.dns_task.lock().await;
+        let mut key_slot = self.dns_key.lock().await;
+        if !settings.dns_local_enabled {
+            if let Some((stop, task)) = task_slot.take() {
+                drop(stop);
+                let _ = task.await;
+            }
+            key_slot.clear();
+            return self.reset_dns_status();
+        }
+
+        let config = local_resolver_config(&self.core.paths, &settings);
+        let key = format!(
+            "{:?}|{}|{}|{}|{}",
+            config.doh_url,
+            config.upstream,
+            config.block_aaaa,
+            config.hosts_path.display(),
+            config.port
+        );
+        let alive = task_slot
+            .as_ref()
+            .map(|(_, task)| !task.is_finished())
+            .unwrap_or(false);
+        if alive && *key_slot == key {
+            return self.dns_status_snapshot();
+        }
+        if let Some((stop, task)) = task_slot.take() {
+            drop(stop);
+            let _ = task.await;
+        }
+        *key_slot = key;
+        if let Ok(mut status) = self.dns_status.lock() {
+            *status = ResolverStatus {
+                doh: config.doh_url.is_some(),
+                ..Default::default()
+            };
+        }
+        let status = self.dns_status.clone();
+        let (stop, stop_rx) = watch::channel(());
+        *task_slot = Some((
+            stop,
+            tokio::spawn(dns_server::serve(config, status, stop_rx)),
+        ));
+        // Give the localhost bind a moment so callers can refuse to switch the
+        // adapter DNS to a resolver that failed to start.
+        for _ in 0..30 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let snapshot = self.dns_status_snapshot();
+            if snapshot.running || snapshot.error.is_some() {
+                return snapshot;
+            }
+        }
+        self.dns_status_snapshot()
+    }
+
+    fn dns_status_snapshot(&self) -> ResolverStatus {
+        self.dns_status
+            .lock()
+            .map(|status| status.clone())
+            .unwrap_or_default()
+    }
+
+    fn reset_dns_status(&self) -> ResolverStatus {
+        if let Ok(mut status) = self.dns_status.lock() {
+            *status = ResolverStatus::default();
+        }
+        self.dns_status_snapshot()
+    }
+}
+
+fn local_resolver_config(paths: &Paths, settings: &Settings) -> ResolverConfig {
+    let provider = settings.dns_local_provider.trim().to_ascii_lowercase();
+    let preset = match provider.as_str() {
+        "cloudflare" | "google" | "quad9" => Some(provider.as_str()),
+        _ => None,
+    };
+    let mut v4: Vec<String> = Vec::new();
+    let mut doh = None;
+    if let Some(preset) = preset {
+        if let Ok(resolved) = manka_core::dns::resolve_provider(preset, "", "", "") {
+            v4 = resolved.v4;
+            doh = resolved.doh;
+        }
+    }
+    let custom_doh = settings.dns_local_doh_url.trim();
+    if !custom_doh.is_empty() {
+        if manka_core::dns::valid_doh_url(custom_doh) {
+            doh = Some(custom_doh.to_string());
+        } else {
+            doh = None;
+        }
+    }
+    let upstream = settings.dns_local_upstream.trim();
+    let upstream = if let Ok(addr) = upstream.parse::<std::net::SocketAddr>() {
+        addr
+    } else if let Ok(ip) = upstream.parse::<std::net::IpAddr>() {
+        std::net::SocketAddr::new(ip, 53)
+    } else if let Some(ip) = v4.first().and_then(|s| s.parse::<std::net::IpAddr>().ok()) {
+        std::net::SocketAddr::new(ip, 53)
+    } else {
+        std::net::SocketAddr::from(([1, 1, 1, 1], 53))
+    };
+    ResolverConfig {
+        doh_url: doh,
+        upstream,
+        block_aaaa: settings.dns_local_block_aaaa,
+        hosts_path: paths.hosts_file(),
+        port: 53,
     }
 }
 
@@ -517,6 +644,27 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
             engine::stop_all_processes(&hub.core).await;
             json!({"ok": true})
         }
+        "dns_local_status" => {
+            json!({"ok": true, "status": hub.dns_status_snapshot()})
+        }
+        "dns_ensure_local" => {
+            hub.reload_settings();
+            let status = hub.sync_dns_resolver().await;
+            if status.running {
+                json!({"ok": true, "status": status})
+            } else {
+                json!({
+                    "ok": false,
+                    "error": status.error.clone().unwrap_or_else(|| "локальный DNS не запустился".into()),
+                    "status": status
+                })
+            }
+        }
+        "dns_reload" => {
+            hub.reload_settings();
+            let status = hub.sync_dns_resolver().await;
+            json!({"ok": true, "status": status})
+        }
         _ => json!({"ok": false, "error": format!("unknown command: {command}")}),
     }
 }
@@ -543,6 +691,7 @@ async fn supervise(hub: Arc<Hub>) {
         hub.reload_settings();
         let settings = crate::state::settings_of(&hub.core);
         let now = manka_core::util::now_ms();
+        let _ = hub.sync_dns_resolver().await;
 
         if settings.enabled
             && !hub.engine_hold.load(Ordering::SeqCst)

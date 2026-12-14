@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import Icon from "../lib/Icon.svelte";
   import { store } from "../lib/store.svelte";
+  import { api } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
 
   const status = $derived(store.dns);
@@ -9,10 +10,17 @@
   let customV4 = $state("");
   let customV6 = $state("");
   let customDoh = $state("");
+  let localProvider = $state("cloudflare");
+  let localDoh = $state("");
+  let localUpstream = $state("");
+  let localBlockAaaa = $state(false);
+  let hostsText = $state("");
+  let hostsBusy = $state(false);
   let loaded = $state(false);
 
   onMount(() => {
     void store.refreshDns();
+    void loadHosts();
   });
 
   $effect(() => {
@@ -21,10 +29,39 @@
     customV4 = status.custom_v4;
     customV6 = status.custom_v6;
     customDoh = status.custom_doh;
+    localProvider = status.local_provider || "cloudflare";
+    localDoh = status.local_doh_url;
+    localUpstream = status.local_upstream;
+    localBlockAaaa = status.local_block_aaaa;
     loaded = true;
   });
 
+  async function loadHosts() {
+    try {
+      hostsText = await api.hostsLoad();
+    } catch (e) {
+      store.fail(e);
+    }
+  }
+
+  async function saveHosts() {
+    if (hostsBusy) return;
+    hostsBusy = true;
+    try {
+      await api.hostsSave(hostsText);
+      store.notify(t("dns.hostsSaved"));
+    } catch (e) {
+      store.fail(e);
+    } finally {
+      hostsBusy = false;
+    }
+  }
+
   function apply() {
+    if (provider === "local") {
+      void store.applyLocalDns(localProvider, localDoh, localUpstream, localBlockAaaa);
+      return;
+    }
     if (provider === "system") return;
     void store.applyDns(provider, customV4, customV6, customDoh);
   }
@@ -80,9 +117,48 @@
             <option value="cloudflare">Cloudflare (1.1.1.1 / 1.0.0.1)</option>
             <option value="google">Google (8.8.8.8 / 8.8.4.4)</option>
             <option value="quad9">Quad9 (9.9.9.9 / 149.112.112.112)</option>
+            <option value="local">{t("dns.local")}</option>
             <option value="custom">{t("dns.custom")}</option>
           </select>
         </label>
+        {#if provider === "local"}
+          <label class="field">
+            {t("dns.localProvider")}
+            <select bind:value={localProvider}>
+              <option value="cloudflare">Cloudflare DoH</option>
+              <option value="google">Google DoH</option>
+              <option value="quad9">Quad9 DoH</option>
+              <option value="custom">{t("dns.custom")}</option>
+            </select>
+          </label>
+          <label class="field">
+            {t("dns.localDoh")}
+            <input bind:value={localDoh} placeholder="https://cloudflare-dns.com/dns-query" />
+          </label>
+          <label class="field">
+            {t("dns.localUpstream")}
+            <input bind:value={localUpstream} placeholder="1.1.1.1:53" />
+          </label>
+          <label class="dns-check">
+            <input type="checkbox" bind:checked={localBlockAaaa} />
+            <span>{t("dns.localBlockAaaa")}</span>
+          </label>
+          <div class="dns-note" style="grid-column:1/-1">
+            <Icon name="info" size={16} />
+            <span class="small">{t("dns.localHint")}</span>
+          </div>
+          {#if status.resolver}
+            <div class="dns-note" style="grid-column:1/-1">
+              <span class="dot" class:ok={status.resolver.running}></span>
+              <span class="small">
+                {status.resolver.running
+                  ? t("dns.localRunning", { bound: status.resolver.bound.join(", ") })
+                  : (status.resolver.error ?? t("dns.localStopped"))}
+                {#if status.resolver.hosts_error} · {status.resolver.hosts_error}{/if}
+              </span>
+            </div>
+          {/if}
+        {/if}
         {#if provider === "custom"}
           <label class="field">
             {t("dns.customV4")}
@@ -155,6 +231,26 @@
       <div class="dns-note">
         <Icon name="info" size={16} />
         <span class="small">{t("dns.ipv6Hint")}</span>
+      </div>
+    </section>
+
+    <section class="card" style="margin-top:14px">
+      <div class="name">{t("dns.hostsTitle")}</div>
+      <div class="small muted" style="margin-top:4px;line-height:1.55">{t("dns.hostsDesc")}</div>
+      <textarea
+        class="dns-hosts"
+        rows="7"
+        spellcheck="false"
+        bind:value={hostsText}
+        placeholder={"# IP домен\n1.2.3.4 example.com\n::1 ipv6.example"}
+      ></textarea>
+      <div class="row dns-actions">
+        <button class="btn primary" disabled={hostsBusy} onclick={saveHosts}>
+          <Icon name="check" size={15} /> {t("dns.hostsSave")}
+        </button>
+        <button class="btn ghost" disabled={hostsBusy} onclick={loadHosts}>
+          {t("dns.hostsReload")}
+        </button>
       </div>
     </section>
   {/if}
@@ -241,5 +337,28 @@
     border: 1px solid var(--line-soft);
     border-radius: 11px;
     background: var(--inset-bg);
+  }
+
+  .dns-check {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 14px;
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .dns-hosts {
+    width: 100%;
+    margin-top: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--line-soft);
+    border-radius: 12px;
+    background: var(--inset-bg);
+    color: var(--text);
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.55;
+    resize: vertical;
   }
 </style>
