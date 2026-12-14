@@ -20,6 +20,7 @@ pub mod history;
 pub mod http;
 pub mod ipset;
 pub mod lists;
+pub mod manifest;
 pub mod model;
 pub mod monitor;
 pub mod network;
@@ -33,6 +34,7 @@ pub mod util;
 pub mod warp;
 pub mod warp_split;
 pub mod watchdog;
+pub mod zapretgui;
 
 pub use model::{Engine, Source, Strategy};
 pub use paths::Paths;

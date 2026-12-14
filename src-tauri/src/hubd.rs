@@ -167,6 +167,125 @@ impl Hub {
         }
         self.dns_status_snapshot()
     }
+
+    fn component_status(&self, id: &str) -> Result<manka_core::model::ComponentStatus, String> {
+        manka_core::components::status(&self.core.paths)
+            .into_iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| format!("Компонент {id} не найден"))
+    }
+
+    /// Install/update a component as LocalSystem. The GUI stays unprivileged
+    /// and only sends the fixed component id + force flag; manifest URLs,
+    /// asset patterns and SHA256 verification all stay inside the service.
+    async fn install_component(
+        &self,
+        id: &str,
+        force: bool,
+    ) -> Result<manka_core::model::ComponentStatus, String> {
+        if !matches!(id, "zapret" | "tgws" | "byedpi") {
+            return Err(format!("Неизвестный компонент {id}"));
+        }
+        self.reload_settings();
+        let settings = crate::state::settings_of(&self.core);
+        let progress = |_p: manka_core::components::Progress| {};
+        if id == "tgws" {
+            let was_running = crate::engine::proxy_running(&self.core).await;
+            let old_hold = self.proxy_hold.swap(true, Ordering::SeqCst);
+            if was_running {
+                let _ = crate::engine::stop_proxy_process(&self.core).await;
+            }
+            let _ = manka_core::util::kill_orphan_proxies(&self.core.paths.components());
+            let result = async {
+                let release = manka_core::components::latest_tgws_release().await?;
+                manka_core::components::install_tgws(&self.core.paths, &release, &progress, force)
+                    .await
+            }
+            .await;
+            if result.is_ok() && was_running {
+                self.proxy_hold.store(false, Ordering::SeqCst);
+                let _ = crate::engine::start_proxy_process(&self.core).await;
+            } else {
+                self.proxy_hold.store(old_hold, Ordering::SeqCst);
+            }
+            result?;
+        } else {
+            let was_running = crate::engine::engine_running(&self.core).await;
+            let old_hold = self.engine_hold.swap(true, Ordering::SeqCst);
+            if was_running {
+                let _ = crate::engine::stop_engine_process(&self.core).await;
+            }
+            let _ = manka_core::util::kill_orphan_engines(&self.core.paths.components());
+            if id == "zapret" {
+                manka_core::util::stop_windivert_driver();
+                tokio::time::sleep(Duration::from_millis(600)).await;
+            }
+            let result = async {
+                if id == "zapret" {
+                    let commit = manka_core::components::latest_zapret_commit().await?;
+                    manka_core::components::install_zapret(
+                        &self.core.paths,
+                        &commit,
+                        &progress,
+                        force,
+                    )
+                    .await
+                } else {
+                    let release = manka_core::components::latest_byedpi_release().await?;
+                    manka_core::components::install_byedpi(
+                        &self.core.paths,
+                        &release,
+                        &progress,
+                        force,
+                    )
+                    .await
+                }
+            }
+            .await;
+            if result.is_ok() && was_running && settings.enabled {
+                self.engine_hold.store(false, Ordering::SeqCst);
+                let _ = crate::engine::start_engine_process(&self.core).await;
+            } else {
+                self.engine_hold.store(old_hold, Ordering::SeqCst);
+            }
+            result?;
+        }
+        self.log(&format!("component {id} installed (force={force})"));
+        self.component_status(id)
+    }
+
+    async fn rollback_component(
+        &self,
+        id: &str,
+    ) -> Result<manka_core::model::ComponentStatus, String> {
+        if !matches!(id, "zapret" | "tgws" | "byedpi") {
+            return Err(format!("Неизвестный компонент {id}"));
+        }
+        self.reload_settings();
+        let settings = crate::state::settings_of(&self.core);
+        match id {
+            "zapret" => {
+                manka_core::components::rollback_zapret(&self.core.paths)?;
+                if settings.enabled {
+                    let _ = crate::engine::start_engine_process(&self.core).await;
+                }
+            }
+            "byedpi" => {
+                manka_core::components::rollback_byedpi(&self.core.paths)?;
+                if settings.enabled {
+                    let _ = crate::engine::start_engine_process(&self.core).await;
+                }
+            }
+            _ => {
+                manka_core::components::rollback_tgws(&self.core.paths)?;
+                if settings.tgws_enabled {
+                    let _ = crate::engine::start_proxy_process(&self.core).await;
+                }
+            }
+        }
+        self.log(&format!("component {id} rolled back"));
+        self.component_status(id)
+    }
 }
 
 fn local_resolver_config(paths: &Paths, settings: &Settings) -> ResolverConfig {
@@ -664,6 +783,44 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
             hub.reload_settings();
             let status = hub.sync_dns_resolver().await;
             json!({"ok": true, "status": status})
+        }
+        "install_component" => {
+            let id = request
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let force = request
+                .get("force")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            match hub.install_component(id, force).await {
+                Ok(component) => json!({"ok": true, "component": component}),
+                Err(e) => {
+                    hub.log(&format!("install_component {id} failed: {e}"));
+                    json!({"ok": false, "error": e})
+                }
+            }
+        }
+        "rollback_component" => {
+            let id = request
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            match hub.rollback_component(id).await {
+                Ok(component) => json!({"ok": true, "component": component}),
+                Err(e) => {
+                    hub.log(&format!("rollback_component {id} failed: {e}"));
+                    json!({"ok": false, "error": e})
+                }
+            }
+        }
+        "zapretgui_import" => {
+            hub.reload_settings();
+            let progress = |_p: manka_core::components::Progress| {};
+            match manka_core::zapretgui::fetch_and_import(&hub.core.paths, &progress).await {
+                Ok(report) => json!({"ok": true, "report": report}),
+                Err(e) => json!({"ok": false, "error": e}),
+            }
         }
         _ => json!({"ok": false, "error": format!("unknown command: {command}")}),
     }

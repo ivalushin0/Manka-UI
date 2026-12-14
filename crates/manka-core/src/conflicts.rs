@@ -65,7 +65,8 @@ pub fn detect_antivirus() -> Option<String> {
     None
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct ConflictItem {
     pub id: String,
     /// "process" | "port" | "service" | "driver" | "autostart" | "files"
@@ -78,7 +79,8 @@ pub struct ConflictItem {
     pub pid: Option<u32>,
 }
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct ScanResult {
     pub conflicts: Vec<ConflictItem>,
     /// Name of the antivirus that needs exclusions before component install.

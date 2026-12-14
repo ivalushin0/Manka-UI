@@ -1,0 +1,41 @@
+{
+  "id": "byedpi",
+  "name": "ByeDPI (ciadpi)",
+  "kind": "engine",
+  "arch": [
+    "x64"
+  ],
+  "provider": {
+    "type": "github_release_asset",
+    "repo": "hufrea/byedpi",
+    "asset_patterns": [
+      "byedpi-*-x86_64-w64.zip",
+      "byedpi-*x86_64*win*.zip"
+    ]
+  },
+  "versioning": {
+    "type": "github_release"
+  },
+  "install": {
+    "target": "ciadpi.exe",
+    "preserve": []
+  },
+  "run": {
+    "exe": "ciadpi.exe",
+    "args_template": "{strategy_args}",
+    "working_dir": ".",
+    "elevation": "system"
+  },
+  "health": {
+    "process": "ciadpi.exe",
+    "probe": "socks5:127.0.0.1:1080"
+  },
+  "update": {
+    "interval_hours": 6
+  },
+  "signature": {
+    "algorithm": "ed25519",
+    "key_id": "manka-2026",
+    "value": "a9632f57041927ed7f46989fbe7eac54f231e699c1398b91ce5cdb4a3918653a9c79f0334eb4e374d0bcca4090db05a5f56d30f30209c03d51316e34a15e1701"
+  }
+}

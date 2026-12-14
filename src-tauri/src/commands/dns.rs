@@ -6,7 +6,12 @@ use tauri::State;
 
 use crate::state::{app_log, persist_settings, settings_of, CoreState};
 
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(
+    export,
+    rename = "DnsStatus",
+    export_to = "../../app/src/lib/generated/"
+)]
 pub struct DnsStatusDto {
     pub adapter: String,
     pub guid: String,

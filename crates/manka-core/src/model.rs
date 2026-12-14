@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
-#[derive(Default)]
+#[derive(Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub enum Engine {
     #[default]
     Zapret2,
@@ -46,12 +47,14 @@ impl Engine {
     }
 
     pub fn supports_windows(self) -> bool {
-        matches!(self, Engine::Zapret2 | Engine::Zapret)
+        matches!(self, Engine::Zapret2 | Engine::Zapret | Engine::Byedpi)
     }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
+#[derive(ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub enum Source {
     #[default]
     Builtin,
@@ -77,7 +80,8 @@ impl Source {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct StrategyOption {
     pub variable: String,
     pub title: String,
@@ -85,7 +89,8 @@ pub struct StrategyOption {
     pub values: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct StrategyFlag {
     pub key: String,
     pub title: String,
@@ -95,7 +100,8 @@ pub struct StrategyFlag {
 /// A strategy for one engine. `template` is a Windows command line: it may
 /// contain `%NAME%` variables, `$GETCURRENTDIR()`, `$KIT`, `$ENGINE`,
 /// `$LISTS`, `$EXCLUDE`, `{sni}` and CDPIUI `$LOCALCONDITION(...)`.
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct Strategy {
     pub id: String,
     pub engine: Engine,
@@ -124,6 +130,7 @@ pub struct Strategy {
     #[serde(default)]
     pub score: Option<u32>,
     #[serde(default)]
+    #[ts(type = "number")]
     pub created_at: i64,
 }
 
@@ -155,7 +162,8 @@ impl Strategy {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct StoreItem {
     pub store_id: String,
     pub category: String,
@@ -171,7 +179,8 @@ pub struct StoreItem {
     pub installed_version: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct ComponentStatus {
     pub id: String,
     pub name: String,
@@ -184,22 +193,27 @@ pub struct ComponentStatus {
     pub note: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct ProcessStatus {
     pub running: bool,
     pub pid: Option<u32>,
+    #[ts(type = "number")]
     pub uptime_sec: u64,
     pub engine: Option<String>,
     pub detail: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct SiteResult {
     pub url: String,
     pub ok: u32,
     pub total: u32,
+    #[ts(type = "number")]
     pub avg_ms: u64,
     pub status: Option<u16>,
+    #[ts(type = "number")]
     pub bytes: u64,
     pub error: Option<String>,
 }

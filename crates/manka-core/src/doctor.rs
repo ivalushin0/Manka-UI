@@ -16,7 +16,8 @@ use crate::paths::Paths;
 use crate::settings::Settings;
 use crate::util;
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct DoctorCheck {
     pub id: String,
     pub title: String,
@@ -25,9 +26,11 @@ pub struct DoctorCheck {
     pub detail: String,
 }
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct DoctorReport {
     pub checks: Vec<DoctorCheck>,
+    #[ts(type = "number")]
     pub generated_at: i64,
     pub ok: u32,
     pub warn: u32,

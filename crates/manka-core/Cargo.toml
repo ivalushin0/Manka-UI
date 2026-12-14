@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "manka-core"
 version = "0.10.1"
 edition = "2021"
@@ -16,13 +16,19 @@ tokio = { version = "1", features = ["process", "io-util", "sync", "time", "rt",
 # native-tls (Schannel on Windows) is used for probes: their TLS fingerprint
 # must look like a regular Windows app, not like rustls, or the watchdog
 # measures a different reality than the browser does.
-reqwest = { version = "0.13", features = ["json", "stream", "charset", "http2", "native-tls"] }
+reqwest = { version = "0.13", features = ["json", "stream", "charset", "http2", "native-tls", "socks"] }
 # A real Discord gateway check is a TLS WebSocket handshake (101), not an HTTP
 # GET of the gateway root. native-tls keeps the Schannel fingerprint.
 native-tls = "0.2"
 base64 = "0.22"
 futures-util = "0.3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+# Signed component manifests: Ed25519 keys live in the binary, private keys
+# stay outside the repository.
+ed25519-dalek = "2"
+# TypeScript bindings are generated from Rust structs instead of a hand-written
+# mirror in app/src/lib/types.ts.
+ts-rs = { version = "10", features = ["serde-compat"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

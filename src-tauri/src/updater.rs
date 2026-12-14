@@ -47,7 +47,8 @@ pub(crate) fn build_updater(
         .map_err(|e| e.to_string())
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../app/src/lib/generated/")]
 pub struct AppUpdateInfo {
     pub current_version: String,
     pub version: String,

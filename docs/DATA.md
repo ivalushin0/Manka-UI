@@ -46,6 +46,10 @@ UAC; компоненты, `presets.json`, kits и списки остаются
   "tgws_dc_ips": "2:149.154.167.220, 4:149.154.167.220",
   "tgws_extra": "",
 
+  // ByeDPI (0.10.1): local SOCKS5 engine. ciadpi binds 127.0.0.1:<port>;
+  // apps connect to socks5h://127.0.0.1:<port>, and probes use it automatically.
+  "byedpi_port": 1080,
+
   // WARP include-mode split (0.9.0). managed_* is owned by Manka and removed
   // when the feature is disabled; user-added WARP rules are never stored here.
   "warp_split_enabled": false,
@@ -162,7 +166,13 @@ into `lists/effective-hostlist.txt`; the engine never reads the store file
 directly. `lists/<store_id>.txt` is the pre-0.5.1 location and is still read
 for migration/removal, but new installs write into `lists/store/`.
 
-## components/<id>/current.json
+## hosts.txt
+
+`data/user/hosts.txt` (0.10.1; migrated from the old root copy) is served only by
+the local DNS resolver. Format: `IP domain [alias...]` per line, `#` comments;
+the service re-reads it every two seconds.
+
+## components/<id>/current.json и component.json
 
 ```json
 {
@@ -172,6 +182,22 @@ for migration/removal, but new installs write into `lists/store/`.
   "previous": "a1b2c3d4e5f6"
 }
 ```
+
+`components/<id>/component.json` is a verified copy of the signed built-in
+manifest (id, provider, versioning, install target/preserve, run/health/update
+and Ed25519 signature). The binary always verifies the embedded copy; the file
+is informational for admins/Doctor.
+
+## zapretgui/
+
+Admin-only cache written by `zapretgui_import`:
+
+- `zapretgui/strategies.json` — imported `Strategy[]` with `source: "zapretgui"`
+  and templates referencing `$KIT/...`;
+- `zapretgui/assets/{bin,lists,lua,windivert.filter}/` — resolved referenced
+  assets (including recorded fallbacks);
+- `zapretgui/report.json` — commit, imported/skipped counts, missing and
+  fallback references, asset download errors.
 
 ## kits/<store_id>/manka-kit.json
 
@@ -221,9 +247,11 @@ for migration/removal, but new installs write into `lists/store/`.
 
 ## logs
 
-- `logs/app.log` — действия UI и автозапуск;
-- `logs/engine.log` — командная строка winws, PID, код выхода, stderr/stdout;
-- `logs/tgws.log` — то же для прокси.
+- `logs/app.log` — действия UI и автозапуск (0.10.1: `data/logs/`);
+- `logs/engine.log` — командная строка движка (winws/winws2/ciadpi), PID, код
+  выхода, stderr/stdout;
+- `logs/tgws.log` — то же для прокси;
+- `logs/hubd.log` — служба `MankaHubd`.
 
 Файлы обрезаются при превышении лимита (app — 4 МБ, engine перед прогоном — 2 МБ).
 

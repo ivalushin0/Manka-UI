@@ -1,0 +1,43 @@
+{
+  "id": "zapret",
+  "name": "Zapret 2 (winws2 + winws)",
+  "kind": "engine",
+  "arch": [
+    "x64"
+  ],
+  "provider": {
+    "type": "zip_bundle",
+    "repo": "bol-van/zapret-win-bundle",
+    "branch": "master",
+    "root": "zapret-winws/"
+  },
+  "versioning": {
+    "type": "bundle_master",
+    "fingerprint_from": "winws2.exe"
+  },
+  "install": {
+    "target": "winws2.exe",
+    "preserve": [
+      "lua/*",
+      "windivert.filter/*"
+    ]
+  },
+  "run": {
+    "exe": "winws2.exe",
+    "args_template": "{strategy_args}",
+    "working_dir": ".",
+    "elevation": "system"
+  },
+  "health": {
+    "process": "winws2.exe",
+    "probe": null
+  },
+  "update": {
+    "interval_hours": 6
+  },
+  "signature": {
+    "algorithm": "ed25519",
+    "key_id": "manka-2026",
+    "value": "7369b3cbcba6613f887b01ff980573a302d494f60ac22a574320f1941448ff732a572d341d1872dd408c31e84286f95592b65ce2cb4cff98be125adb74ff310a"
+  }
+}

@@ -1,25 +1,31 @@
 <script lang="ts">
   import Icon from "../lib/Icon.svelte";
   import { store } from "../lib/store.svelte";
-  import { copyText, fmtTime, fmtUptime, percent, sourceTitle } from "../lib/utils";
+  import { copyText, engineTitle, fmtTime, fmtUptime, percent, sourceTitle } from "../lib/utils";
   import { api } from "../lib/api";
   import { locale, t } from "../lib/i18n.svelte";
 
   const settings = $derived(store.settings);
   const active = $derived(store.activeStrategy);
   const engine = $derived(store.data?.engine);
-  const zapret = $derived(store.data?.components.find((c) => c.id === "zapret"));
+  const zapret = $derived(
+    (store.data?.components ?? []).find((c) => c.id === (settings?.engine ?? "zapret2")),
+  );
   const tgws = $derived(store.data?.components.find((c) => c.id === "tgws"));
   const proxyOn = $derived(store.data?.proxy.running ?? false);
   const dpiInstalled = $derived(
     (store.data?.components ?? []).some((c) => c.installed && c.kind !== "proxy"),
   );
 
-  // One visible name for the engine everywhere: Zapret 2 / Zapret 1.
+  // One visible name for the engine everywhere: Zapret 2 / Zapret 1 / ByeDPI.
   // "legacy" and winws/winws2 stay in the technical details, not in the UI.
-  const engineName = $derived(settings?.engine === "zapret2" ? "Zapret 2" : "Zapret 1");
+  const engineName = $derived(engineTitle(settings?.engine ?? "zapret2"));
   const engineHint = $derived(
-    settings?.engine === "zapret" ? t("home.engineHint1") : t("home.engineHint2"),
+    settings?.engine === "zapret"
+      ? t("home.engineHint1")
+      : settings?.engine === "byedpi"
+        ? t("home.engineHintByedpi", { port: settings?.byedpi_port ?? 1080 })
+        : t("home.engineHint2"),
   );
   const scopeHint = $derived(
     settings?.bypass_scope === "all" ? t("home.scopeAllHint") : t("home.scopeListHint"),
@@ -86,7 +92,7 @@
       ),
     ];
     if (active.source === "auto" && modes.length) {
-      const engine = active.engine === "zapret2" ? "Zapret 2" : "Zapret 1";
+      const engine = engineTitle(active.engine);
       return `${engine} · ${modes.slice(0, 3).join(" + ")}`;
     }
     return active.name;
@@ -162,7 +168,7 @@
     <div class="banner">
       <Icon name="package" size={20} />
       <span class="grow">{t("home.zapretNotInstalled")}</span>
-      <button class="btn small primary" onclick={() => store.installComponent("zapret")} disabled={store.busy}>
+      <button class="btn small primary" onclick={() => store.installComponent(settings?.engine ?? "zapret")} disabled={store.busy}>
         <Icon name="download" size={14} /> {t("common.install")}
       </button>
     </div>
@@ -249,11 +255,12 @@
             value={settings?.engine ?? "zapret2"}
             onchange={(e) =>
               store.saveSettings({
-                engine: (e.target as HTMLSelectElement).value as "zapret2" | "zapret",
+                engine: (e.target as HTMLSelectElement).value as import("../lib/types").Engine,
               })}
           >
             <option value="zapret2">{t("home.engineZapret2")}</option>
             <option value="zapret">{t("home.engineZapret1")}</option>
+            <option value="byedpi">{t("home.engineByedpi")}</option>
           </select>
           <span class="small dim">{engineHint}</span>
         </label>

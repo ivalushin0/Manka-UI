@@ -89,7 +89,8 @@ pub struct ResolverConfig {
     pub port: u16,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct ResolverStatus {
     pub running: bool,
     pub bound: Vec<String>,

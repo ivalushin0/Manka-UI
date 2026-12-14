@@ -1,5 +1,5 @@
 use manka_core::model::StoreItem;
-use manka_core::{components, store};
+use manka_core::{components, store, zapretgui};
 use tauri::{Emitter, State};
 
 use crate::state::{app_log, CoreState};
@@ -50,4 +50,30 @@ pub async fn store_remove(
     store::remove_kit(&state.paths, &store_id)?;
     let _ = app.emit("store-changed", ());
     Ok(())
+}
+
+#[tauri::command]
+pub async fn zapretgui_import(
+    app: tauri::AppHandle,
+    state: State<'_, CoreState>,
+) -> Result<zapretgui::ZapretguiReport, String> {
+    let report = if let Some(result) = crate::hub_client::zapretgui_import().await {
+        result?
+    } else {
+        crate::commands::require_admin("Импорт пресетов zapretgui")?;
+        let app2 = app.clone();
+        let progress = move |p: components::Progress| {
+            let _ = app2.emit("store-progress", &p);
+        };
+        zapretgui::fetch_and_import(&state.paths, &progress).await?
+    };
+    app_log(
+        &state,
+        &format!(
+            "zapretgui imported: {} (winws1={}, winws2={}, skipped={})",
+            report.imported, report.winws1, report.winws2, report.skipped
+        ),
+    );
+    let _ = app.emit("store-changed", ());
+    Ok(report)
 }

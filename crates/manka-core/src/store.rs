@@ -317,7 +317,8 @@ fn assets_ensure_preferred(choices: &mut [(String, String, Option<String>)], pre
 }
 
 /// Outcome of installing one store item during setup.
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct KitOutcome {
     pub store_id: String,
     pub name: String,

@@ -7,7 +7,8 @@
 
 use serde::Serialize;
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct WarpStatus {
     pub installed: bool,
     pub connected: bool,

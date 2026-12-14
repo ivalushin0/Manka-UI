@@ -104,6 +104,32 @@ impl Paths {
         self.root.join("presets.json")
     }
 
+    /// Admin-only imported zapretgui presets and their resolved assets.
+    pub fn zapretgui_dir(&self) -> PathBuf {
+        self.root.join("zapretgui")
+    }
+
+    /// Imported zapretgui strategies, kept separate from `presets.json` so a
+    /// refresh can replace them without touching the user's own strategies.
+    pub fn zapretgui_strategies_file(&self) -> PathBuf {
+        self.zapretgui_dir().join("strategies.json")
+    }
+
+    pub fn zapretgui_assets(&self) -> PathBuf {
+        self.zapretgui_dir().join("assets")
+    }
+
+    /// Directory used for `$KIT`/`$GETCURRENTDIR()` while rendering a strategy:
+    /// store kits live in `kits/<id>`, imported zapretgui presets live in
+    /// `zapretgui/` next to their resolved `bin/`, `lists/`, `lua/` assets.
+    pub fn strategy_kit_dir(&self, strategy: &crate::model::Strategy) -> Option<PathBuf> {
+        if strategy.source == crate::model::Source::Zapretgui {
+            Some(self.zapretgui_dir())
+        } else {
+            strategy.kit_id.as_ref().map(|id| self.kit(id))
+        }
+    }
+
     pub fn components(&self) -> PathBuf {
         self.root.join("components")
     }
@@ -180,6 +206,12 @@ impl Paths {
         let info: ComponentCurrent = crate::util::read_json(&self.current_file("tgws"))?;
         let dir = self.component("tgws").join(info.dir);
         find_exe(&dir, "tg-ws-proxy")
+    }
+
+    pub fn byedpi_exe(&self) -> Option<PathBuf> {
+        let info: ComponentCurrent = crate::util::read_json(&self.current_file("byedpi"))?;
+        let dir = self.component("byedpi").join(info.dir);
+        find_exe(&dir, "ciadpi")
     }
 }
 

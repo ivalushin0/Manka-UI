@@ -1,7 +1,8 @@
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, ts_rs::TS)]
+#[ts(export, export_to = "../../app/src/lib/generated/")]
 pub struct RunningApp {
     pub name: String,
     pub path: String,

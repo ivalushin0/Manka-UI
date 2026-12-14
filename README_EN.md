@@ -35,7 +35,7 @@
 
 Manka is the desktop sibling of [Manka for Android](https://github.com/ivalushin0/manka).
 The app implements no network trickery itself: it orchestrates the official engines
-(`winws2.exe`, `winws.exe`) and the `tg-ws-proxy-rs` proxy.
+(`winws2.exe`, `winws.exe`, `ciadpi.exe`) and the `tg-ws-proxy-rs` proxy.
 
 0.7.0 brings the unified **Pick & fix** screen: one auto-selection run chooses a
 global strategy and automatically moves services such as Discord and X/LinkedIn
@@ -49,7 +49,7 @@ into dedicated profiles. Components and logs now live in Settings.
 | 🚀 **DPI bypass** | Runs `winws2`/`winws` as administrator with status, uptime and logs. |
 | 🧭 **Strategy watchdog** | Health-checks the active strategy every 15 minutes. When your ISP tightens DPI, it re-runs auto-selection and applies the best result automatically. |
 | 🩺 **Diagnostics** | One click: privileges, conflicts with GoodbyeDPI and other tools, the WinDivert driver, binary integrity, busy ports, autostart. Exports a redacted archive for issues. |
-| 🧩 **Components as plugins** | The official [zapret-win-bundle](https://github.com/bol-van/zapret-win-bundle) and [tg-ws-proxy-rs](https://github.com/valnesfjord/tg-ws-proxy-rs) are installed from source with **SHA256 verification** and rollback. |
+| 🧩 **Components as plugins** | The official [zapret-win-bundle](https://github.com/bol-van/zapret-win-bundle), [tg-ws-proxy-rs](https://github.com/valnesfjord/tg-ws-proxy-rs) and [ByeDPI](https://github.com/hufrea/byedpi) are installed from source with **Ed25519-signed manifests**, **SHA256 verification** and rollback; updates run through the LocalSystem service without UAC. |
 | 🎯 **Auto-selection** | One run probes every built-in service and splits the result: a common strategy plus dedicated profiles for services that need another one. Discord is checked via its WebSocket gateway (`101`), YouTube via real `rr*.googlevideo.com` edges, Instagram via CDN WebP files. |
 | 🎨 **Themes** | Aurora (dark) and Clay (light): the same interface with a switch in the header and Settings. |
 | 🧱 **Bypass scopes** | "List only" keeps banks, games and government sites direct; "all traffic" helps with rare sites. |
@@ -201,9 +201,11 @@ $env:CARGO_TARGET_DIR="$env:LOCALAPPDATA\manka-target"   # if the repo lives in 
   `rr*.googlevideo.com` CDN can be blocked by IP even when the page opens.
 - **X/Twitter** stayed black without WARP on the test ISP; it opens through WARP.
   Instagram works through the normal bypass.
-- No SYSTEM service yet: engines are children of the app process (one UAC prompt at start
-  unless launched via Task Scheduler autostart).
-- The Windows port does not manage DNS/hosts, per-app routing or Xray — planned after the service.
+- The SYSTEM service `MankaHubd` owns the engines, Telegram proxy and local DNS; the GUI
+  starts without UAC when the service is installed. Custom strategies, store kits and
+  system DNS changes still require administrator rights.
+- Per-app routing/TUN and Xray are not managed; use WARP split tunnel for destination-based
+  routing and ByeDPI SOCKS5 for local apps.
 - Code is Windows-first; cross-platform builds are untested.
 
 </details>
@@ -219,5 +221,6 @@ $env:CARGO_TARGET_DIR="$env:LOCALAPPDATA\manka-target"   # if the repo lives in 
 
 ## License
 
-Manka code — MIT. Components are distributed separately: zapret/zapret2 (MIT),
-tg-ws-proxy-rs (MIT), CDPIUI-Store and kits — under their authors' licenses.
+Manka code - MIT. Components are distributed separately: zapret/zapret2 (MIT),
+tg-ws-proxy-rs (MIT), ByeDPI (MIT), zapretgui presets (their authors' licenses),
+CDPIUI-Store and kits - under their authors' licenses.

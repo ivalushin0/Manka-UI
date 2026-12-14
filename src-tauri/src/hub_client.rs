@@ -19,6 +19,8 @@ use crate::hubd::{PIPE_NAME, SERVICE_NAME};
 const STARTUP_WAIT: Duration = Duration::from_secs(6);
 /// A stop/start command waits for the child to die; it needs more than status.
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Component downloads and preset imports can take minutes on a slow link.
+const LONG_RESPONSE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 #[cfg(windows)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -153,6 +155,14 @@ fn service_state() -> ServiceState {
 
 /// Send one line-delimited JSON request and read one reply.
 pub async fn call(command: &str) -> Option<Result<Value, String>> {
+    call_with(command, None, RESPONSE_TIMEOUT).await
+}
+
+async fn call_with(
+    command: &str,
+    extra: Option<Value>,
+    response_timeout: Duration,
+) -> Option<Result<Value, String>> {
     use tokio::net::windows::named_pipe::ClientOptions;
 
     let state = service_state();
@@ -187,6 +197,11 @@ pub async fn call(command: &str) -> Option<Result<Value, String>> {
     let mut request = json!({ "cmd": command });
     if let Some(object) = request.as_object_mut() {
         object.insert("pid".into(), json!(std::process::id()));
+        if let Some(Value::Object(extra)) = extra {
+            for (k, v) in extra {
+                object.insert(k, v);
+            }
+        }
     }
     let mut body = serde_json::to_vec(&request).ok()?;
     body.push(b'\n');
@@ -201,7 +216,7 @@ pub async fn call(command: &str) -> Option<Result<Value, String>> {
 
     let mut reader = BufReader::new(client);
     let mut line = String::new();
-    let read = tokio::time::timeout(RESPONSE_TIMEOUT, reader.read_line(&mut line)).await;
+    let read = tokio::time::timeout(response_timeout, reader.read_line(&mut line)).await;
     match read {
         Ok(Ok(n)) if n > 0 => match serde_json::from_str::<Value>(&line) {
             Ok(value) => Some(Ok(value)),
@@ -286,6 +301,63 @@ fn resolver_status(value: Value) -> Result<ResolverStatus, String> {
             .to_string());
     }
     serde_json::from_value(value["status"].clone()).map_err(|e| format!("hubd DNS status: {e}"))
+}
+
+/// Install/update a component through MankaHubd. `None` means the service is
+/// absent (portable/old install) and the caller must use UAC fallback.
+pub async fn install_component(
+    id: &str,
+    force: bool,
+) -> Option<Result<manka_core::model::ComponentStatus, String>> {
+    let value = call_with(
+        "install_component",
+        Some(json!({ "id": id, "force": force })),
+        LONG_RESPONSE_TIMEOUT,
+    )
+    .await?;
+    Some(value.and_then(|v| {
+        if v["ok"].as_bool() != Some(true) {
+            return Err(v["error"]
+                .as_str()
+                .unwrap_or("hubd install_component failed")
+                .to_string());
+        }
+        serde_json::from_value(v["component"].clone()).map_err(|e| format!("hubd component: {e}"))
+    }))
+}
+
+pub async fn rollback_component(
+    id: &str,
+) -> Option<Result<manka_core::model::ComponentStatus, String>> {
+    let value = call_with(
+        "rollback_component",
+        Some(json!({ "id": id })),
+        RESPONSE_TIMEOUT,
+    )
+    .await?;
+    Some(value.and_then(|v| {
+        if v["ok"].as_bool() != Some(true) {
+            return Err(v["error"]
+                .as_str()
+                .unwrap_or("hubd rollback_component failed")
+                .to_string());
+        }
+        serde_json::from_value(v["component"].clone()).map_err(|e| format!("hubd component: {e}"))
+    }))
+}
+
+pub async fn zapretgui_import() -> Option<Result<manka_core::zapretgui::ZapretguiReport, String>> {
+    let value = call_with("zapretgui_import", None, LONG_RESPONSE_TIMEOUT).await?;
+    Some(value.and_then(|v| {
+        if v["ok"].as_bool() != Some(true) {
+            return Err(v["error"]
+                .as_str()
+                .unwrap_or("hubd zapretgui_import failed")
+                .to_string());
+        }
+        serde_json::from_value(v["report"].clone())
+            .map_err(|e| format!("hubd zapretgui report: {e}"))
+    }))
 }
 
 pub async fn dns_local_status() -> Option<Result<ResolverStatus, String>> {

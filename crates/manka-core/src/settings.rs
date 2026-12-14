@@ -76,6 +76,10 @@ fn default_buf_kb() -> u32 {
     256
 }
 
+fn default_byedpi_port() -> u16 {
+    1080
+}
+
 fn default_scope() -> String {
     "list".into()
 }
@@ -98,7 +102,8 @@ fn default_game_off() -> String {
 
 /// A program that should keep the bypass enabled while it is running.
 /// `path` is the canonical executable path; `name` is only for the UI.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct AppRule {
     pub path: String,
     pub name: String,
@@ -109,7 +114,8 @@ pub struct AppRule {
 /// A service the user added for targeted autoselection. `targets` are the
 /// URLs discovered on the service page; `domains` are the hosts used to build
 /// a per-service profile in a composite strategy.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct CustomService {
     pub id: String,
     pub name: String,
@@ -119,22 +125,27 @@ pub struct CustomService {
     #[serde(default)]
     pub domains: Vec<String>,
     #[serde(default)]
+    #[ts(type = "number")]
     pub created_at: i64,
 }
 
 /// The composite profile assigned to one service tab. `strategy_id` points to
 /// a strategy in presets.json; keeping the name and percent here lets the
 /// Services tab show the result even after the strategy list is refreshed.
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct ServiceProfile {
     pub strategy_id: String,
     pub strategy_name: String,
     pub percent: u32,
+    #[ts(type = "number")]
     pub updated_at: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
+#[derive(ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct Settings {
     // ---- bypass
     pub enabled: bool,
@@ -142,6 +153,7 @@ pub struct Settings {
     /// engine id -> strategy id
     pub active: BTreeMap<String, String>,
     /// "<strategy id>::<variable>" -> selected index
+    #[ts(type = "Record<string, number>")]
     pub option_value: BTreeMap<String, i64>,
     /// "<strategy id>::<flag>" -> value
     pub flag_value: BTreeMap<String, bool>,
@@ -199,6 +211,12 @@ pub struct Settings {
     /// Comma/space/newline separated `DC:IP` entries.
     pub tgws_dc_ips: String,
     pub tgws_extra: String,
+
+    // ---- ByeDPI (local SOCKS5 engine)
+    /// Local SOCKS5 port of ciadpi.exe. Probes and the user's apps connect to
+    /// `socks5h://127.0.0.1:<port>`.
+    #[serde(default = "default_byedpi_port")]
+    pub byedpi_port: u16,
 
     // ---- WARP split tunnel (selected sites/apps through WARP)
     /// Include-mode split: only these services/custom hosts go through WARP.
@@ -264,7 +282,9 @@ pub struct Settings {
     pub autoselect_timeout: u32,
     pub autoselect_stop_after_perfect: u32,
     pub autoselect_targets: Vec<String>,
+    #[ts(type = "number")]
     pub last_check: i64,
+    #[ts(type = "number")]
     pub last_check_rate: i64,
 
     // ---- per-network strategy memory
@@ -283,14 +303,17 @@ pub struct Settings {
     /// true — при деградации сразу запускать переподбор и применять лучшую
     /// стратегию; false — только уведомлять.
     pub watchdog_auto_fix: bool,
+    #[ts(type = "number")]
     pub last_watchdog_check: i64,
     /// Сколько проверок подряд показали деградацию. Авто-починка запускается
     /// только после нескольких подряд — одиночный сетевой флап не должен
     /// перекраивать конфигурацию.
     pub watchdog_fail_streak: u32,
     /// Когда в последний раз запускалась авто-починка (cooldown).
+    #[ts(type = "number")]
     pub last_watchdog_fix: i64,
     /// Момент контрольной проверки после применения новой стратегии (0 — нет).
+    #[ts(type = "number")]
     pub watchdog_recheck_at: i64,
     /// Стратегия, на которую откатываемся, если новая не пройдёт проверку.
     pub watchdog_prev_strategy: String,
@@ -304,15 +327,18 @@ pub struct Settings {
     pub lists_update_interval_hours: u32,
     /// Дополнительные https-источники списков доменов (по одному на строку).
     pub lists_sources: String,
+    #[ts(type = "number")]
     pub last_lists_update: i64,
 
     // ---- updates and UI
     pub update_interval_hours: u32,
+    #[ts(type = "number")]
     pub last_update_check: i64,
     /// GitHub repository for app self-updates, `owner/repo`.
     pub update_repo: String,
     pub auto_update_check: bool,
     pub app_update_interval_hours: u32,
+    #[ts(type = "number")]
     pub last_app_update_check: i64,
     pub debug_logs: bool,
     pub language: String,
@@ -361,6 +387,7 @@ impl Default for Settings {
             tgws_cloudflare: true,
             tgws_dc_ips: String::new(),
             tgws_extra: String::new(),
+            byedpi_port: default_byedpi_port(),
 
             warp_split_enabled: false,
             warp_split_services: Vec::new(),
@@ -466,6 +493,9 @@ impl Settings {
             && !self.tgws_secret.chars().all(|c| c.is_ascii_hexdigit())
         {
             return Err("Некорректный secret Telegram-прокси: ожидается hex".into());
+        }
+        if !(1024..=65535).contains(&self.byedpi_port) {
+            return Err("Порт ByeDPI должен быть в диапазоне 1024–65535".into());
         }
         for token in self.tgws_extra.split_whitespace() {
             let lower = token.to_ascii_lowercase();
@@ -576,6 +606,11 @@ impl Settings {
             changed = true;
         }
         changed
+    }
+
+    /// Local SOCKS5 URL used by probes when ByeDPI is the active engine.
+    pub fn byedpi_socks_url(&self) -> String {
+        format!("socks5h://127.0.0.1:{}", self.byedpi_port)
     }
 
     pub fn active_strategy(&self, engine: Engine) -> Option<&String> {

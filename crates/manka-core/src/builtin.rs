@@ -24,6 +24,59 @@ fn z2(tls: &str) -> String {
     )
 }
 
+fn byedpi_strategy(id: &str, name: &str, template: &str, tags: &[&str]) -> Strategy {
+    let mut s = Strategy::new(id, Engine::Byedpi, name, template.to_string());
+    s.source = Source::Builtin;
+    s.description = Some(
+        "ByeDPI (ciadpi) — локальный SOCKS5-прокси. Приложения должны использовать SOCKS5 127.0.0.1:<порт>."
+            .into(),
+    );
+    s.tags = tags.iter().map(|t| t.to_string()).collect();
+    s
+}
+
+fn byedpi_builtins() -> Vec<Strategy> {
+    vec![
+        // Exact upstream byedpi.bat defaults: the safest first candidate.
+        byedpi_strategy(
+            "builtin-byedpi-default",
+            "ByeDPI · по умолчанию (split + disorder + auto)",
+            "--split 1 --disorder 3+s --mod-http=h,d --auto=torst --tlsrec 1+s",
+            &["youtube", "discord", "general"],
+        ),
+        byedpi_strategy(
+            "builtin-byedpi-disorder",
+            "ByeDPI · disorder 1+s",
+            "--disorder 1+s --auto=torst",
+            &["general"],
+        ),
+        byedpi_strategy(
+            "builtin-byedpi-split",
+            "ByeDPI · split 1+s",
+            "--split 1+s --auto=torst",
+            &["general"],
+        ),
+        byedpi_strategy(
+            "builtin-byedpi-fake",
+            "ByeDPI · fake -1, TTL 8",
+            "--fake -1 --ttl 8 --auto=torst",
+            &["youtube"],
+        ),
+        byedpi_strategy(
+            "builtin-byedpi-oob",
+            "ByeDPI · OOB 1+s + disorder",
+            "--oob 1+s --disorder 1+s --auto=torst",
+            &["discord"],
+        ),
+        byedpi_strategy(
+            "builtin-byedpi-combo",
+            "ByeDPI · split + disorder + fake",
+            "--split 1 --disorder 3+s --fake -1 --ttl 8 --auto=torst --tlsrec 1+s",
+            &["youtube", "discord"],
+        ),
+    ]
+}
+
 fn z1(tls: &str) -> String {
     format!(
         "--wf-tcp=80,443 --wf-udp=443 \
@@ -138,6 +191,9 @@ pub fn builtin() -> Vec<Strategy> {
         z1("--dpi-desync=fake,multisplit --dpi-desync-split-pos=1 --dpi-desync-fooling=md5sig --dpi-desync-fake-tls=$FAKE/tls_clienthello_www_google_com.bin --dpi-desync-repeats=6"),
         &["youtube"],
     ));
+
+    // ---- ByeDPI (ciadpi.exe), third Windows engine
+    out.extend(byedpi_builtins());
 
     out
 }
@@ -283,7 +339,36 @@ pub fn catalog(engine: Engine, full: bool) -> Vec<Strategy> {
                 Z1_QUICK.iter().map(|s| s.to_string()).collect()
             }
         }
-        Engine::Byedpi => Vec::new(),
+        Engine::Byedpi => {
+            let mut list: Vec<String> = [
+                "--split 1 --disorder 3+s --mod-http=h,d --auto=torst --tlsrec 1+s",
+                "--disorder 1+s --auto=torst",
+                "--split 1+s --auto=torst",
+                "--oob 1+s --disorder 1+s --auto=torst",
+                "--fake -1 --ttl 8",
+                "--split 1 --disorder 3+s --fake -1 --ttl 8 --auto=torst",
+                "--disorder 1+sm --auto=torst --tlsrec 1+s",
+                "--split 1+sm --disorder 3+s --auto=torst",
+            ]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+            if full {
+                for extra in [
+                    "--disorder 1+s --auto=redirect",
+                    "--split 1+s --auto=redirect",
+                    "--fake -1 --ttl 4",
+                    "--fake -1 --ttl 8 --auto=ssl_err",
+                    "--oob 1+sm --auto=torst",
+                    "--disoob 1+s --auto=torst",
+                    "--split 1+sm --disorder 3+sm --auto=torst",
+                    "--mod-http=h,d,r --split 1 --auto=torst",
+                ] {
+                    list.push(extra.to_string());
+                }
+            }
+            list
+        }
     };
     tls.into_iter()
         .map(|t| {
@@ -320,5 +405,16 @@ mod tests {
     fn catalog_is_not_empty() {
         assert!(catalog(Engine::Zapret2, false).len() >= 20);
         assert!(catalog(Engine::Zapret, false).len() >= 10);
+        assert!(catalog(Engine::Byedpi, false).len() >= 5);
+    }
+
+    #[test]
+    fn byedpi_builtins_exist() {
+        let list: Vec<_> = builtin()
+            .into_iter()
+            .filter(|s| s.engine == Engine::Byedpi)
+            .collect();
+        assert!(list.len() >= 5);
+        assert!(list.iter().all(|s| s.source == Source::Builtin));
     }
 }

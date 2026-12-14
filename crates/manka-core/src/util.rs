@@ -331,9 +331,9 @@ pub fn kill_orphan_components(_components: &Path, _names: &[&str]) -> usize {
     0
 }
 
-/// Kill leftover winws/winws2 (never the proxy).
+/// Kill leftover winws/winws2/ciadpi (never the proxy).
 pub fn kill_orphan_engines(components: &Path) -> usize {
-    kill_orphan_components(components, &["winws.exe", "winws2.exe"])
+    kill_orphan_components(components, &["winws.exe", "winws2.exe", "ciadpi.exe"])
 }
 
 /// Kill leftover Telegram proxies (never the engine).
@@ -345,7 +345,10 @@ pub fn kill_orphan_proxies(components: &Path) -> usize {
 /// (e.g. after a crash) so the new instance owns them. Processes outside the
 /// Manka components directory (CDPI, zapretgui) are never touched.
 pub fn kill_stale_components(components: &Path) -> usize {
-    kill_orphan_components(components, &["winws.exe", "winws2.exe", "tg-ws-proxy.exe"])
+    kill_orphan_components(
+        components,
+        &["winws.exe", "winws2.exe", "ciadpi.exe", "tg-ws-proxy.exe"],
+    )
 }
 
 /// Terminate a process by pid. Used by the wizard's conflict scan after the

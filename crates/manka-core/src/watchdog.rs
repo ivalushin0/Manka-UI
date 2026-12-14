@@ -48,7 +48,8 @@ const CRITICAL_URLS: &[&str] = &[
     "https://youtubei.googleapis.com/",
 ];
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct WatchdogReport {
     pub checked: bool,
     pub healthy: bool,
@@ -59,6 +60,7 @@ pub struct WatchdogReport {
     /// "the bypass broke the internet".
     pub control_ok: bool,
     pub detail: String,
+    #[ts(type = "number")]
     pub checked_at: i64,
 }
 
@@ -108,6 +110,11 @@ pub fn targets(settings: &Settings) -> Vec<String> {
 /// Probe a small target set through the running engine. Cheap by design:
 /// two requests per URL, short timeouts, at most [`MAX_TARGETS`] URLs.
 pub async fn check(settings: &Settings) -> WatchdogReport {
+    if settings.engine == crate::model::Engine::Byedpi {
+        probe::set_socks_proxy(Some(settings.byedpi_socks_url()));
+    } else {
+        probe::set_socks_proxy(None);
+    }
     // Use the same request count and timeout as autoselect. Otherwise the same
     // strategy is scored against a different reality in the two screens. The
     // UI already bounds these values; max(1) protects an old settings file.

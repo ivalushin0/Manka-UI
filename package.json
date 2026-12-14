@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "npm --prefix app run dev",
     "build": "npm --prefix app run build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "gen:types": "node scripts/gen_types.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.0"

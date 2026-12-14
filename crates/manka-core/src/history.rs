@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::model::SiteResult;
 use crate::paths::Paths;
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct SavedResult {
     pub name: String,
     pub template: String,
@@ -14,6 +15,7 @@ pub struct SavedResult {
     pub percent: u32,
     pub ok: u32,
     pub total: u32,
+    #[ts(type = "number")]
     pub avg_ms: u64,
     #[serde(default)]
     pub sites: Vec<SiteResult>,
@@ -21,9 +23,11 @@ pub struct SavedResult {
     pub start_error: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct HistoryRun {
     pub id: String,
+    #[ts(type = "number")]
     pub time: i64,
     pub engine: Option<String>,
     pub targets: Vec<String>,

@@ -13,10 +13,13 @@ fn log_path(state: &CoreState, name: &str) -> std::path::PathBuf {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, rename = "LogInfo", export_to = "../../app/src/lib/generated/")]
 pub struct LogInfoDto {
     pub exists: bool,
+    #[ts(type = "number")]
     pub size: u64,
+    #[ts(type = "number")]
     pub modified: i64,
 }
 

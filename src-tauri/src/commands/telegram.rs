@@ -30,7 +30,8 @@ pub async fn tgws_stop(
     result
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../app/src/lib/generated/")]
 pub struct TgwsCheck {
     pub ok: bool,
     pub output: String,

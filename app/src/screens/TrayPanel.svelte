@@ -5,6 +5,7 @@
   import Icon from "../lib/Icon.svelte";
   import { api } from "../lib/api";
   import { store } from "../lib/store.svelte";
+  import { engineTitle } from "../lib/utils";
   import { applyTheme } from "../lib/theme";
   import { t } from "../lib/i18n.svelte";
 
@@ -19,7 +20,7 @@
   const warp = $derived(store.data?.components.find((c) => c.id === "warp"));
   const proxyOn = $derived(store.data?.proxy.running ?? false);
   const warpOn = $derived(store.warp?.connected ?? false);
-  const engineName = $derived(settings?.engine === "zapret2" ? "Zapret 2" : "Zapret 1");
+  const engineName = $derived(engineTitle(settings?.engine ?? "zapret2"));
   const stateText = $derived(
     store.engineRunning
       ? t("home.stateOn")
@@ -40,7 +41,7 @@
       ),
     ];
     if (active.source === "auto" && modes.length) {
-      const name = active.engine === "zapret2" ? "Zapret 2" : "Zapret 1";
+      const name = engineTitle(active.engine);
       return `${name} · ${modes.slice(0, 2).join(" + ")}`;
     }
     return active.name;

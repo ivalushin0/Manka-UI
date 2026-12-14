@@ -50,6 +50,13 @@ export function fmtBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} ${t("units.mb")}`;
 }
 
+export function engineTitle(engine: string): string {
+  if (engine === "zapret2") return "Zapret 2";
+  if (engine === "zapret") return "Zapret 1";
+  if (engine === "byedpi") return "ByeDPI";
+  return engine;
+}
+
 export function sourceTitle(source: string): string {
   switch (source) {
     case "builtin":

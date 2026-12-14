@@ -1,0 +1,42 @@
+{
+  "id": "tgws",
+  "name": "TG WS Proxy (Rust, headless)",
+  "kind": "proxy",
+  "arch": [
+    "x64"
+  ],
+  "provider": {
+    "type": "github_release_asset",
+    "repo": "valnesfjord/tg-ws-proxy-rs",
+    "asset_patterns": [
+      "tg-ws-proxy-x86_64-pc-windows-gnu.zip",
+      "tg-ws-proxy-x86_64-win7-windows-msvc.zip",
+      "tg-ws-proxy-*x86_64*windows*.zip"
+    ]
+  },
+  "versioning": {
+    "type": "github_release"
+  },
+  "install": {
+    "target": "tg-ws-proxy.exe",
+    "preserve": []
+  },
+  "run": {
+    "exe": "tg-ws-proxy.exe",
+    "args_template": "{tgws_args}",
+    "working_dir": ".",
+    "elevation": "system"
+  },
+  "health": {
+    "process": "tg-ws-proxy.exe",
+    "probe": "tcp:127.0.0.1:1443"
+  },
+  "update": {
+    "interval_hours": 6
+  },
+  "signature": {
+    "algorithm": "ed25519",
+    "key_id": "manka-2026",
+    "value": "bf556b41fd6db1e85d3226a4564b93c05e660aefdc5768f4186089d6b22c9fd3ed9069f67e21251b995a900489dbc5f8e8599b905fa6f58ed7e8e891c52fcf01"
+  }
+}

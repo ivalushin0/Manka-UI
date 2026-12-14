@@ -17,6 +17,7 @@ pub fn save_user_strategies(paths: &Paths, list: &[Strategy]) -> Result<(), Stri
 pub fn all(paths: &Paths) -> Vec<Strategy> {
     let mut out = crate::builtin::builtin();
     out.extend(crate::store::installed_presets(paths));
+    out.extend(crate::zapretgui::strategies(paths));
     out.extend(user_strategies(paths));
     out
 }

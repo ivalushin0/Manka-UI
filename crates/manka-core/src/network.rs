@@ -20,7 +20,8 @@ use crate::util;
 pub const UNKNOWN: &str = "unknown";
 
 /// The last strategy that actually worked on one network.
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct NetworkProfile {
     /// Human-readable network name (adapter name), shown in logs and Doctor.
     pub label: String,
@@ -29,6 +30,7 @@ pub struct NetworkProfile {
     pub strategy_name: String,
     /// Watchdog score at the moment the strategy was verified.
     pub percent: u32,
+    #[ts(type = "number")]
     pub updated_at: i64,
 }
 

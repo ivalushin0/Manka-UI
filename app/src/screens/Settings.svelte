@@ -271,10 +271,11 @@
         {t("settings.engine")}
         <select
           value={settings?.engine}
-          onchange={(e) => store.saveSettings({ engine: (e.target as HTMLSelectElement).value as "zapret2" | "zapret" })}
+          onchange={(e) => store.saveSettings({ engine: (e.target as HTMLSelectElement).value as import("../lib/types").Engine })}
         >
           <option value="zapret2">Zapret 2 (winws2)</option>
           <option value="zapret">Zapret 1 (winws)</option>
+          <option value="byedpi">ByeDPI (ciadpi, SOCKS5)</option>
         </select>
       </label>
       <label class="field">
@@ -286,6 +287,25 @@
         />
       </label>
     </div>
+
+    {#if settings?.engine === "byedpi"}
+      <div class="grid-2" style="margin-top:12px">
+        <label class="field">
+          {t("settings.byedpiPort")}
+          <input
+            type="number"
+            min="1024"
+            max="65535"
+            value={settings?.byedpi_port ?? 1080}
+            onchange={(e) =>
+              store.saveSettings({ byedpi_port: Number((e.target as HTMLInputElement).value) })}
+          />
+        </label>
+        <div class="small dim" style="align-self:end;line-height:1.5">
+          {t("settings.byedpiPortDesc", { port: settings?.byedpi_port ?? 1080 })}
+        </div>
+      </div>
+    {/if}
 
     <div class="list" style="margin-top:14px">
       <label class="check">

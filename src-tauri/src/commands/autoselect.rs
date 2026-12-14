@@ -28,6 +28,15 @@ pub async fn probe_targets(
     requests: u32,
     timeout_sec: u32,
 ) -> Result<Vec<SiteResult>, String> {
+    let settings = settings_of(&state);
+    let socks = if settings.engine == manka_core::model::Engine::Byedpi
+        && crate::engine::engine_running(&state).await
+    {
+        Some(settings.byedpi_socks_url())
+    } else {
+        None
+    };
+    manka_core::probe::set_socks_proxy(socks);
     let targets = if targets.is_empty() {
         settings_of(&state).all_targets()
     } else {

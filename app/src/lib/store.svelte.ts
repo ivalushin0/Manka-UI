@@ -93,6 +93,7 @@ class Store {
 
   storeItems = $state<StoreItem[]>([]);
   storeLoading = $state(false);
+  zapretguiImporting = $state(false);
   componentsCheckedAt = $state(0);
   componentsChecking = $state(false);
 
@@ -592,7 +593,13 @@ class Store {
     await this.guard(async () => {
       await api.rollbackComponent(id);
       await this.refresh();
-      this.notify(id === "zapret" ? t("store.rollbackZapret") : t("store.rollbackTgws"));
+      this.notify(
+        id === "zapret"
+          ? t("store.rollbackZapret")
+          : id === "byedpi"
+            ? t("store.rollbackByedpi")
+            : t("store.rollbackTgws"),
+      );
     });
   }
 
@@ -732,6 +739,26 @@ class Store {
       this.fail(e);
     } finally {
       this.storeLoading = false;
+    }
+  }
+
+  async importZapretgui() {
+    if (this.zapretguiImporting) return;
+    this.zapretguiImporting = true;
+    try {
+      const report = await api.zapretguiImport();
+      await this.refresh();
+      this.notify(
+        t("strategies.zapretguiImported", {
+          imported: report.imported,
+          skipped: report.skipped,
+        }),
+        8000,
+      );
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      this.zapretguiImporting = false;
     }
   }
 

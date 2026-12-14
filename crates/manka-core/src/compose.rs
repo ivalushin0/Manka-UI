@@ -90,7 +90,7 @@ fn service_profiles(
     paths: &Paths,
     service_domains: &[String],
 ) -> Result<Vec<Vec<String>>, String> {
-    let kit = service.kit_id.as_ref().map(|id| paths.kit(id));
+    let kit = paths.strategy_kit_dir(service);
     let engine_dir = paths.engine_dir();
     // Render with overlays disabled: Discord voice/game/ipset profiles are
     // global settings, not part of the winning TLS pipeline.

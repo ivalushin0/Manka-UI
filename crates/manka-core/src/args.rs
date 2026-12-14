@@ -284,6 +284,32 @@ fn replace_zero_blob(arg: &str) -> Option<String> {
     changed.then(|| parts.join(":"))
 }
 
+/// ByeDPI (`ciadpi.exe`) is always a loopback SOCKS5 proxy. The user's port
+/// setting is authoritative: a strategy/kit template may not move it to
+/// `0.0.0.0` or another port, otherwise probes and the documented SOCKS
+/// address would disagree with the process.
+fn normalize_byedpi_args(args: Vec<String>, settings: &Settings) -> Vec<String> {
+    let mut out = Vec::with_capacity(args.len() + 4);
+    let mut iter = args.into_iter().peekable();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "-i" | "--ip" | "-p" | "--port" => {
+                let _ = iter.next();
+            }
+            a if a.starts_with("--ip=") || a.starts_with("--port=") => {}
+            _ => out.push(arg),
+        }
+    }
+    let mut final_args = vec![
+        "-i".to_string(),
+        "127.0.0.1".to_string(),
+        "-p".to_string(),
+        settings.byedpi_port.to_string(),
+    ];
+    final_args.extend(out);
+    final_args
+}
+
 /// Expand `$LOCALCONDITION(...)` flags and `%VAR%` variables/options in a
 /// strategy template while keeping path placeholders (`$KIT`, `$EXCLUDE`, …)
 /// intact so the result stays portable as a reusable template.
@@ -376,6 +402,26 @@ pub fn render(
     args.retain(|a| {
         !a.is_empty() && !a.starts_with("--ssid-filter") && !a.starts_with("--nlm-filter")
     });
+
+    // ByeDPI is a local SOCKS5 server, not a WinDivert engine: winws-only
+    // options (`--hostlist`, `--lua-init`, `--wf-tcp`, ...) must not be
+    // injected, and a missing effective hostlist is irrelevant to it.
+    if strategy.engine == Engine::Byedpi {
+        let args = normalize_byedpi_args(args, settings);
+        let exe = paths
+            .byedpi_exe()
+            .or_else(|| kit_dir.and_then(|dir| crate::paths::find_exe(dir, "ciadpi")));
+        let working_dir = exe
+            .as_ref()
+            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
+            .or_else(|| kit_dir.map(|p| p.to_path_buf()));
+        return Ok(Rendered {
+            command_line: join(&args),
+            args,
+            exe,
+            working_dir,
+        });
+    }
 
     // winws2 needs its Lua library; add it when a preset does not bring its own.
     if strategy.engine == Engine::Zapret2
@@ -634,26 +680,14 @@ pub fn render(
     }
 
     let exe = if strategy.engine.supports_windows() {
-        if strategy.engine == Engine::Byedpi {
-            // ByeDPI is distributed inside CDPI kits; the binary may sit in a
-            // subdirectory next to the preset. No separate component install
-            // is required when the kit ships ciadpi.exe.
-            kit_dir.and_then(|dir| crate::paths::find_exe(dir, "ciadpi"))
-        } else {
-            paths
-                .engine_dir()
-                .map(|dir| dir.join(strategy.engine.exe()))
-                .filter(|p| p.exists())
-        }
+        paths
+            .engine_dir()
+            .map(|dir| dir.join(strategy.engine.exe()))
+            .filter(|p| p.exists())
     } else {
         None
     };
-    let working_dir = if strategy.engine == Engine::Byedpi {
-        exe.as_ref()
-            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-    } else {
-        paths.engine_dir()
-    };
+    let working_dir = paths.engine_dir();
 
     Ok(Rendered {
         command_line: join(&cleaned),
@@ -1230,6 +1264,28 @@ mod tests {
             yt_pos < tls_pos,
             "YouTube profile must run before generic catch-all TLS"
         );
+    }
+
+    #[test]
+    fn byedpi_always_binds_loopback_and_configured_port() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let settings = Settings {
+            byedpi_port: 1180,
+            ..Default::default()
+        };
+        let strategy = Strategy::new(
+            "byedpi-test",
+            Engine::Byedpi,
+            "ByeDPI test",
+            "--ip 0.0.0.0 -p 9999 --split 1 --disorder 3+s --auto=torst",
+        );
+        // No effective hostlist and no Zapret engine are required for ByeDPI.
+        let rendered = render(&strategy, &settings, &paths, None, None).unwrap();
+        assert_eq!(&rendered.args[..4], ["-i", "127.0.0.1", "-p", "1180"]);
+        assert!(!rendered.args.iter().any(|a| a == "9999" || a == "0.0.0.0"));
+        assert!(rendered.args.iter().any(|a| a == "--split"));
+        assert!(!rendered.args.iter().any(|a| a.starts_with("--hostlist")));
     }
 
     #[test]

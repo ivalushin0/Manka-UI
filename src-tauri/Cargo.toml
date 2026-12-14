@@ -23,6 +23,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 manka-core = { path = "../crates/manka-core" }
 native-tls = "0.2"
+ts-rs = { version = "10", features = ["serde-compat"] }
 
 [features]
 # Production build: embed the frontend instead of loading the dev server.

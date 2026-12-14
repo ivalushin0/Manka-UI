@@ -14,7 +14,8 @@ pub fn lists_status(state: State<'_, CoreState>) -> ListsStatus {
 /// components step: external domain lists (Re:filter + user sources) plus the
 /// CDPI store index with every strategy kit and list subscription. Progress
 /// arrives on the existing `store-progress` channel, per kit id.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../app/src/lib/generated/")]
 pub struct SetupFetchReport {
     pub domains: u32,
     pub lists_ok: bool,

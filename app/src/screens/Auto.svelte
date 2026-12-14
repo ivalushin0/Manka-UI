@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from "../lib/Icon.svelte";
   import { store } from "../lib/store.svelte";
-  import { fmtTime, percent } from "../lib/utils";
+  import { engineTitle, fmtTime, percent } from "../lib/utils";
   import { t } from "../lib/i18n.svelte";
   import type { Engine } from "../lib/types";
 
@@ -367,7 +367,7 @@
                 <span class="grow" style="min-width:0">
                   <span class="name">{prettyName(r)}</span>
                   <span class="sub" style="display:block">
-                    {r.engine === "zapret2" ? "Zapret 2" : "Zapret 1"} · {t("auto.requestsLabel", { ok: r.ok, total: r.total })}
+                    {engineTitle(r.engine)} · {t("auto.requestsLabel", { ok: r.ok, total: r.total })}
                     {#if r.avg_ms} · {r.avg_ms} {t("common.ms")}{/if}
                     {#if r.start_error} · <span style="color:var(--bad-ink)">{t("auto.startError")}</span>{/if}
                   </span>
@@ -515,7 +515,7 @@
                           <div class="grow" style="min-width:0">
                             <div class="name" title={r.name}>{prettyName(r)}</div>
                             <div class="sub">
-                              {r.engine === "zapret2" ? "Zapret 2" : "Zapret 1"} · {r.ok}/{r.total}
+                              {engineTitle(r.engine)} · {r.ok}/{r.total}
                               {#if r.avg_ms} · {r.avg_ms} {t("common.ms")}{/if}
                               {#if r.start_error} · <span style="color:var(--bad-ink)">{t("auto.startError")}</span>{/if}
                             </div>

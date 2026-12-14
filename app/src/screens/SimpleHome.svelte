@@ -2,13 +2,15 @@
   import { onMount } from "svelte";
   import Icon from "../lib/Icon.svelte";
   import { store } from "../lib/store.svelte";
-  import { copyText, fmtBytes, fmtTime, fmtUptime } from "../lib/utils";
+  import { copyText, engineTitle, fmtBytes, fmtTime, fmtUptime } from "../lib/utils";
   import { api } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
   import type { TrafficSnapshot } from "../lib/types";
 
   const settings = $derived(store.settings);
-  const zapret = $derived(store.data?.components.find((c) => c.id === "zapret"));
+  const zapret = $derived(
+    (store.data?.components ?? []).find((c) => c.id === (settings?.engine ?? "zapret2")),
+  );
   const tgws = $derived(store.data?.components.find((c) => c.id === "tgws"));
   const warp = $derived(store.data?.components.find((c) => c.id === "warp"));
   const active = $derived(store.activeStrategy);
@@ -17,7 +19,7 @@
   const zapretInstalled = $derived(zapret?.installed ?? false);
   const tgwsInstalled = $derived(tgws?.installed ?? false);
   const warpInstalled = $derived(warp?.installed ?? false);
-  const engineName = $derived(settings?.engine === "zapret" ? "Zapret 1" : "Zapret 2");
+  const engineName = $derived(engineTitle(settings?.engine ?? "zapret2"));
   const score = $derived(
     settings?.last_check_rate != null && settings.last_check_rate >= 0
       ? settings.last_check_rate

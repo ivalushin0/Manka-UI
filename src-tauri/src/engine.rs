@@ -81,7 +81,7 @@ pub(crate) fn active_command_line(
     settings: &manka_core::Settings,
 ) -> Option<String> {
     let strategy = repository::active(&state.paths, settings, settings.engine)?;
-    let kit = strategy.kit_id.as_ref().map(|id| state.paths.kit(id));
+    let kit = state.paths.strategy_kit_dir(&strategy);
     let engine_dir = state.paths.engine_dir();
     args::render(
         &strategy,
@@ -115,7 +115,7 @@ pub(crate) async fn start_engine_process_locked(
     settings.validate_for_service()?;
     let strategy = repository::active(&state.paths, &settings, settings.engine)
         .ok_or("Нет активной стратегии для этого движка")?;
-    let kit = strategy.kit_id.as_ref().map(|id| state.paths.kit(id));
+    let kit = state.paths.strategy_kit_dir(&strategy);
     let engine_dir = state.paths.engine_dir();
     let rendered = args::render(
         &strategy,
@@ -124,10 +124,25 @@ pub(crate) async fn start_engine_process_locked(
         engine_dir.as_deref(),
         kit.as_deref(),
     )?;
-    let exe = rendered.exe.ok_or_else(|| {
-        "Zapret не установлен. Откройте «Компоненты» и установите Zapret 2.".to_string()
+    let exe = rendered.exe.ok_or_else(|| match strategy.engine {
+        Engine::Byedpi => {
+            "ByeDPI не установлен. Откройте «Компоненты» и установите ByeDPI.".to_string()
+        }
+        _ => "Zapret не установлен. Откройте «Компоненты» и установите Zapret 2.".to_string(),
     })?;
+    manka_core::probe::set_socks_proxy(None);
     let log = state.paths.logs().join("engine.log");
+    if strategy.engine == Engine::Byedpi {
+        state.processes.stop_engine(&log).await;
+        let _ = manka_core::util::kill_orphan_engines(&state.paths.components());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if let Some((pid, name)) = manka_core::util::port_owner(settings.byedpi_port) {
+            return Err(format!(
+                "Порт SOCKS5 {} занят: {name} (PID {pid}). Смените порт ByeDPI в настройках.",
+                settings.byedpi_port
+            ));
+        }
+    }
     // A stale engine from a crashed/non-elevated run would attach WinDivert
     // alongside the new one and break the whole network. One engine only.
     let _ = manka_core::util::kill_orphan_engines(&state.paths.components());
@@ -144,6 +159,9 @@ pub(crate) async fn start_engine_process_locked(
         } else {
             format!("Движок завершился: {tail}")
         });
+    }
+    if strategy.engine == Engine::Byedpi {
+        manka_core::probe::set_socks_proxy(Some(settings.byedpi_socks_url()));
     }
     app_log(
         state,
@@ -164,6 +182,7 @@ async fn stop_engine_process_locked(state: &CoreState) -> Result<ProcessStatus, 
     let log = state.paths.logs().join("engine.log");
     state.processes.stop_engine(&log).await;
     let _ = manka_core::util::kill_orphan_engines(&state.paths.components());
+    manka_core::probe::set_socks_proxy(None);
     app_log(state, "engine stopped");
     Ok(ProcessStatus::default())
 }
@@ -237,6 +256,7 @@ async fn stop_all_processes_locked(state: &CoreState) {
     state.processes.stop_all(&engine_log, &proxy_log).await;
     let _ = manka_core::util::kill_orphan_engines(&state.paths.components());
     let _ = manka_core::util::kill_orphan_proxies(&state.paths.components());
+    manka_core::probe::set_socks_proxy(None);
     app_log(state, "engine and proxy stopped");
 }
 

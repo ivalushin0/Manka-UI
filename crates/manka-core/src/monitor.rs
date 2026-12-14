@@ -9,23 +9,34 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::time::Instant;
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct ProcessTraffic {
     pub pid: u32,
     pub name: String,
     pub path: String,
+    #[ts(type = "number")]
     pub down_bps: u64,
+    #[ts(type = "number")]
     pub up_bps: u64,
+    #[ts(type = "number")]
     pub total_down: u64,
+    #[ts(type = "number")]
     pub total_up: u64,
 }
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct TrafficSnapshot {
+    #[ts(type = "number")]
     pub at: i64,
+    #[ts(type = "number")]
     pub download_bps: u64,
+    #[ts(type = "number")]
     pub upload_bps: u64,
+    #[ts(type = "number")]
     pub total_down: u64,
+    #[ts(type = "number")]
     pub total_up: u64,
     pub processes: Vec<ProcessTraffic>,
 }

@@ -8,7 +8,12 @@ use crate::engine::{bring_engine_down, bring_engine_up, start_proxy_impl};
 use crate::state::{app_log, persist_settings, settings_of, CoreState};
 use crate::tray::refresh_tray;
 
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(
+    export,
+    rename = "TargetGroup",
+    export_to = "../../app/src/lib/generated/"
+)]
 pub struct TargetGroupDto {
     pub id: String,
     pub title: String,
@@ -17,7 +22,8 @@ pub struct TargetGroupDto {
     pub domains: Vec<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, rename = "KitInfo", export_to = "../../app/src/lib/generated/")]
 pub struct KitDto {
     pub id: String,
     pub name: String,
@@ -28,14 +34,20 @@ pub struct KitDto {
 /// leftovers of a crash or of an exit without cleanup. While it lives, it
 /// keeps altering traffic with a stale config and the UI shows "bypass off" —
 /// the most confusing state possible, so it is surfaced as a banner.
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(
+    export,
+    rename = "OrphanProcess",
+    export_to = "../../app/src/lib/generated/"
+)]
 pub struct OrphanDto {
     pub pid: u32,
     pub name: String,
     pub path: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, rename = "AppData", export_to = "../../app/src/lib/generated/")]
 pub struct AppDto {
     pub version: String,
     pub data_dir: String,
@@ -68,7 +80,7 @@ fn detect_orphans(
     engine: &ProcessStatus,
     proxy: &ProcessStatus,
 ) -> Vec<OrphanDto> {
-    const NAMES: &[&str] = &["winws.exe", "winws2.exe", "tg-ws-proxy.exe"];
+    const NAMES: &[&str] = &["winws.exe", "winws2.exe", "ciadpi.exe", "tg-ws-proxy.exe"];
     let root = state.paths.components().to_string_lossy().to_lowercase();
     let mut out = Vec::new();
     for (pid, name, path) in manka_core::util::find_processes(NAMES) {
@@ -138,7 +150,8 @@ pub async fn get_state(state: State<'_, CoreState>) -> Result<AppDto, String> {
     })
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../app/src/lib/generated/")]
 pub struct StatusDto {
     pub engine: ProcessStatus,
     pub proxy: ProcessStatus,
@@ -150,7 +163,12 @@ pub async fn get_status(state: State<'_, CoreState>) -> Result<StatusDto, String
     Ok(StatusDto { engine, proxy })
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(
+    export,
+    rename = "PortOwner",
+    export_to = "../../app/src/lib/generated/"
+)]
 pub struct PortOwnerDto {
     pub pid: u32,
     pub name: String,
@@ -176,6 +194,7 @@ pub async fn save_settings(
         settings.tgws_secret = Settings::default().tgws_secret;
     }
     settings.tgws_port = settings.tgws_port.clamp(1024, 65535);
+    settings.byedpi_port = settings.byedpi_port.clamp(1024, 65535);
     // Keep the deprecated autoselect target list in sync and stamp the schema
     // so a later downgrade/upgrade does not re-run the one-time migration.
     settings.migrate();
@@ -356,6 +375,15 @@ pub async fn install_component(
     id: String,
     force: bool,
 ) -> Result<ComponentStatus, String> {
+    // With the LocalSystem service running the unprivileged GUI can still
+    // install/update fixed components: the service downloads, verifies and
+    // unpacks them itself. Without the service keep the UAC path.
+    if let Some(result) = crate::hub_client::install_component(&id, force).await {
+        let component = result?;
+        app_log(&state, &format!("component {id} installed via service"));
+        let _ = app.emit("components-changed", ());
+        return Ok(component);
+    }
     crate::commands::require_admin("Установка компонентов")?;
     let app_progress = app.clone();
     let progress = move |p: components::Progress| {
@@ -407,6 +435,22 @@ pub async fn install_component(
                 &format!("component tgws installed: {}", release.tag),
             );
         }
+        "byedpi" => {
+            let was_running = crate::engine::engine_running(&state).await;
+            if was_running {
+                let _ = crate::engine::stop_engine_keep_settings(&state).await;
+            }
+            let _ = manka_core::util::kill_orphan_engines(&state.paths.components());
+            let release = components::latest_byedpi_release().await?;
+            components::install_byedpi(&state.paths, &release, &progress, force).await?;
+            if was_running && settings_of(&state).enabled {
+                let _ = bring_engine_up(&state).await;
+            }
+            app_log(
+                &state,
+                &format!("component byedpi installed: {}", release.tag),
+            );
+        }
         other => return Err(format!("Неизвестный компонент {other}")),
     }
     let _ = app.emit("components-changed", ());
@@ -430,19 +474,27 @@ pub async fn rollback_component(
     state: State<'_, CoreState>,
     id: String,
 ) -> Result<ComponentStatus, String> {
+    if let Some(result) = crate::hub_client::rollback_component(&id).await {
+        let component = result?;
+        app_log(&state, &format!("component {id} rolled back via service"));
+        return Ok(component);
+    }
     crate::commands::require_admin("Откат компонента")?;
-    if !matches!(id.as_str(), "zapret" | "tgws") {
+    if !matches!(id.as_str(), "zapret" | "tgws" | "byedpi") {
         return Err(format!("Неизвестный компонент {id}"));
     }
     match id.as_str() {
         "zapret" => {
             components::rollback_zapret(&state.paths)?;
         }
+        "byedpi" => {
+            components::rollback_byedpi(&state.paths)?;
+        }
         _ => {
             components::rollback_tgws(&state.paths)?;
         }
     }
-    if id == "zapret" {
+    if id == "zapret" || id == "byedpi" {
         // the engine picks up the restored version on next start
         if settings_of(&state).enabled {
             let _ = bring_engine_up(&state).await;

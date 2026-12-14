@@ -349,6 +349,7 @@ pub fn run() {
             store_items,
             store_install,
             store_remove,
+            zapretgui_import,
             probe_targets,
             discover_site,
             compose_service_strategy,

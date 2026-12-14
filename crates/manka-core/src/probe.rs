@@ -26,6 +26,11 @@ const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
 /// worked through the edge. The shell sets this when the proxy starts.
 static META_PROXY: Mutex<Option<String>> = Mutex::new(None);
 
+/// SOCKS5 endpoint of the active ByeDPI (`ciadpi.exe`) process. When set,
+/// every probe goes through `socks5h://127.0.0.1:<port>` so autoselect and the
+/// watchdog measure the traffic the user's browser would actually send.
+static SOCKS_PROXY: Mutex<Option<String>> = Mutex::new(None);
+
 pub fn set_meta_proxy(url: Option<String>) {
     if let Ok(mut slot) = META_PROXY.lock() {
         *slot = url;
@@ -34,6 +39,104 @@ pub fn set_meta_proxy(url: Option<String>) {
 
 fn meta_proxy_url() -> Option<String> {
     META_PROXY.lock().ok().and_then(|slot| slot.clone())
+}
+
+pub fn set_socks_proxy(url: Option<String>) {
+    if let Ok(mut slot) = SOCKS_PROXY.lock() {
+        *slot = url;
+    }
+}
+
+pub fn socks_proxy_url() -> Option<String> {
+    SOCKS_PROXY.lock().ok().and_then(|slot| slot.clone())
+}
+
+fn socks_endpoint() -> Option<(String, u16)> {
+    let url = socks_proxy_url()?;
+    let rest = url
+        .strip_prefix("socks5h://")
+        .or_else(|| url.strip_prefix("socks5://"))?;
+    let authority = rest.trim_end_matches('/');
+    let (host, port) = authority.rsplit_once(':')?;
+    let host = host.trim_matches(['[', ']']).to_string();
+    let port: u16 = port.parse().ok()?;
+    Some((host, port))
+}
+
+/// Minimal blocking SOCKS5 CONNECT handshake used by raw-TCP probes (Discord
+/// gateway/RTC). Domain names are sent as-is (socks5h) so DNS stays on the
+/// proxy side, matching a browser using socks5h.
+fn socks5_connect(host: &str, port: u16, timeout: Duration) -> Result<std::net::TcpStream, String> {
+    use std::io::{Read, Write};
+    use std::net::{Ipv4Addr, Ipv6Addr, TcpStream, ToSocketAddrs};
+
+    let (proxy_host, proxy_port) = socks_endpoint().ok_or("SOCKS5 прокси не настроен")?;
+    let proxy_addr = format!("{proxy_host}:{proxy_port}");
+    let mut stream = TcpStream::connect_timeout(
+        &proxy_addr
+            .to_socket_addrs()
+            .map_err(|e| format!("SOCKS DNS: {e}"))?
+            .next()
+            .ok_or("SOCKS адрес не разрешён")?,
+        timeout.min(Duration::from_secs(4)),
+    )
+    .map_err(|e| format!("SOCKS connect: {e}"))?;
+    stream.set_read_timeout(Some(timeout)).ok();
+    stream.set_write_timeout(Some(timeout)).ok();
+    stream
+        .write_all(&[0x05, 0x01, 0x00])
+        .map_err(|e| format!("SOCKS greet: {e}"))?;
+    let mut greet = [0u8; 2];
+    stream
+        .read_exact(&mut greet)
+        .map_err(|e| format!("SOCKS greet reply: {e}"))?;
+    if greet != [0x05, 0x00] {
+        return Err("SOCKS5: сервер не принял метод без авторизации".into());
+    }
+    let mut req = vec![0x05, 0x01, 0x00];
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        req.push(0x01);
+        req.extend_from_slice(&ip.octets());
+    } else if let Ok(ip) = host.parse::<Ipv6Addr>() {
+        req.push(0x04);
+        req.extend_from_slice(&ip.octets());
+    } else {
+        let bytes = host.as_bytes();
+        if bytes.is_empty() || bytes.len() > 255 {
+            return Err("SOCKS5: некорректное имя хоста".into());
+        }
+        req.push(0x03);
+        req.push(bytes.len() as u8);
+        req.extend_from_slice(bytes);
+    }
+    req.extend_from_slice(&port.to_be_bytes());
+    stream
+        .write_all(&req)
+        .map_err(|e| format!("SOCKS connect request: {e}"))?;
+    let mut head = [0u8; 4];
+    stream
+        .read_exact(&mut head)
+        .map_err(|e| format!("SOCKS connect reply: {e}"))?;
+    if head[0] != 0x05 || head[1] != 0x00 {
+        return Err(format!("SOCKS5: отказ подключения (код {})", head[1]));
+    }
+    let addr_len = match head[3] {
+        0x01 => 4,
+        0x04 => 16,
+        0x03 => {
+            let mut len = [0u8; 1];
+            stream
+                .read_exact(&mut len)
+                .map_err(|e| format!("SOCKS bind addr: {e}"))?;
+            len[0] as usize
+        }
+        _ => return Err("SOCKS5: неизвестный тип адреса".into()),
+    };
+    let mut skip = vec![0u8; addr_len + 2];
+    stream
+        .read_exact(&mut skip)
+        .map_err(|e| format!("SOCKS bind port: {e}"))?;
+    Ok(stream)
 }
 
 /// The host set of `pac_body` in `src-tauri/src/whatsapp_media.rs`, kept in
@@ -76,6 +179,11 @@ pub fn client_builder(timeout: Duration) -> ClientBuilder {
         // on a working connection (and vice versa).
         .use_native_tls()
         .no_proxy();
+    if let Some(url) = socks_proxy_url() {
+        if let Ok(proxy) = reqwest::Proxy::all(url) {
+            return builder.proxy(proxy);
+        }
+    }
     if let Some(url) = meta_proxy_url() {
         builder = builder.proxy(reqwest::Proxy::custom(move |u: &reqwest::Url| {
             needs_meta_proxy(u.host_str().unwrap_or_default()).then(|| url.clone())
@@ -157,6 +265,9 @@ fn connect_tcp_v4_first(
 ) -> Result<std::net::TcpStream, String> {
     use std::net::{TcpStream, ToSocketAddrs};
 
+    if socks_endpoint().is_some() {
+        return socks5_connect(host, port, total_timeout);
+    }
     let mut addrs: Vec<std::net::SocketAddr> = (host, port)
         .to_socket_addrs()
         .map_err(|e| format!("DNS: {e}"))?
@@ -342,6 +453,19 @@ pub fn discord_rtc_endpoint() -> Option<String> {
 /// ~30 ms on a working path. Used both as a liveness pre-check and as the
 /// per-candidate voice probe while the test engine is running.
 pub async fn check_discord_voice(endpoint: &str, timeout_sec: u32) -> SiteResult {
+    if socks_endpoint().is_some() {
+        // ciadpi's SOCKS mode only carries TCP; checking UDP directly from
+        // Manka would describe direct traffic, not the active ByeDPI path.
+        return SiteResult {
+            url: format!("voice://{endpoint}"),
+            ok: 0,
+            total: 1,
+            avg_ms: 0,
+            status: None,
+            bytes: 0,
+            error: Some("SOCKS5 не проксирует UDP".into()),
+        };
+    }
     let started = Instant::now();
     let timeout = Duration::from_secs(timeout_sec.clamp(2, 10) as u64);
     let addr = endpoint.parse::<std::net::SocketAddr>().ok();

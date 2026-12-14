@@ -343,18 +343,19 @@ JSON в UTF-8; повреждённый `settings.json` бэкапится ка�
 
 ## 8. Следующие шаги
 
-1. **Служба `SYSTEM`** с named pipe IPC и токеном; UI без прав администратора;
-   установка службы NSIS-хуком; portable-режим с UAC. Дизайн — `docs/ARCHITECTURE-PROPOSAL.md`.
-2. **WARP split tunneling** — выбранные сайты через локальный PAC, выбранные
-   приложения через WinDivert-редиректор TCP (как в larrriiin/zapret-ui).
-   UDP и Discord-трансляция этим не покрываются — для них нужен TUN.
-2. **Разделение трафика по приложениям** (per-app split) — требует форка winws2
+Реализовано к 0.10.1: служба `SYSTEM` с named pipe IPC (0.8.0), WARP split
+tunnel (0.9.0), DNS/DoH и режимы IPv6 (0.10.0), локальный DNS-резолвер и GUI
+без UAC (0.10.1), подписанные манифесты, импорт zapretgui, ByeDPI/SOCKS и
+кодогенерация TS-типов (разделы 25–27).
+
+Осталось на будущее:
+1. **Разделение трафика по приложениям** (per-app split) — требует форка winws2
    (см. подход mqclass/zapret2-gui) либо WinDivert-фильтров по процессам.
-3. **DNS/hosts** и DoH-переключатель.
-4. **Импорт пресетов zapretgui** (`builtin/winws1|winws2/*.txt`) напрямую, с проверкой
-   referenced `bin/`/`lists/`.
-5. **ByeDPI для Windows** как третий движок и SOCKS-режим тестирования.
-6. Кодогенерация типов TS из Rust (`specta`/`ts-rs`) вместо ручного зеркала `types.ts`.
+2. **Per-app sing-box/TUN** — WARP split покрывает домены и голос Discord через
+   официальный клиент; для приложений по PID нужен отдельный TUN-слой.
+3. **Сервисный брокер репозитория стратегий и системного DNS** — сейчас
+   `presets.json`, списки и смена системного DNS остаются admin-only; установка
+   компонентов, откат и импорт zapretgui уже работают через службу без UAC.
 
 ## 9. Сеть и профили стратегий
 
@@ -742,22 +743,90 @@ sleep-gap detector remains as a fallback for missed broadcasts.
 
 - **Data.** `settings.json`, `hosts.txt`, `logs/` and `results/` moved to the
   user-writable part of `data\` (`data\user`, `data\logs`, `data\results`); the
-  NSIS hook grants `Users:(OI)(CI)M` there. `components/`, `kits/`, `lists/` and
-  `presets.json` stay admin-only because the SYSTEM service executes binaries
-  and strategy arguments from them. `Paths::detect` copies a legacy root
-  `settings.json`/`hosts.txt` into `user/` on first launch.
+  NSIS hook grants `Users:(OI)(CI)M` there. `components/`, `kits/`, `lists/`,
+  `zapretgui/` and `presets.json` stay admin-only because the SYSTEM service
+  executes binaries and strategy arguments from them. `Paths::detect` copies a
+  legacy root `settings.json`/`hosts.txt` into `user/` on first launch.
 - **Startup.** If MankaHubd is active and `data\user` is writable, the GUI does
   not force a UAC relaunch; the engine/proxy are started through the service.
   Without the service, an enabled bypass still relaunches elevated. The
   first-run wizard also relaunches because it installs admin-only components.
 - **Validation.** `Settings::validate_for_service` rejects a fake SNI containing
   whitespace/extra arguments, non-hex `tgws_secret`, `tgws_extra` that tries to
-  override `--host`/`--port`/`--secret`, and malformed DoH/upstream values. This
-  is the trust boundary for the now user-writable settings file.
-- **Admin-only operations.** Component/kit installs, list updates, system DNS
-  changes, autostart, app updates and full uninstall return an actionable
+  override `--host`/`--port`/`--secret`, an invalid `byedpi_port`, and malformed
+  DoH/upstream values. This is the trust boundary for the now user-writable
+  settings file.
+- **Service-side component manager (M1).** `install_component`,
+  `rollback_component` and `zapretgui_import` first try the `MankaHubd` pipe.
+  The unprivileged GUI only sends the fixed component id and a force flag; the
+  LocalSystem service resolves the signed manifest, downloads, verifies SHA256,
+  unpacks atomically, keeps the previous version and restarts the managed engine
+  or proxy if it was running. Without the service the old UAC fallback remains.
+- **Admin-only operations.** Store kit installs/removals, list updates, system
+  DNS changes, autostart, app updates and full uninstall return an actionable
   "run as administrator" error instead of a raw access-denied. The UI shows the
   service badge and keeps bypass power controls enabled when `service_active`.
 - **Still limited in this step:** custom/auto strategies and autoselect saving
   write `presets.json` and therefore need admin; list editing and DNS changes
   need admin. A service-side repository/DNS broker is future work.
+
+## 25. Signed component manifests (0.10.1)
+
+- `crates/manka-core/src/manifest.rs` defines `component.json`: provider
+  (`zip_bundle` / `github_release_asset` / `local`), versioning, install
+  target/preserve rules, run/health/update metadata and an Ed25519 signature.
+- `assets/components/zapret.component.json`, `tgws.component.json` and
+  `byedpi.component.json` are embedded in the binary and verified on every load
+  against the embedded public key (`MANIFEST_PUBLIC_KEY_HEX`, key id
+  `manka-2026`). The canonical signing payload is the manifest JSON without the
+  `signature` field in struct order; any edit to a URL, repo, asset pattern or
+  target breaks verification.
+- The private seed stays outside the repository
+  (`%USERPROFILE%\.manka\manifest-signing.key`, or `MANKA_MANIFEST_KEY` in CI)
+  and is used by `cargo run -p manka-core --example sign_manifest -- <file>`.
+  Installed components get a verified `components/<id>/component.json` copy.
+- Component providers read repos/branches/asset patterns from the manifest, and
+  ByeDPI (`hufrea/byedpi`) uses the same release-asset path with mandatory
+  GitHub SHA256 verification and rollback.
+
+## 26. TypeScript bindings codegen (0.10.1)
+
+- Serialized Rust structs derive `ts_rs::TS` and export into
+  `app/src/lib/generated/`; `app/src/lib/types.ts` only re-exports the generated
+  index plus the client-only `AutoScope`.
+- `node scripts/gen_types.mjs` runs the `export_bindings` tests for
+  `manka-core` and the Tauri crate, normalizes sibling imports, writes
+  `generated/index.ts`, and `--check` verifies the tree is current. CI runs the
+  check in the Rust job. `i64`/`u64` fields are annotated as TS `number` (the
+  JSON payload is numeric), and renamed DTOs (`AppData`, `DnsStatus`, `LogInfo`,
+  `TargetGroup`, `KitInfo`, `OrphanProcess`, `PortOwner`) keep the public API
+  names stable.
+
+## 27. zapretgui import and ByeDPI/SOCKS (0.10.1)
+
+- **zapretgui importer** (`crates/manka-core/src/zapretgui.rs`): downloads
+  `zapret-discordyoutube/zapretgui` at a pinned commit, parses `# Preset:` /
+  `# Description:` headers and option lines, and checks every reference to
+  `bin/`, `lists/`, `lua/`, `windivert.filter/`. Assets come from the installed
+  Zapret bundle, Manka lists and public companion mirrors; missing old names are
+  resolved through recorded fallbacks (IP sets → `ipset-all`, hostlists →
+  `list-general`, renamed blobs), and the two private zapretgui helper Lua files
+  (never referenced by any built-in profile) are skipped. References are
+  rewritten to `$KIT/...`, assets live under `data/zapretgui/assets`, and
+  strategies are stored in `data/zapretgui/strategies.json` with
+  `source: "zapretgui"`. Live import of commit `3d4778f...` yields 311 presets
+  (171 winws1 + 140 winws2, 0 skipped); the import command also runs through the
+  service pipe so an unprivileged GUI can trigger it.
+- **ByeDPI (ciadpi)** is the third Windows engine: installable from Components
+  (release asset `byedpi-*-x86_64-w64.zip`, SHA256 checked, rollback supported),
+  built-in strategy set (`--split`, `--disorder`, `--fake`, `--oob`, `--auto`),
+  and CDPI ByeDPI kit templates. `args::render` enforces loopback
+  `-i 127.0.0.1 -p <byedpi_port>` and never applies winws-only hostlist/Lua
+  options. The settings screen exposes the SOCKS5 port (default 1080).
+- **SOCKS probes:** while ByeDPI is active (or being tested by autoselect), the
+  probe client and raw Discord gateway/RTC sockets use
+  `socks5h://127.0.0.1:<port>` (reqwest `socks` feature + minimal SOCKS5 CONNECT
+  for raw TCP). UDP Discord voice probes are skipped for ByeDPI because
+  ciadpi's SOCKS mode only carries TCP; other engines keep the voice checks.
+  Probe routing is derived from settings in the GUI process too, so it works
+  when the engine is owned by MankaHubd.

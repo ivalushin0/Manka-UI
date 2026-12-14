@@ -21,7 +21,8 @@ const MAX_TARGETS: usize = 40;
 const MAX_DOMAINS: usize = 80;
 const MAX_SCRIPTS: usize = 5;
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct DiscoveredSite {
     pub url: String,
     pub title: String,

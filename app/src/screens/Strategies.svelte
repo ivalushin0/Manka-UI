@@ -103,6 +103,7 @@
   function badgeClass(s: Strategy): string {
     if (s.source === "store") return "store";
     if (s.source === "auto") return "auto";
+    if (s.source === "zapretgui") return "ok";
     if (s.source === "catalog") return "muted";
     return "";
   }
@@ -116,9 +117,21 @@
         <div class="page-sub">{t("strategies.subtitle")}</div>
       </div>
     {/if}
-    <div class="tabs">
-      <button class:on={engine === "zapret2"} onclick={() => (engine = "zapret2")}>Zapret 2</button>
-      <button class:on={engine === "zapret"} onclick={() => (engine = "zapret")}>Zapret 1</button>
+    <div class="row" style="flex-wrap:wrap;justify-content:flex-end">
+      <div class="tabs">
+        <button class:on={engine === "zapret2"} onclick={() => (engine = "zapret2")}>Zapret 2</button>
+        <button class:on={engine === "zapret"} onclick={() => (engine = "zapret")}>Zapret 1</button>
+        <button class:on={engine === "byedpi"} onclick={() => (engine = "byedpi")}>ByeDPI</button>
+      </div>
+      <button
+        class="btn small"
+        onclick={() => store.importZapretgui()}
+        disabled={store.zapretguiImporting || store.busy}
+        title={t("strategies.zapretguiHint")}
+      >
+        <Icon name="download" size={14} />
+        {store.zapretguiImporting ? t("common.loading") : t("strategies.zapretguiImport")}
+      </button>
     </div>
   </div>
 
@@ -134,7 +147,7 @@
       </button>
     </div>
     <div class="row" style="margin-top:12px">
-      {#each [["all", t("common.all")], ["builtin", t("strategies.filterBuiltin")], ["store", t("strategies.filterStore")], ["auto", t("strategies.filterAuto")], ["user", t("strategies.filterUser")]] as [id, title] (id)}
+      {#each [["all", t("common.all")], ["builtin", t("strategies.filterBuiltin")], ["store", t("strategies.filterStore")], ["zapretgui", t("strategies.filterZapretgui")], ["auto", t("strategies.filterAuto")], ["user", t("strategies.filterUser")]] as [id, title] (id)}
         <button class="chip" class:on={source === id} onclick={() => (source = id)}>
           {title}
           <span class="dim">{counts[id] ?? 0}</span>

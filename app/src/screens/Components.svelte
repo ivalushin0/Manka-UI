@@ -87,6 +87,9 @@
     if (c.id === "tgws") {
       return t("components.tgwsNote", { port: store.settings?.tgws_port ?? 1443 });
     }
+    if (c.id === "byedpi") {
+      return t("components.byedpiNote", { port: store.settings?.byedpi_port ?? 1080 });
+    }
     return c.note ?? "";
   }
 
@@ -181,7 +184,7 @@
         </button>
       {/if}
       <button class="btn small ghost" onclick={() => (componentDetail = c)}>{t("components.details")}</button>
-      {#if (c.id === "zapret" || c.id === "tgws") && c.installed}
+      {#if (c.id === "zapret" || c.id === "tgws" || c.id === "byedpi") && c.installed}
         <button class="btn small ghost" onclick={() => store.rollbackComponent(c.id)} disabled={store.busy}>{t("common.rollback")}</button>
       {/if}
     </div>
@@ -366,7 +369,7 @@
           <Icon name="refresh" size={15} /> {comp.update_available ? t("common.update") : t("common.reinstall")}
         </button>
       {/if}
-      {#if (comp.id === "zapret" || comp.id === "tgws") && comp.installed}
+      {#if (comp.id === "zapret" || comp.id === "tgws" || comp.id === "byedpi") && comp.installed}
         <button class="btn ghost" onclick={() => store.rollbackComponent(comp.id)} disabled={store.busy}>{t("common.rollback")}</button>
       {/if}
     </div>

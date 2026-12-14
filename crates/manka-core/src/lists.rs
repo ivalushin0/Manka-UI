@@ -35,12 +35,14 @@ pub const DEFAULT_SOURCES: &[ListSource] = &[ListSource {
 
 const MAX_LIST_BYTES: u64 = 16 * 1024 * 1024;
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct ListsReport {
     pub sources_ok: u32,
     pub sources_failed: u32,
     pub domains: u32,
     pub errors: Vec<String>,
+    #[ts(type = "number")]
     pub updated_at: i64,
 }
 
@@ -288,19 +290,22 @@ pub async fn update(paths: &Paths, settings: &Settings) -> ListsReport {
     report
 }
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct ListsStatus {
     pub hostlist: u32,
     pub effective: u32,
     pub exclude: u32,
     pub scope: String,
+    #[ts(type = "number")]
     pub last_update: i64,
     pub hostlist_path: String,
     pub exclude_path: String,
     pub effective_path: String,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct HostFailure {
     pub domain: String,
     pub error: String,
@@ -309,7 +314,8 @@ pub struct HostFailure {
     pub kind: String,
 }
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct HostlistCheckProgress {
     pub checked: u32,
     pub total: u32,
@@ -319,9 +325,12 @@ pub struct HostlistCheckProgress {
     pub cancelled: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct HostlistCheckReport {
+    #[ts(type = "number")]
     pub started_at: i64,
+    #[ts(type = "number")]
     pub finished_at: i64,
     pub total: u32,
     pub checked: u32,

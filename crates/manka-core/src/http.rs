@@ -18,11 +18,14 @@ use serde_json::Value;
 
 pub const USER_AGENT: &str = concat!("Manka-UI/", env!("CARGO_PKG_VERSION"), " (Windows)");
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct Progress {
     pub id: String,
     pub stage: String,
+    #[ts(type = "number")]
     pub downloaded: u64,
+    #[ts(type = "number")]
     pub total: u64,
     pub percent: u32,
 }

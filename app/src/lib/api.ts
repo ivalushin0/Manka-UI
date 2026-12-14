@@ -25,6 +25,7 @@ import type {
   PortOwner,
   WarpStatus,
   WatchdogReport,
+  ZapretguiReport,
 } from "./types";
 
 export const api = {
@@ -78,6 +79,7 @@ export const api = {
   storeItems: () => invoke<StoreItem[]>("store_items"),
   storeInstall: (storeId: string) => invoke<string>("store_install", { storeId }),
   storeRemove: (storeId: string) => invoke("store_remove", { storeId }),
+  zapretguiImport: () => invoke<ZapretguiReport>("zapretgui_import"),
   probeTargets: (targets: string[], requests: number, timeoutSec: number) =>
     invoke<SiteResult[]>("probe_targets", { targets, requests, timeoutSec }),
   discoverSite: (url: string, timeoutSec = 10) =>

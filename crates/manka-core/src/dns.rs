@@ -19,7 +19,8 @@ const DISABLED_COMPONENTS: &str = "DisabledComponents";
 pub const PREFER_IPV4_VALUE: u32 = 0x20;
 pub const DISABLE_IPV6_VALUE: u32 = 0xFF;
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct DnsBackup {
     pub adapter: String,
     pub guid: String,
@@ -29,10 +30,12 @@ pub struct DnsBackup {
     #[serde(default)]
     pub v6_static: Vec<String>,
     #[serde(default)]
+    #[ts(type = "number")]
     pub saved_at: i64,
 }
 
-#[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Clone, Debug, Default, PartialEq, Eq, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct DohTemplate {
     pub server: String,
     pub template: String,

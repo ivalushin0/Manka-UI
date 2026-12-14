@@ -13,7 +13,8 @@ use crate::probe;
 use crate::runner::ProcessManager;
 use crate::settings::Settings;
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct AutoRequest {
     pub engines: Vec<Engine>,
     pub targets: Vec<String>,
@@ -30,7 +31,8 @@ pub struct AutoRequest {
 /// One service decision made by a global autoselection run. `dedicated` means
 /// the service works noticeably better on `strategy_id` than on the common
 /// strategy, so the apply step will add a profile for it.
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct ServiceChoice {
     pub id: String,
     pub name: String,
@@ -46,7 +48,8 @@ pub struct ServiceChoice {
     pub domains: Vec<String>,
 }
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct CandidateResult {
     pub strategy_id: String,
     pub name: String,
@@ -56,6 +59,7 @@ pub struct CandidateResult {
     pub percent: u32,
     pub ok: u32,
     pub total: u32,
+    #[ts(type = "number")]
     pub avg_ms: u64,
     pub sites: Vec<SiteResult>,
     pub start_error: Option<String>,
@@ -66,7 +70,8 @@ pub struct CandidateResult {
     pub control_ok: bool,
 }
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Clone, Debug, Default, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
 pub struct AutoState {
     pub phase: String,
     pub engines: Vec<Engine>,
@@ -595,7 +600,7 @@ fn render_args(
     settings: &Settings,
     strategy: &Strategy,
 ) -> Result<crate::args::Rendered, String> {
-    let kit = strategy.kit_id.as_ref().map(|id| paths.kit(id));
+    let kit = paths.strategy_kit_dir(strategy);
     let engine_dir = paths.engine_dir();
     crate::args::render(
         strategy,
@@ -735,6 +740,11 @@ async fn test_candidate(
         };
     }
 
+    if candidate.engine == Engine::Byedpi {
+        probe::set_socks_proxy(Some(settings.byedpi_socks_url()));
+    } else {
+        probe::set_socks_proxy(None);
+    }
     // Targets and control sites are probed together: the control result tells
     // us whether this strategy keeps normal internet alive.
     let control_urls: Vec<String> = crate::watchdog::CONTROL_URLS
@@ -759,17 +769,21 @@ async fn test_candidate(
             // The voice result depends on the candidate's voice pipeline, not on
             // its TLS profile. Built-ins share one appended profile, every store
             // kit carries its own; cache by that pipeline so a 50-candidate run
-            // does not ping the voice server 50 times.
-            let voice_key = voice_profile_key(&rendered.args);
-            let result = match voice_cache.get(&voice_key) {
-                Some(cached) => cached.clone(),
-                None => {
-                    let r = probe::check_discord_voice(endpoint, request.timeout_sec).await;
-                    voice_cache.insert(voice_key, r.clone());
-                    r
-                }
-            };
-            sites.push(result);
+            // does not ping the voice server 50 times. ByeDPI SOCKS only carries
+            // TCP, so a UDP voice probe would fail for reasons the engine cannot
+            // fix; leave it out instead of skewing the comparison.
+            if candidate.engine != Engine::Byedpi {
+                let voice_key = voice_profile_key(&rendered.args);
+                let result = match voice_cache.get(&voice_key) {
+                    Some(cached) => cached.clone(),
+                    None => {
+                        let r = probe::check_discord_voice(endpoint, request.timeout_sec).await;
+                        voice_cache.insert(voice_key, r.clone());
+                        r
+                    }
+                };
+                sites.push(result);
+            }
         }
         if let Some(endpoint) = rtc_endpoint {
             sites.push(probe::check_discord_rtc(endpoint, request.timeout_sec).await);
@@ -780,6 +794,7 @@ async fn test_candidate(
     let total: u32 = sites.iter().map(|s| s.total).sum();
     let critical_ok = critical_ok(&sites);
     let control_ok = control.iter().any(|s| s.ok > 0);
+    probe::set_socks_proxy(None);
     processes.stop_engine(engine_log).await;
     if total > 0 && ok == total {
         *perfect.entry(candidate.engine).or_insert(0) += 1;
@@ -870,9 +885,11 @@ where
         std::collections::HashMap::new();
 
     let _ = processes.stop_engine(&engine_log).await;
-    // Only one winws may exist while candidates are tested; leftovers from a
-    // crash would attach a second WinDivert filter and poison every probe.
+    // Only one engine may exist while candidates are tested; leftovers from a
+    // crash would attach a second WinDivert filter or squat the SOCKS port and
+    // poison every probe.
     let _ = crate::util::kill_orphan_engines(&paths.components());
+    probe::set_socks_proxy(None);
     crate::util::trim_log(&engine_log, 2 * 1024 * 1024);
 
     state.baseline = probe::check_sites(
