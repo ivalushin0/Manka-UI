@@ -60,8 +60,24 @@
   !insertmacro MANKA_SERVICE_DELETE
 !macroend
 
+!macro MANKA_DATA_ACL
+  CreateDirectory "$INSTDIR\data"
+  CreateDirectory "$INSTDIR\data\user"
+  CreateDirectory "$INSTDIR\data\logs"
+  CreateDirectory "$INSTDIR\data\results"
+  ; Components, presets, kits and lists stay admin-only (they feed a SYSTEM
+  ; service). Settings, hosts overrides, logs and results are user data.
+  nsExec::ExecToLog 'icacls "$INSTDIR\data\user" /grant *S-1-5-32-545:(OI)(CI)M /T /C'
+  Pop $0
+  nsExec::ExecToLog 'icacls "$INSTDIR\data\logs" /grant *S-1-5-32-545:(OI)(CI)M /T /C'
+  Pop $0
+  nsExec::ExecToLog 'icacls "$INSTDIR\data\results" /grant *S-1-5-32-545:(OI)(CI)M /T /C'
+  Pop $0
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   !insertmacro MANKA_UPDATE_MARKER_OFF
+  !insertmacro MANKA_DATA_ACL
   !insertmacro MANKA_SERVICE_CREATE
 !macroend
 

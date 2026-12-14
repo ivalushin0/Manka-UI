@@ -48,16 +48,26 @@ impl Paths {
         // the current per-user location (the second call is then a no-op).
         migrate_into(&base.join("MankaData"), &root);
         migrate_into(&base.join("Manka"), &root);
-        Self::new(root)
+        let paths = Self::new(root);
+        migrate_user_files(&paths);
+        paths
     }
 
     pub fn root(&self) -> &Path {
         &self.root
     }
 
+    /// User-writable part of the data directory. Components, presets and kits
+    /// stay admin-only; settings, hosts overrides and logs live here so the GUI
+    /// can run without UAC while the SYSTEM service can still read them.
+    pub fn user_dir(&self) -> PathBuf {
+        self.root.join("user")
+    }
+
     pub fn ensure(&self) -> io::Result<()> {
         for dir in [
             self.root.clone(),
+            self.user_dir(),
             self.components(),
             self.kits(),
             self.lists(),
@@ -73,11 +83,20 @@ impl Paths {
     }
 
     pub fn settings_file(&self) -> PathBuf {
+        self.user_dir().join("settings.json")
+    }
+
+    /// Pre-0.10.1 layout; `detect` moves it into `user/` when possible.
+    pub fn legacy_settings_file(&self) -> PathBuf {
         self.root.join("settings.json")
     }
 
     /// User-editable hosts overrides served by the local DNS resolver.
     pub fn hosts_file(&self) -> PathBuf {
+        self.user_dir().join("hosts.txt")
+    }
+
+    pub fn legacy_hosts_file(&self) -> PathBuf {
         self.root.join("hosts.txt")
     }
 
@@ -256,6 +275,23 @@ pub fn read_current(paths: &Paths, id: &str) -> Option<ComponentCurrent> {
 /// renamed when both live on the same volume (instant even for hundreds of
 /// megabytes of components) and copied otherwise. An existing new location
 /// wins: migration never overwrites newer data.
+fn migrate_user_files(paths: &Paths) {
+    let user = paths.user_dir();
+    if fs::create_dir_all(&user).is_err() {
+        return;
+    }
+    for (old, new) in [
+        (paths.legacy_settings_file(), paths.settings_file()),
+        (paths.legacy_hosts_file(), paths.hosts_file()),
+    ] {
+        if !new.exists() && old.is_file() {
+            // The old file is admin-owned; copy instead of rename so an
+            // unprivileged GUI can complete the migration after an upgrade.
+            let _ = fs::copy(old, new);
+        }
+    }
+}
+
 fn migrate_into(old: &Path, new: &Path) {
     if old == new || !old.is_dir() || new.join("settings.json").exists() {
         return;

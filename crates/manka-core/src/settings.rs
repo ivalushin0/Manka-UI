@@ -444,6 +444,58 @@ fn is_legacy_target_set(ids: &[String]) -> bool {
 }
 
 impl Settings {
+    /// Validation applied by the LocalSystem service (and the direct engine
+    /// path) before launching a child process. Settings now live in a
+    /// user-writable folder, so anything that turns into a command-line
+    /// argument must be checked as untrusted input.
+    pub fn validate_for_service(&self) -> Result<(), String> {
+        let sni = self.fake_sni.trim().trim_end_matches('.');
+        if sni.is_empty()
+            || sni.len() > 253
+            || !sni.contains('.')
+            || !sni
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        {
+            return Err(
+                "Некорректный fake_sni: ожидается домен без пробелов и дополнительных аргументов"
+                    .into(),
+            );
+        }
+        if !self.tgws_secret.trim().is_empty()
+            && !self.tgws_secret.chars().all(|c| c.is_ascii_hexdigit())
+        {
+            return Err("Некорректный secret Telegram-прокси: ожидается hex".into());
+        }
+        for token in self.tgws_extra.split_whitespace() {
+            let lower = token.to_ascii_lowercase();
+            if lower.starts_with("--host")
+                || lower.starts_with("--port")
+                || lower.starts_with("--secret")
+            {
+                return Err(format!(
+                    "tgws_extra не может переопределять {token} при работе из службы"
+                ));
+            }
+            if token.contains(['"', '\'', '\n', '\r']) {
+                return Err("Некорректный tgws_extra".into());
+            }
+        }
+        if !self.dns_local_doh_url.trim().is_empty()
+            && !crate::dns::valid_doh_url(&self.dns_local_doh_url)
+        {
+            return Err("Некорректный DoH-шаблон локального DNS".into());
+        }
+        let upstream = self.dns_local_upstream.trim();
+        if !upstream.is_empty()
+            && upstream.parse::<std::net::SocketAddr>().is_err()
+            && upstream.parse::<std::net::IpAddr>().is_err()
+        {
+            return Err("Некорректный upstream локального DNS".into());
+        }
+        Ok(())
+    }
+
     /// Load settings. A missing file yields defaults; a corrupt file is backed
     /// up next to the original and reported in the app log instead of being
     /// silently discarded.

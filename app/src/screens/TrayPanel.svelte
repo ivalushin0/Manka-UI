@@ -107,8 +107,8 @@
       class="hero-power"
       class:on={store.engineRunning}
       onclick={toggleInternet}
-      disabled={store.busy || (!store.elevated && !store.engineRunning)}
-      title={store.elevated ? t("home.powerOn") : t("home.needAdmin")}
+      disabled={store.busy || (!store.canControl && !store.engineRunning)}
+      title={store.canControl ? t("home.powerOn") : t("home.needAdmin")}
     >
       <Icon name="power" size={24} />
     </button>
@@ -173,7 +173,7 @@
   </div>
 
   <footer class="foot">
-    <span class="small dim">{store.elevated ? t("app.admin") : t("app.user")}</span>
+    <span class="small dim">{store.elevated ? t("app.admin") : store.serviceActive ? t("app.service") : t("app.user")}</span>
     <button class="btn small ghost" onclick={quit}>{t("tray.quit")}</button>
   </footer>
 

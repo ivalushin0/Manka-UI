@@ -35,7 +35,7 @@
   );
 
   const powerClass = $derived(
-    store.engineRunning ? "on" : settings?.enabled ? "warn" : store.elevated ? "" : "bad",
+    store.engineRunning ? "on" : settings?.enabled ? "warn" : store.canControl ? "" : "bad",
   );
 
   const stateText = $derived(
@@ -43,7 +43,7 @@
       ? t("home.stateOn")
       : store.busy
         ? t("home.stateApplying")
-        : !store.elevated
+        : !store.canControl
           ? t("home.needAdmin")
           : settings?.enabled
             ? t("home.stateEngineStopped")
@@ -174,8 +174,8 @@
       <button
         class="power sm {powerClass} {store.busy ? 'spin' : ''}"
         onclick={() => store.togglePower()}
-        disabled={store.busy || (!store.elevated && !store.engineRunning)}
-        title={store.elevated ? t("home.powerOn") : t("home.needAdmin")}
+        disabled={store.busy || (!store.canControl && !store.engineRunning)}
+        title={store.canControl ? t("home.powerOn") : t("home.needAdmin")}
       >
         <Icon name="power" size={30} />
       </button>
@@ -191,7 +191,7 @@
           {/if}
         </div>
         <div class="small dim status-hint">
-          {#if !store.elevated}
+          {#if !store.canControl}
             {t("home.needAdminDetail")}
           {:else if store.engineRunning}
             {t("home.statusRunningHint")}

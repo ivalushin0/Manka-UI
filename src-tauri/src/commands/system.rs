@@ -60,6 +60,20 @@ pub fn is_elevated() -> bool {
     manka_core::util::is_elevated()
 }
 
+/// Components, presets, lists and the installer live in the admin-only part of
+/// `data/`. The unprivileged GUI can still control the engine through the
+/// service, but these mutations must be explicit: return an actionable error
+/// instead of a raw access-denied from the filesystem.
+pub(crate) fn require_admin(action: &str) -> Result<(), String> {
+    if manka_core::util::is_elevated() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{action} требует прав администратора. Нажмите «Запустить от администратора» в настройках."
+        ))
+    }
+}
+
 #[tauri::command]
 pub async fn relaunch_elevated(state: State<'_, CoreState>) -> Result<(), String> {
     relaunch_elevated_impl(&state).await
@@ -166,6 +180,7 @@ const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 #[tauri::command]
 pub fn set_autostart(state: State<'_, CoreState>, enabled: bool) -> Result<(), String> {
+    require_admin("Автозапуск")?;
     apply_autostart(state.inner(), enabled)
 }
 
@@ -398,6 +413,7 @@ pub async fn full_uninstall(
     app: tauri::AppHandle,
     state: State<'_, CoreState>,
 ) -> Result<(), String> {
+    require_admin("Полное удаление Manka")?;
     app_log(&state, "full uninstall requested");
 
     // 1. stop engine/proxy and kill leftovers
@@ -564,6 +580,7 @@ pub async fn lists_update_now(
     app: tauri::AppHandle,
     state: State<'_, CoreState>,
 ) -> Result<manka_core::lists::ListsReport, String> {
+    require_admin("Обновление списков")?;
     let settings = settings_of(&state);
     let report = manka_core::lists::update(&state.paths, &settings).await;
     if report.sources_ok == 0 {

@@ -68,7 +68,7 @@
     <div class="banner">
       <Icon name="bolt" size={20} />
       <span class="grow">{t("telegram.engineRequired")}</span>
-      <button class="btn small primary" onclick={() => store.togglePower()} disabled={store.busy || !store.elevated}>
+      <button class="btn small primary" onclick={() => store.togglePower()} disabled={store.busy || !store.canControl}>
         <Icon name="power" size={14} /> {t("common.start")}
       </button>
     </div>

@@ -112,6 +112,7 @@ pub(crate) async fn start_engine_process_locked(
     state: &CoreState,
 ) -> Result<ProcessStatus, String> {
     let settings = settings_of(state);
+    settings.validate_for_service()?;
     let strategy = repository::active(&state.paths, &settings, settings.engine)
         .ok_or("Нет активной стратегии для этого движка")?;
     let kit = strategy.kit_id.as_ref().map(|id| state.paths.kit(id));
@@ -174,6 +175,7 @@ pub(crate) async fn start_proxy_process(state: &CoreState) -> Result<ProcessStat
 
 pub(crate) async fn start_proxy_process_locked(state: &CoreState) -> Result<ProcessStatus, String> {
     let settings = settings_of(state);
+    settings.validate_for_service()?;
     let exe = state
         .paths
         .tgws_exe()

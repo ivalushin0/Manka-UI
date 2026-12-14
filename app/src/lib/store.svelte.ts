@@ -154,6 +154,16 @@ class Store {
     return this.data?.elevated ?? false;
   }
 
+  get serviceActive(): boolean {
+    return this.data?.service_active ?? false;
+  }
+
+  /// Bypass start/stop only needs administrator rights when the LocalSystem
+  /// service is absent; with the service the GUI can stay unprivileged.
+  get canControl(): boolean {
+    return this.elevated || this.serviceActive;
+  }
+
   get telegramInstalled(): boolean {
     return this.data?.telegram_installed ?? false;
   }

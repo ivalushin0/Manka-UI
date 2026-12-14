@@ -119,6 +119,7 @@ pub async fn dns_apply(
     custom_v6: String,
     custom_doh: String,
 ) -> Result<DnsStatusDto, String> {
+    crate::commands::require_admin("Изменение системного DNS")?;
     let provider = provider.trim().to_ascii_lowercase();
     if provider.is_empty() || provider == "system" {
         return Err("Выберите DNS-провайдера или нажмите «Вернуть системный DNS»".into());
@@ -170,6 +171,7 @@ pub async fn dns_apply_local(
     local_upstream: String,
     block_aaaa: bool,
 ) -> Result<DnsStatusDto, String> {
+    crate::commands::require_admin("Изменение системного DNS")?;
     let local_provider = local_provider.trim().to_ascii_lowercase();
     if !matches!(
         local_provider.as_str(),
@@ -246,6 +248,7 @@ pub async fn dns_apply_local(
 
 #[tauri::command]
 pub async fn dns_revert(state: State<'_, CoreState>) -> Result<DnsStatusDto, String> {
+    crate::commands::require_admin("Возврат системного DNS")?;
     let mut settings = settings_of(&state);
     let backup = settings
         .dns_backup
@@ -269,6 +272,7 @@ pub async fn dns_set_ipv6_mode(
     state: State<'_, CoreState>,
     mode: String,
 ) -> Result<DnsStatusDto, String> {
+    crate::commands::require_admin("Изменение режима IPv6")?;
     let mode = mode.trim().to_ascii_lowercase();
     if !dns::valid_ipv6_mode(&mode) {
         return Err(format!("Неизвестный режим IPv6: {mode}"));

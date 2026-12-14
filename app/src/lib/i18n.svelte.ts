@@ -220,6 +220,7 @@ const ru = {
   "app.proxyOff": "Прокси выключен",
   "app.admin": "администратор",
   "app.user": "обычный режим",
+  "app.service": "служба",
   "app.noAdmin": "Manka запущена без прав администратора: WinDivert не загрузится, и обход не сможет работать.",
   "app.relaunching": "Перезапуск…",
   "app.relaunchAdmin": "Перезапустить от администратора",
@@ -743,6 +744,7 @@ const ru = {
   "settings.dataDir": "Папка данных",
   "settings.rights": "Права",
   "settings.regularUser": "обычный пользователь",
+  "settings.serviceEngine": "движок и прокси работают в службе",
   "settings.version": "Версия",
   "settings.dataNote":
     "Настройки и стратегии хранятся в JSON, компоненты — в подпапке components. Для переноса на другой ПК достаточно скопировать всю папку данных.",
@@ -1070,6 +1072,7 @@ const en: Record<Key, string> = {
   "app.proxyOff": "Proxy is off",
   "app.admin": "administrator",
   "app.user": "regular mode",
+  "app.service": "service",
   "app.noAdmin": "Manka is running without administrator rights: WinDivert won't load and the bypass won't work.",
   "app.relaunching": "Restarting…",
   "app.relaunchAdmin": "Restart as administrator",
@@ -1581,6 +1584,7 @@ const en: Record<Key, string> = {
   "settings.dataDir": "Data folder",
   "settings.rights": "Privileges",
   "settings.regularUser": "regular user",
+  "settings.serviceEngine": "engine and proxy run in the service",
   "settings.version": "Version",
   "settings.dataNote":
     "Settings and strategies are stored in JSON, components — in the components subfolder. To move to another PC, just copy the whole data folder.",
@@ -1905,6 +1909,7 @@ const uk: Record<Key, string> = {
   "app.proxyOff": "Проксі вимкнено",
   "app.admin": "адміністратор",
   "app.user": "звичайний режим",
+  "app.service": "служба",
   "app.noAdmin": "Manka запущено без прав адміністратора: WinDivert не завантажиться, і обхід не працюватиме.",
   "app.relaunching": "Перезапуск…",
   "app.relaunchAdmin": "Перезапустити від адміністратора",
@@ -2416,6 +2421,7 @@ const uk: Record<Key, string> = {
   "settings.dataDir": "Папка даних",
   "settings.rights": "Права",
   "settings.regularUser": "звичайний користувач",
+  "settings.serviceEngine": "движок і проксі працюють у службі",
   "settings.version": "Версія",
   "settings.dataNote":
     "Налаштування та стратегії зберігаються в JSON, компоненти — у підпапці components. Для перенесення на інший ПК достатньо скопіювати всю папку даних.",

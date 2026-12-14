@@ -114,7 +114,7 @@
 </script>
 
 <div class="simple-page">
-  {#if !store.elevated}
+  {#if !store.canControl}
     <div class="banner">
       <Icon name="shield" size={18} />
       <span class="grow small">{t("simple.needAdmin")}</span>
@@ -139,7 +139,7 @@
           <button
             class="btn primary"
             onclick={() => store.togglePower()}
-            disabled={store.busy || (!store.elevated && !running) || !zapretInstalled}
+            disabled={store.busy || (!store.canControl && !running) || !zapretInstalled}
           >
             <Icon name="power" size={15} />
             {running ? t("simple.turnOff") : t("simple.turnOn")}
@@ -214,7 +214,7 @@
             class:on={running}
             aria-pressed={running}
             aria-label={running ? t("simple.off") : t("simple.on")}
-            disabled={store.busy || (!store.elevated && !running)}
+            disabled={store.busy || (!store.canControl && !running)}
             onclick={() => store.togglePower()}
           ></button>
         {/if}

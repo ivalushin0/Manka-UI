@@ -58,6 +58,9 @@ pub struct AppDto {
     /// Cloudflare WARP is optional; its card and navigation entry appear only
     /// when the official client is installed.
     pub warp_installed: bool,
+    /// The LocalSystem service is running and answers the pipe. Lets the UI
+    /// keep bypass controls enabled in an unprivileged GUI.
+    pub service_active: bool,
 }
 
 fn detect_orphans(
@@ -131,6 +134,7 @@ pub async fn get_state(state: State<'_, CoreState>) -> Result<AppDto, String> {
         engine_error,
         telegram_installed: manka_core::detect::telegram_installed(),
         warp_installed: manka_core::detect::warp_cli().is_some(),
+        service_active: crate::hub_client::is_active().await,
     })
 }
 
@@ -352,6 +356,7 @@ pub async fn install_component(
     id: String,
     force: bool,
 ) -> Result<ComponentStatus, String> {
+    crate::commands::require_admin("Установка компонентов")?;
     let app_progress = app.clone();
     let progress = move |p: components::Progress| {
         let _ = app_progress.emit("component-progress", &p);
@@ -425,6 +430,7 @@ pub async fn rollback_component(
     state: State<'_, CoreState>,
     id: String,
 ) -> Result<ComponentStatus, String> {
+    crate::commands::require_admin("Откат компонента")?;
     if !matches!(id.as_str(), "zapret" | "tgws") {
         return Err(format!("Неизвестный компонент {id}"));
     }

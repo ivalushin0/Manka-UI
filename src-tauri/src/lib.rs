@@ -152,33 +152,41 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 let state = handle.state::<CoreState>();
                 let boot = settings_of(&state);
-                // Data lives inside the install folder (Program Files):
-                // writing there needs administrator rights. An unelevated
-                // start would fail to save settings and install components —
-                // relaunch through UAC right away.
-                if !manka_core::util::dir_writable(state.paths.root()) {
+                // Components, presets and kits stay in the admin-only part of
+                // the data directory, but settings/hosts/logs live in `user/`,
+                // which the installer makes writable for the current user. The
+                // GUI can therefore start without UAC; the LocalSystem service
+                // owns the engine. Without the service the engine still needs
+                // administrator rights, so keep the old UAC relaunch there.
+                let service_active = crate::hub_client::is_active().await;
+                if !manka_core::util::dir_writable(&state.paths.user_dir()) {
                     if !manka_core::util::is_elevated() {
-                        app_log(&state, "install folder is not writable: relaunching with UAC");
+                        app_log(&state, "user data folder is not writable: relaunching with UAC");
                         let _ = crate::commands::relaunch_elevated_impl(&state).await;
                         return;
                     }
                     app_log(
                         &state,
-                        "data directory is not writable even when elevated — check folder permissions",
+                        "user data directory is not writable even when elevated — check folder permissions",
                     );
                 }
-                // WinDivert cannot attach without administrator rights. A
-                // non-elevated start used to log "autostart skipped" and leave
-                // the user with no bypass; relaunch through UAC instead.
-                if boot.enabled && !manka_core::util::is_elevated() {
-                    app_log(&state, "not elevated: relaunching with UAC");
+                if !service_active && boot.enabled && !manka_core::util::is_elevated() {
+                    app_log(&state, "not elevated and service is absent: relaunching with UAC");
+                    let _ = crate::commands::relaunch_elevated_impl(&state).await;
+                    return;
+                }
+                // The first-run wizard installs components and lists into the
+                // admin-only part of data/, so it still needs UAC.
+                if !boot.setup_completed && !manka_core::util::is_elevated() {
+                    app_log(&state, "setup is not completed: relaunching with UAC");
                     let _ = crate::commands::relaunch_elevated_impl(&state).await;
                     return;
                 }
                 // Re-apply autostart settings: task created by 0.4.x started
                 // only on AC power and could be stopped when the PC stopped
-                // being idle.
-                if boot.autostart {
+                // being idle. The scheduled task needs admin; the service
+                // handles boot startup when it is installed.
+                if boot.autostart && manka_core::util::is_elevated() {
                     let _ = crate::commands::apply_autostart(&state, true);
                 }
                 // A saved strategy belongs to one network. Apply the profile
@@ -187,7 +195,7 @@ pub fn run() {
                 crate::engine::prepare_startup_check(&state);
                 let settings = settings_of(&state);
                 if settings.enabled {
-                    if manka_core::util::is_elevated() {
+                    if manka_core::util::is_elevated() || service_active {
                         app_log(&state, "autostart: starting engine");
                         if let Err(e) = bring_engine_up(&state).await {
                             app_log(&state, &format!("autostart engine failed: {e}"));

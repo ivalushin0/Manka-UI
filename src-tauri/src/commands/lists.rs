@@ -31,6 +31,7 @@ pub async fn setup_fetch_all(
     app: tauri::AppHandle,
     state: State<'_, CoreState>,
 ) -> Result<SetupFetchReport, String> {
+    crate::commands::require_admin("Первичная загрузка списков")?;
     let settings = settings_of(&state);
     let lists_report = lists::update(&state.paths, &settings).await;
     if lists_report.sources_ok > 0 {

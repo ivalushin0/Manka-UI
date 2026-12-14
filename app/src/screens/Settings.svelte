@@ -859,6 +859,12 @@
       <span>
         {#if store.elevated}
           <span class="badge ok">{t("app.admin")}</span>
+        {:else if store.serviceActive}
+          <span class="badge ok">{t("app.service")}</span>
+          <span class="small dim" style="margin-left:8px">{t("settings.serviceEngine")}</span>
+          <button class="btn small" style="margin-left:8px" onclick={() => api.relaunchElevated()}>
+            {t("app.relaunchAdmin")}
+          </button>
         {:else}
           <span class="badge warn">{t("settings.regularUser")}</span>
           <button class="btn small" style="margin-left:8px" onclick={() => api.relaunchElevated()}>

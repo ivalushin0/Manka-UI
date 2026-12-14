@@ -29,6 +29,7 @@ pub async fn app_update_install(
     app: tauri::AppHandle,
     state: State<'_, CoreState>,
 ) -> Result<(), String> {
+    crate::commands::require_admin("Установка обновления")?;
     let settings = settings_of(&state);
     let updater = build_updater(&app, &settings.update_repo)?;
     let update = updater

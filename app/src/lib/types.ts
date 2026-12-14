@@ -332,6 +332,7 @@ export interface AppData {
   telegram_installed: boolean;
   /** Официальный Cloudflare WARP установлен */
   warp_installed: boolean;
+  service_active: boolean;
 }
 
 export interface StoreItem {

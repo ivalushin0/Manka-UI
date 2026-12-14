@@ -29,6 +29,7 @@ pub async fn store_install(
     state: State<'_, CoreState>,
     store_id: String,
 ) -> Result<String, String> {
+    crate::commands::require_admin("Установка наборов из каталога")?;
     let app2 = app.clone();
     let progress = move |p: components::Progress| {
         let _ = app2.emit("store-progress", &p);
@@ -45,6 +46,7 @@ pub async fn store_remove(
     state: State<'_, CoreState>,
     store_id: String,
 ) -> Result<(), String> {
+    crate::commands::require_admin("Удаление наборов каталога")?;
     store::remove_kit(&state.paths, &store_id)?;
     let _ = app.emit("store-changed", ());
     Ok(())

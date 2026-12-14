@@ -737,3 +737,27 @@ A hidden top-level window in `network_watch.rs` handles
 `WM_POWERBROADCAST`/`PBT_APMRESUMEAUTOMATIC`/`PBT_APMRESUMESUSPEND` and signals
 `CoreState::network_changed`, alongside `NotifyAddrChange`. The existing 90 s
 sleep-gap detector remains as a fallback for missed broadcasts.
+
+## 24. Unprivileged GUI and data split (0.10.1)
+
+- **Data.** `settings.json`, `hosts.txt`, `logs/` and `results/` moved to the
+  user-writable part of `data\` (`data\user`, `data\logs`, `data\results`); the
+  NSIS hook grants `Users:(OI)(CI)M` there. `components/`, `kits/`, `lists/` and
+  `presets.json` stay admin-only because the SYSTEM service executes binaries
+  and strategy arguments from them. `Paths::detect` copies a legacy root
+  `settings.json`/`hosts.txt` into `user/` on first launch.
+- **Startup.** If MankaHubd is active and `data\user` is writable, the GUI does
+  not force a UAC relaunch; the engine/proxy are started through the service.
+  Without the service, an enabled bypass still relaunches elevated. The
+  first-run wizard also relaunches because it installs admin-only components.
+- **Validation.** `Settings::validate_for_service` rejects a fake SNI containing
+  whitespace/extra arguments, non-hex `tgws_secret`, `tgws_extra` that tries to
+  override `--host`/`--port`/`--secret`, and malformed DoH/upstream values. This
+  is the trust boundary for the now user-writable settings file.
+- **Admin-only operations.** Component/kit installs, list updates, system DNS
+  changes, autostart, app updates and full uninstall return an actionable
+  "run as administrator" error instead of a raw access-denied. The UI shows the
+  service badge and keeps bypass power controls enabled when `service_active`.
+- **Still limited in this step:** custom/auto strategies and autoselect saving
+  write `presets.json` and therefore need admin; list editing and DNS changes
+  need admin. A service-side repository/DNS broker is future work.
