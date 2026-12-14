@@ -1,6 +1,6 @@
 # Manka для Windows — архитектура и состояние
 
-Актуализировано 14.12.2026 под версию 0.9.0.
+Актуализировано 14.12.2026 под версию 0.10.0.
 
 ## 1. Что реализовано
 
@@ -667,3 +667,34 @@ Zapret's desync.
   sing-box. It covers destination-based routing (hostnames and IPs), including
   Discord voice UDP. Apps that cannot be identified by destination still need the
   future TUN/proxy-source stage.
+
+## 21. DNS-over-HTTPS and IPv4 preference (0.10.0)
+
+- **No custom resolver.** Windows 11 encrypts DNS itself when a DoH template is
+  registered for a resolver and the adapter points at it. `manka-core/src/dns.rs`
+  sets the default-route adapter's IPv4/IPv6 servers with hidden `netsh` calls,
+  registers templates with `netsh dns add/set encryption … autoupgrade=yes`, and
+  flushes the DNS cache. No console windows and no resident proxy.
+- **Registry reading.** The current resolver comes from
+  `HKLM\SYSTEM\CurrentControlSet\Services\Tcpip(6)\Parameters\Interfaces\{GUID}`
+  (`NameServer` / `DhcpNameServer`), with the GUID taken from the default-route
+  `MIB_IF_ROW2`. This is language-independent, unlike parsing `netsh` output.
+  `DnsBackup` records the adapter, GUID and static lists per family; an empty list
+  means DHCP. Restoring uses `source=dhcp` for empty lists and the saved servers
+  otherwise. Applying on a different adapter first restores the old one.
+- **DoH templates view.** `netsh dns show encryption` is parsed by pairing an IP
+  token with the next `https://` line, so the UI works on any Windows display
+  language.
+- **IPv6 / AAAA.** The DNS screen offers `default`, `prefer_ipv4` (`0x20`) and
+  `disable_ipv6` (`0xFF`) via `DisabledComponents` under `Tcpip6\Parameters`.
+  The previous value is saved in `ipv6_backup` and restored on "Default" and on
+  uninstall. `0x20` keeps IPv6 enabled but tries IPv4 first; `0xFF` disables the
+  IPv6 stack so AAAA records stop being used. Both require a reboot and are
+  global — Manka does not run a DNS proxy that filters AAAA records per domain.
+- **Cleanup.** `full_uninstall` restores DNS and `DisabledComponents` before
+  deleting settings; DoH templates are global per resolver and are left in place
+  (harmless, and possibly configured by the user already).
+- **Split hostlists.** Already covered by composite profiles: each service gets
+  `--hostlist-domains=<service set>` and the base TLS profiles exclude those
+  domains via `--hostlist-exclude-domains`. The common `effective-hostlist.txt`
+  remains only for the base profile; no 0.10.0 change was needed.

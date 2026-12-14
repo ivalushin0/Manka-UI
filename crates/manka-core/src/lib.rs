@@ -12,6 +12,7 @@ pub mod compose;
 pub mod conflicts;
 pub mod detect;
 pub mod discover;
+pub mod dns;
 pub mod doctor;
 pub mod flowseal;
 pub mod history;

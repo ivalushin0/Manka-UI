@@ -50,6 +50,17 @@
   "warp_split_managed_ips": ["104.29.136.184"],
   "warp_split_voice_ips": ["104.29.136.184"],
 
+  // DNS / DoH (0.10.0). dns_backup restores the previous resolver on revert;
+  // empty static arrays mean DHCP. ipv6_mode is default | prefer_ipv4 |
+  // disable_ipv6; ipv6_backup is DisabledComponents before Manka changed it.
+  "dns_provider": "system",
+  "dns_custom_v4": "",
+  "dns_custom_v6": "",
+  "dns_custom_doh": "",
+  "dns_backup": null,
+  "ipv6_mode": "default",
+  "ipv6_backup": null,
+
   "targets": ["youtube", "discord", "general", "instagram", "facebook", "tiktok", "cdn"],
   "custom_targets": "example.com",
   "custom_services": [

@@ -10,6 +10,7 @@
   import Bypass from "./screens/Bypass.svelte";
   import Telegram from "./screens/Telegram.svelte";
   import Warp from "./screens/Warp.svelte";
+  import Dns from "./screens/Dns.svelte";
   import Monitor from "./screens/Monitor.svelte";
   import SettingsScreen from "./screens/Settings.svelte";
   import Doctor from "./screens/Doctor.svelte";
@@ -25,6 +26,7 @@
         { id: "bypass", label: t("nav.bypass"), icon: "wand" },
         { id: "telegram", label: t("nav.telegram"), icon: "send" },
         { id: "warp", label: t("nav.warp"), icon: "cloud" },
+        { id: "dns", label: t("nav.dns"), icon: "globe" },
         { id: "monitor", label: t("nav.monitor"), icon: "activity" },
         { id: "doctor", label: t("nav.doctor"), icon: "stethoscope" },
         { id: "settings", label: t("nav.settings"), icon: "sliders" },
@@ -176,6 +178,7 @@
             "components",
             "telegram",
             "warp",
+            "dns",
             "monitor",
             "doctor",
             "settings",
@@ -358,6 +361,8 @@
           <Telegram />
         {:else if store.screen === "warp"}
           <Warp />
+        {:else if store.screen === "dns"}
+          <Dns />
         {:else if store.screen === "monitor"}
           <Monitor />
         {:else if store.screen === "doctor"}

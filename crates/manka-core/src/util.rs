@@ -405,7 +405,8 @@ mod win32 {
     };
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegDeleteValueW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW,
-        RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_DWORD, REG_SZ,
+        RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE,
+        REG_DWORD, REG_SZ,
     };
     use windows_sys::Win32::System::Services::{
         CloseServiceHandle, ControlService, DeleteService, OpenSCManagerW, OpenServiceW,
@@ -544,7 +545,7 @@ mod win32 {
     /// Default route as (adapter alias, gateway IPv4, MAC) — the network
     /// identity used by per-network strategy memory. Replaces the PowerShell
     /// `Get-NetRoute`/`Get-NetAdapter` call that ran on every network check.
-    pub fn default_route() -> Option<(String, String, String)> {
+    pub fn default_route() -> Option<(String, String, String, windows_sys::core::GUID)> {
         unsafe {
             let mut size = 0u32;
             let _ = GetIpForwardTable(std::ptr::null_mut(), &mut size, 0);
@@ -599,23 +600,16 @@ mod win32 {
                 .map(|b| format!("{b:02X}"))
                 .collect::<Vec<_>>()
                 .join("-");
-            Some((alias, gateway, mac))
+            Some((alias, gateway, mac, ifrow.InterfaceGuid))
         }
     }
 
     // ---------------------------------------------------------------- registry (HKCU)
 
-    pub fn reg_get(subkey: &str, value: &str) -> Option<String> {
+    fn reg_get_root(root: HKEY, subkey: &str, value: &str) -> Option<String> {
         unsafe {
             let mut key: HKEY = std::ptr::null_mut();
-            if RegOpenKeyExW(
-                HKEY_CURRENT_USER,
-                wide(subkey).as_ptr(),
-                0,
-                KEY_READ,
-                &mut key,
-            ) != 0
-            {
+            if RegOpenKeyExW(root, wide(subkey).as_ptr(), 0, KEY_READ, &mut key) != 0 {
                 return None;
             }
             let name = wide(value);
@@ -651,6 +645,14 @@ mod win32 {
         }
     }
 
+    pub fn reg_get(subkey: &str, value: &str) -> Option<String> {
+        reg_get_root(HKEY_CURRENT_USER, subkey, value)
+    }
+
+    pub fn reg_get_hklm(subkey: &str, value: &str) -> Option<String> {
+        reg_get_root(HKEY_LOCAL_MACHINE, subkey, value)
+    }
+
     pub fn reg_set_sz(subkey: &str, value: &str, data: &str) -> Result<(), String> {
         unsafe {
             let mut key: HKEY = std::ptr::null_mut();
@@ -681,17 +683,10 @@ mod win32 {
         }
     }
 
-    pub fn reg_delete(subkey: &str, value: &str) {
+    fn reg_delete_root(root: HKEY, subkey: &str, value: &str) {
         unsafe {
             let mut key: HKEY = std::ptr::null_mut();
-            if RegOpenKeyExW(
-                HKEY_CURRENT_USER,
-                wide(subkey).as_ptr(),
-                0,
-                KEY_SET_VALUE,
-                &mut key,
-            ) != 0
-            {
+            if RegOpenKeyExW(root, wide(subkey).as_ptr(), 0, KEY_SET_VALUE, &mut key) != 0 {
                 return;
             }
             let _ = RegDeleteValueW(key, wide(value).as_ptr());
@@ -699,19 +694,20 @@ mod win32 {
         }
     }
 
+    pub fn reg_delete(subkey: &str, value: &str) {
+        reg_delete_root(HKEY_CURRENT_USER, subkey, value);
+    }
+
+    pub fn reg_delete_hklm(subkey: &str, value: &str) {
+        reg_delete_root(HKEY_LOCAL_MACHINE, subkey, value);
+    }
+
     /// Read a DWORD value. IE settings (`ProxyEnable`) are DWORDs, and
     /// `reg_get` deliberately only returns REG_SZ.
-    pub fn reg_get_dword(subkey: &str, value: &str) -> Option<u32> {
+    fn reg_get_dword_root(root: HKEY, subkey: &str, value: &str) -> Option<u32> {
         unsafe {
             let mut key: HKEY = std::ptr::null_mut();
-            if RegOpenKeyExW(
-                HKEY_CURRENT_USER,
-                wide(subkey).as_ptr(),
-                0,
-                KEY_READ,
-                &mut key,
-            ) != 0
-            {
+            if RegOpenKeyExW(root, wide(subkey).as_ptr(), 0, KEY_READ, &mut key) != 0 {
                 return None;
             }
             let name = wide(value);
@@ -734,16 +730,18 @@ mod win32 {
         }
     }
 
-    pub fn reg_set_dword(subkey: &str, value: &str, data: u32) -> Result<(), String> {
+    pub fn reg_get_dword(subkey: &str, value: &str) -> Option<u32> {
+        reg_get_dword_root(HKEY_CURRENT_USER, subkey, value)
+    }
+
+    pub fn reg_get_dword_hklm(subkey: &str, value: &str) -> Option<u32> {
+        reg_get_dword_root(HKEY_LOCAL_MACHINE, subkey, value)
+    }
+
+    fn reg_set_dword_root(root: HKEY, subkey: &str, value: &str, data: u32) -> Result<(), String> {
         unsafe {
             let mut key: HKEY = std::ptr::null_mut();
-            let rc = RegOpenKeyExW(
-                HKEY_CURRENT_USER,
-                wide(subkey).as_ptr(),
-                0,
-                KEY_SET_VALUE,
-                &mut key,
-            );
+            let rc = RegOpenKeyExW(root, wide(subkey).as_ptr(), 0, KEY_SET_VALUE, &mut key);
             if rc != 0 {
                 return Err(format!("RegOpenKeyExW({subkey}): ошибка {rc}"));
             }
@@ -761,6 +759,14 @@ mod win32 {
             }
             Ok(())
         }
+    }
+
+    pub fn reg_set_dword(subkey: &str, value: &str, data: u32) -> Result<(), String> {
+        reg_set_dword_root(HKEY_CURRENT_USER, subkey, value, data)
+    }
+
+    pub fn reg_set_dword_hklm(subkey: &str, value: &str, data: u32) -> Result<(), String> {
+        reg_set_dword_root(HKEY_LOCAL_MACHINE, subkey, value, data)
     }
 
     /// All (name, data) string values of an HKCU key (e.g. the Run key).
@@ -875,7 +881,20 @@ pub fn port_owner(_port: u16) -> Option<(u32, String)> {
 /// Default route as (adapter alias, gateway, MAC) for the network identity.
 #[cfg(windows)]
 pub fn default_route_info() -> Option<(String, String, String)> {
-    win32::default_route()
+    win32::default_route().map(|(alias, gateway, mac, _)| (alias, gateway, mac))
+}
+
+/// Default adapter name and its registry GUID. DNS settings and the DoH screen
+/// operate on this adapter only; other adapters (VPN, virtual switches) keep
+/// their resolver untouched.
+#[cfg(windows)]
+pub fn default_route_guid() -> Option<(String, windows_sys::core::GUID)> {
+    win32::default_route().map(|(alias, _, _, guid)| (alias, guid))
+}
+
+#[cfg(not(windows))]
+pub fn default_route_guid() -> Option<(String, windows_sys::core::GUID)> {
+    None
 }
 
 #[cfg(not(windows))]
@@ -888,6 +907,45 @@ pub fn default_route_info() -> Option<(String, String, String)> {
 pub fn reg_get_hkcu(subkey: &str, value: &str) -> Option<String> {
     win32::reg_get(subkey, value)
 }
+
+/// Read a string value from HKLM (per-machine DNS and interface settings).
+#[cfg(windows)]
+pub fn reg_get_hklm(subkey: &str, value: &str) -> Option<String> {
+    win32::reg_get_hklm(subkey, value)
+}
+
+#[cfg(not(windows))]
+pub fn reg_get_hklm(_subkey: &str, _value: &str) -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+pub fn reg_get_dword_hklm(subkey: &str, value: &str) -> Option<u32> {
+    win32::reg_get_dword_hklm(subkey, value)
+}
+
+#[cfg(not(windows))]
+pub fn reg_get_dword_hklm(_subkey: &str, _value: &str) -> Option<u32> {
+    None
+}
+
+#[cfg(windows)]
+pub fn reg_set_dword_hklm(subkey: &str, value: &str, data: u32) -> Result<(), String> {
+    win32::reg_set_dword_hklm(subkey, value, data)
+}
+
+#[cfg(not(windows))]
+pub fn reg_set_dword_hklm(_subkey: &str, _value: &str, _data: u32) -> Result<(), String> {
+    Err("Windows only".into())
+}
+
+#[cfg(windows)]
+pub fn reg_delete_hklm(subkey: &str, value: &str) {
+    win32::reg_delete_hklm(subkey, value);
+}
+
+#[cfg(not(windows))]
+pub fn reg_delete_hklm(_subkey: &str, _value: &str) {}
 
 #[cfg(not(windows))]
 pub fn reg_get_hkcu(_subkey: &str, _value: &str) -> Option<String> {

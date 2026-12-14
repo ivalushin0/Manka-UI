@@ -1,6 +1,7 @@
 pub mod apps;
 pub mod autoselect;
 pub mod discover;
+pub mod dns;
 pub mod engine;
 pub mod ipset;
 pub mod lists;
@@ -14,6 +15,7 @@ pub mod warp;
 pub use apps::*;
 pub use autoselect::*;
 pub use discover::*;
+pub use dns::*;
 pub use engine::*;
 pub use ipset::*;
 pub use lists::*;

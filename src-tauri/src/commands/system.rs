@@ -412,7 +412,23 @@ pub async fn full_uninstall(
     // 3. system proxy (WhatsApp PAC) — only if it is ours
     crate::whatsapp_media::revert_system_pac(&state);
 
-    // 3b. WARP split routes are a system-wide side effect too. Remove only the
+    // 3b. DNS / DoH: restore the previous resolver and the IPv6 preference
+    // before deleting settings, otherwise the system stays on Manka's DNS.
+    let dns_settings = settings_of(&state);
+    if let Some(backup) = dns_settings.dns_backup.clone() {
+        match manka_core::dns::restore_dns(&backup).await {
+            Ok(()) => app_log(&state, &format!("dns restored on {}", backup.adapter)),
+            Err(e) => app_log(&state, &format!("dns restore on uninstall failed: {e}")),
+        }
+    }
+    if dns_settings.ipv6_mode != "default" {
+        if let Err(e) = manka_core::dns::write_ipv6_mode("default", dns_settings.ipv6_backup).await
+        {
+            app_log(&state, &format!("IPv6 mode restore failed: {e}"));
+        }
+    }
+
+    // 3c. WARP split routes are a system-wide side effect too. Remove only the
     // entries Manka added to the include list; the user's own entries stay.
     let warp_settings = settings_of(&state);
     if !warp_settings.warp_split_managed_hosts.is_empty()

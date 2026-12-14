@@ -100,6 +100,13 @@ export interface Settings {
   warp_split_managed_hosts: string[];
   warp_split_managed_ips: string[];
   warp_split_voice_ips: string[];
+  dns_provider: string;
+  dns_custom_v4: string;
+  dns_custom_v6: string;
+  dns_custom_doh: string;
+  dns_backup: DnsBackup | null;
+  ipv6_mode: string;
+  ipv6_backup: number | null;
   targets: string[];
   custom_targets: string;
   custom_services: CustomService[];
@@ -461,6 +468,38 @@ export interface WarpStatus {
   split_hosts: string[];
   split_ips: string[];
   split_errors: string[];
+}
+
+export interface DohTemplate {
+  server: string;
+  template: string;
+}
+
+export interface DnsBackup {
+  adapter: string;
+  guid: string;
+  v4_static: string[];
+  v6_static: string[];
+  saved_at: number;
+}
+
+export interface DnsStatus {
+  adapter: string;
+  guid: string;
+  servers_v4: string[];
+  servers_v6: string[];
+  static_v4: boolean;
+  static_v6: boolean;
+  provider: string;
+  custom_v4: string;
+  custom_v6: string;
+  custom_doh: string;
+  doh_templates: DohTemplate[];
+  applied: boolean;
+  backup: DnsBackup | null;
+  ipv6_mode: string;
+  ipv6_managed: boolean;
+  disabled_components: number | null;
 }
 
 export interface LogInfo {

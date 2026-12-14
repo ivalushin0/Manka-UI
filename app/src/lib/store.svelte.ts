@@ -6,6 +6,7 @@ import type {
   AutoScope,
   AutoState,
   CandidateResult,
+  DnsStatus,
   DoctorReport,
   HostFailure,
   HostlistCheckProgress,
@@ -33,6 +34,7 @@ export type Screen =
   | "components"
   | "telegram"
   | "warp"
+  | "dns"
   | "monitor"
   | "doctor"
   | "settings"
@@ -101,6 +103,8 @@ class Store {
   tgwsChecking = $state(false);
   warp = $state<WarpStatus | null>(null);
   warpBusy = $state(false);
+  dns = $state<DnsStatus | null>(null);
+  dnsBusy = $state(false);
   portOwner = $state<PortOwner | null>(null);
 
   catalogOpen = $state(false);
@@ -378,6 +382,59 @@ class Store {
       await api.warpOpenApp();
     } catch (e) {
       this.fail(e);
+    }
+  }
+
+  async refreshDns() {
+    try {
+      this.dns = await api.dnsStatus();
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  async applyDns(provider: string, customV4: string, customV6: string, customDoh: string) {
+    if (this.dnsBusy) return;
+    this.dnsBusy = true;
+    try {
+      this.dns = await api.dnsApply(provider, customV4, customV6, customDoh);
+      this.notify(t("dns.applied"));
+      await this.refresh();
+    } catch (e) {
+      this.fail(e);
+      await this.refreshDns();
+    } finally {
+      this.dnsBusy = false;
+    }
+  }
+
+  async revertDns() {
+    if (this.dnsBusy) return;
+    this.dnsBusy = true;
+    try {
+      this.dns = await api.dnsRevert();
+      this.notify(t("dns.reverted"));
+      await this.refresh();
+    } catch (e) {
+      this.fail(e);
+      await this.refreshDns();
+    } finally {
+      this.dnsBusy = false;
+    }
+  }
+
+  async setIpv6Mode(mode: string) {
+    if (this.dnsBusy) return;
+    this.dnsBusy = true;
+    try {
+      this.dns = await api.dnsSetIpv6Mode(mode);
+      this.notify(t("dns.ipv6ModeSaved"));
+      await this.refresh();
+    } catch (e) {
+      this.fail(e);
+      await this.refreshDns();
+    } finally {
+      this.dnsBusy = false;
     }
   }
 

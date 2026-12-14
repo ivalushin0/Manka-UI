@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use crate::dns::DnsBackup;
 use crate::model::Engine;
 use crate::network::NetworkProfile;
 use crate::paths::Paths;
@@ -14,6 +15,10 @@ fn default_secret() -> String {
 
 fn default_port() -> u16 {
     crate::DEFAULT_TGWS_PORT
+}
+
+fn default_ipv6_mode() -> String {
+    "default".into()
 }
 
 fn default_targets() -> Vec<String> {
@@ -199,6 +204,26 @@ pub struct Settings {
     #[serde(default)]
     pub warp_split_voice_ips: Vec<String>,
 
+    // ---- DNS / DoH (0.10.0)
+    /// system | cloudflare | google | quad9 | custom
+    #[serde(default)]
+    pub dns_provider: String,
+    #[serde(default)]
+    pub dns_custom_v4: String,
+    #[serde(default)]
+    pub dns_custom_v6: String,
+    #[serde(default)]
+    pub dns_custom_doh: String,
+    /// Adapter settings captured before Manka changed DNS; restore on revert.
+    #[serde(default)]
+    pub dns_backup: Option<DnsBackup>,
+    /// default | prefer_ipv4 | disable_ipv6 — what Manka last applied.
+    #[serde(default = "default_ipv6_mode")]
+    pub ipv6_mode: String,
+    /// `DisabledComponents` before Manka changed it; restored on default/uninstall.
+    #[serde(default)]
+    pub ipv6_backup: Option<u32>,
+
     // ---- diagnostics / autoselect
     pub targets: Vec<String>,
     pub custom_targets: String,
@@ -315,6 +340,14 @@ impl Default for Settings {
             warp_split_managed_hosts: Vec::new(),
             warp_split_managed_ips: Vec::new(),
             warp_split_voice_ips: Vec::new(),
+
+            dns_provider: "system".into(),
+            dns_custom_v4: String::new(),
+            dns_custom_v6: String::new(),
+            dns_custom_doh: String::new(),
+            dns_backup: None,
+            ipv6_mode: "default".into(),
+            ipv6_backup: None,
 
             targets: default_targets(),
             custom_targets: String::new(),

@@ -7,6 +7,7 @@ import type {
   CandidateResult,
   ComponentStatus,
   DiscoveredSite,
+  DnsStatus,
   DoctorReport,
   Engine,
   HostlistCheckReport,
@@ -58,6 +59,12 @@ export const api = {
   warpSplitApply: (services: string[], customHosts: string[]) =>
     invoke<WarpStatus>("warp_split_apply", { services, customHosts }),
   warpSplitDisable: () => invoke<WarpStatus>("warp_split_disable"),
+  dnsStatus: () => invoke<DnsStatus>("dns_status"),
+  dnsApply: (provider: string, customV4: string, customV6: string, customDoh: string) =>
+    invoke<DnsStatus>("dns_apply", { provider, customV4, customV6, customDoh }),
+  dnsRevert: () => invoke<DnsStatus>("dns_revert"),
+  dnsSetIpv6Mode: (mode: string) =>
+    invoke<DnsStatus>("dns_set_ipv6_mode", { mode }),
   ipsetGet: () => invoke<string>("ipset_get"),
   ipsetSave: (text: string) => invoke<number>("ipset_save", { text }),
   ipsetBuild: (kind: string) => invoke<string>("ipset_build", { kind }),
