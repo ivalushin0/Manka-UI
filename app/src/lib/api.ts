@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AiStatusDto,
   AppData,
   AppUpdateInfo,
   AutoRequest,
@@ -70,6 +71,15 @@ export const api = {
     invoke<DnsStatus>("dns_apply_local", { localProvider, localDoh, localUpstream, blockAaaa }),
   hostsLoad: () => invoke<string>("hosts_load"),
   hostsSave: (text: string) => invoke("hosts_save", { text }),
+  aiStatus: () => invoke<AiStatusDto>("ai_status"),
+  aiCheck: () => invoke<AiStatusDto>("ai_check"),
+  aiSetEnabled: (enabled: boolean) => invoke<AiStatusDto>("ai_set_enabled", { enabled }),
+  aiSetServices: (services: string[]) => invoke<AiStatusDto>("ai_set_services", { services }),
+  aiSetOverride: (serviceId: string, providerId: string | null) =>
+    invoke<AiStatusDto>("ai_set_override", { serviceId, providerId }),
+  aiSetAutoCheck: (enabled: boolean) => invoke<AiStatusDto>("ai_set_auto_check", { enabled }),
+  aiSetCustom: (name: string, doh: string) => invoke<AiStatusDto>("ai_set_custom", { name, doh }),
+  aiClearCustom: () => invoke<AiStatusDto>("ai_clear_custom"),
   ipsetGet: () => invoke<string>("ipset_get"),
   ipsetSave: (text: string) => invoke<number>("ipset_save", { text }),
   ipsetBuild: (kind: string) => invoke<string>("ipset_build", { kind }),

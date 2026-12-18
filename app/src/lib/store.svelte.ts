@@ -1,6 +1,7 @@
 import { api } from "./api";
 import { setLanguage, t } from "./i18n.svelte";
 import type {
+  AiStatusDto,
   AppData,
   AppUpdateInfo,
   AutoScope,
@@ -35,6 +36,7 @@ export type Screen =
   | "telegram"
   | "warp"
   | "dns"
+  | "ai"
   | "monitor"
   | "doctor"
   | "settings"
@@ -106,6 +108,10 @@ class Store {
   warpBusy = $state(false);
   dns = $state<DnsStatus | null>(null);
   dnsBusy = $state(false);
+  ai = $state<AiStatusDto | null>(null);
+  aiBusy = $state(false);
+  aiChecking = $state(false);
+  aiProgress = $state<{ done: number; total: number }>({ done: 0, total: 0 });
   portOwner = $state<PortOwner | null>(null);
 
   catalogOpen = $state(false);
@@ -401,6 +407,140 @@ class Store {
       this.dns = await api.dnsStatus();
     } catch (e) {
       this.fail(e);
+    }
+  }
+
+  async refreshAi() {
+    try {
+      this.ai = await api.aiStatus();
+    } catch (e) {
+      this.fail(e);
+    }
+  }
+
+  onAiProgress(payload: { done: number; total: number }) {
+    this.aiProgress = payload;
+  }
+
+  async aiCheck() {
+    if (this.aiChecking) return;
+    if (!this.ai?.bypass_enabled) {
+      this.fail(t("ai.needBypass"));
+      return;
+    }
+    this.aiChecking = true;
+    this.aiProgress = { done: 0, total: 0 };
+    try {
+      this.ai = await api.aiCheck();
+      const s = this.ai.state;
+      const working = s.services.filter((svc) => this.chosenFor(svc.serviceId) !== null).length;
+      this.notify(
+        working === 0 && s.services.length > 0
+          ? t("ai.checkedNone")
+          : t("ai.checkedDone", { working, total: s.services.length }),
+      );
+      await this.refresh();
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      this.aiChecking = false;
+      this.aiProgress = { done: 0, total: 0 };
+    }
+  }
+
+  chosenFor(serviceId: string): string | null {
+    const s = this.ai;
+    if (!s) return null;
+    const pin = this.settings?.ai_overrides?.[serviceId];
+    const svc = s.state.services.find((x) => x.serviceId === serviceId);
+    if (pin) {
+      const r = svc?.results.find((x) => x.providerId === pin);
+      return r?.ok ? pin : null;
+    }
+    const chosen = svc?.chosen ?? null;
+    if (!chosen) return null;
+    const r = svc?.results.find((x) => x.providerId === chosen);
+    return r?.ok ? chosen : null;
+  }
+
+  async aiSetEnabled(enabled: boolean) {
+    if (this.aiBusy) return;
+    this.aiBusy = true;
+    try {
+      this.ai = await api.aiSetEnabled(enabled);
+      await this.refresh();
+    } catch (e) {
+      this.fail(e);
+      await this.refreshAi();
+    } finally {
+      this.aiBusy = false;
+    }
+  }
+
+  async aiSetServices(services: string[]) {
+    if (this.aiBusy || this.aiChecking) return;
+    this.aiBusy = true;
+    try {
+      this.ai = await api.aiSetServices(services);
+      await this.refresh();
+    } catch (e) {
+      this.fail(e);
+      await this.refreshAi();
+    } finally {
+      this.aiBusy = false;
+    }
+  }
+
+  async aiSetOverride(serviceId: string, providerId: string | null) {
+    if (this.aiBusy || this.aiChecking) return;
+    this.aiBusy = true;
+    try {
+      this.ai = await api.aiSetOverride(serviceId, providerId);
+      await this.refresh();
+    } catch (e) {
+      this.fail(e);
+      await this.refreshAi();
+    } finally {
+      this.aiBusy = false;
+    }
+  }
+
+  async aiSetAutoCheck(enabled: boolean) {
+    if (this.aiBusy) return;
+    this.aiBusy = true;
+    try {
+      this.ai = await api.aiSetAutoCheck(enabled);
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      this.aiBusy = false;
+    }
+  }
+
+  async aiSetCustom(name: string, doh: string) {
+    if (this.aiBusy) return;
+    this.aiBusy = true;
+    try {
+      this.ai = await api.aiSetCustom(name, doh);
+      await this.refresh();
+    } catch (e) {
+      this.fail(e);
+      throw e;
+    } finally {
+      this.aiBusy = false;
+    }
+  }
+
+  async aiClearCustom() {
+    if (this.aiBusy) return;
+    this.aiBusy = true;
+    try {
+      this.ai = await api.aiClearCustom();
+      await this.refresh();
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      this.aiBusy = false;
     }
   }
 

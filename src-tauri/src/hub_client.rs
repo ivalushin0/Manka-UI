@@ -376,3 +376,24 @@ pub async fn dns_ensure_local() -> Option<Result<ResolverStatus, String>> {
 pub async fn dns_reload() {
     let _ = call("dns_reload").await;
 }
+
+fn ai_status_from(value: Value) -> Result<manka_core::ai::AiRuntimeStatus, String> {
+    if value["ok"].as_bool() != Some(true) {
+        return Err(value["error"]
+            .as_str()
+            .unwrap_or("hubd AI command failed")
+            .to_string());
+    }
+    serde_json::from_value(value["status"].clone()).map_err(|e| format!("hubd AI status: {e}"))
+}
+
+/// None means MankaHubd is not installed/running; AI Smart DNS requires the service.
+pub async fn ai_status() -> Option<Result<manka_core::ai::AiRuntimeStatus, String>> {
+    let value = call("ai_status").await?;
+    Some(value.and_then(ai_status_from))
+}
+
+pub async fn ai_apply() -> Option<Result<manka_core::ai::AiRuntimeStatus, String>> {
+    let value = call("ai_apply").await?;
+    Some(value.and_then(ai_status_from))
+}

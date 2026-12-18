@@ -21,6 +21,10 @@ fn default_ipv6_mode() -> String {
     "default".into()
 }
 
+fn default_ai_services() -> Vec<String> {
+    crate::ai::default_service_ids()
+}
+
 fn default_dns_local_provider() -> String {
     "cloudflare".into()
 }
@@ -268,6 +272,32 @@ pub struct Settings {
     #[serde(default)]
     pub ipv6_backup: Option<u32>,
 
+    // ---- AI Smart DNS (separate loopback resolver + NRPT, independent of global DNS)
+    #[serde(default)]
+    pub ai_enabled: bool,
+    #[serde(default = "default_ai_services")]
+    pub ai_services: Vec<String>,
+    #[serde(default)]
+    pub ai_overrides: BTreeMap<String, String>,
+    #[serde(default = "default_true")]
+    pub ai_auto_check: bool,
+    /// Mirror of the last check result. The canonical report also lives in
+    /// `user/ai/state.json` so MankaHubd can auto-heal while the GUI is closed.
+    #[serde(default)]
+    pub ai_state: crate::ai::AiState,
+    #[serde(default)]
+    pub ai_custom_name: String,
+    #[serde(default)]
+    pub ai_custom_doh: String,
+    /// Last validated remote catalog copies (raw JSON); sanitized again on every use.
+    #[serde(default)]
+    pub ai_catalog_services: String,
+    #[serde(default)]
+    pub ai_catalog_providers: String,
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub ai_catalog_updated: i64,
+
     // ---- diagnostics / autoselect
     pub targets: Vec<String>,
     pub custom_targets: String,
@@ -408,6 +438,17 @@ impl Default for Settings {
             dns_local_block_aaaa: false,
             ipv6_mode: "default".into(),
             ipv6_backup: None,
+
+            ai_enabled: false,
+            ai_services: default_ai_services(),
+            ai_overrides: BTreeMap::new(),
+            ai_auto_check: true,
+            ai_state: crate::ai::AiState::default(),
+            ai_custom_name: String::new(),
+            ai_custom_doh: String::new(),
+            ai_catalog_services: String::new(),
+            ai_catalog_providers: String::new(),
+            ai_catalog_updated: 0,
 
             targets: default_targets(),
             custom_targets: String::new(),

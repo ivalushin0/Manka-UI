@@ -22,6 +22,7 @@ use manka_core::settings::Settings;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+use crate::ai_host::AiHost;
 use crate::engine;
 use crate::state::CoreState;
 
@@ -41,6 +42,9 @@ struct Hub {
     dns_task: tokio::sync::Mutex<Option<(watch::Sender<()>, tokio::task::JoinHandle<()>)>>,
     dns_key: tokio::sync::Mutex<String>,
     dns_status: Arc<Mutex<ResolverStatus>>,
+    /// AI Smart DNS (separate loopback Aidns + Manka-owned NRPT rules).
+    ai: Arc<AiHost>,
+    ai_check_running: Arc<AtomicBool>,
 }
 
 impl Hub {
@@ -68,6 +72,8 @@ impl Hub {
             dns_task: tokio::sync::Mutex::new(None),
             dns_key: tokio::sync::Mutex::new(String::new()),
             dns_status: Arc::new(Mutex::new(ResolverStatus::default())),
+            ai: Arc::new(AiHost::new()),
+            ai_check_running: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -85,6 +91,11 @@ impl Hub {
     }
 
     async fn shutdown(&self) {
+        // Remove Manka-owned NRPT rules and stop Aidns before the service exits.
+        self.ai.hold.store(true, Ordering::SeqCst);
+        if let Some(e) = self.ai.stop(&self.core.paths, false, None).await {
+            self.log(&format!("ai shutdown cleanup error: {e}"));
+        }
         if let Some((stop, task)) = self.dns_task.lock().await.take() {
             drop(stop);
             let _ = task.await;
@@ -619,6 +630,7 @@ async fn run_server(hub: Arc<Hub>, service_mode: bool) -> Result<(), String> {
     }
     hub.log(&format!("pipe ready ({PIPE_NAME})"));
     let supervisor = tokio::spawn(supervise(hub.clone()));
+    let ai_supervisor = tokio::spawn(ai_supervise(hub.clone()));
 
     let mut result = Ok(());
     loop {
@@ -654,6 +666,7 @@ async fn run_server(hub: Arc<Hub>, service_mode: bool) -> Result<(), String> {
     }
     STOP.store(true, Ordering::SeqCst);
     supervisor.abort();
+    ai_supervisor.abort();
     result
 }
 
@@ -760,8 +773,34 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
         "stop_all" => {
             hub.engine_hold.store(true, Ordering::SeqCst);
             hub.proxy_hold.store(true, Ordering::SeqCst);
+            hub.ai.hold.store(true, Ordering::SeqCst);
+            let _ = hub.ai.stop(&hub.core.paths, false, None).await;
+            hub.ai_check_running.store(false, Ordering::SeqCst);
             engine::stop_all_processes(&hub.core).await;
             json!({"ok": true})
+        }
+        "ai_status" => {
+            let status = hub.ai.status().await;
+            json!({"ok": true, "status": status})
+        }
+        "ai_apply" => {
+            hub.reload_settings();
+            let settings = crate::state::settings_of(&hub.core);
+            let status = hub
+                .ai
+                .apply_from_settings(&hub.core.paths, &settings, false, true)
+                .await;
+            hub.log(&format!(
+                "ai_apply pid={from_pid}: enabled={} running={} nrpt={} error={:?}",
+                status.enabled, status.running, status.nrpt_rules, status.error
+            ));
+            json!({"ok": true, "status": status})
+        }
+        "ai_stop" => {
+            hub.ai.hold.store(true, Ordering::SeqCst);
+            let cleanup = hub.ai.stop(&hub.core.paths, false, None).await;
+            let status = hub.ai.status().await;
+            json!({"ok": cleanup.is_none(), "status": status, "error": cleanup})
         }
         "dns_local_status" => {
             json!({"ok": true, "status": hub.dns_status_snapshot()})
@@ -908,5 +947,90 @@ async fn supervise(hub: Arc<Hub>) {
         }
 
         tokio::time::sleep(Duration::from_secs(20)).await;
+    }
+}
+
+/// AI Smart DNS lifecycle + scheduled self-healing. Checks do not block engine
+/// supervision; a due check runs in a spawned task and updates Manka's own
+/// state file + Manka-owned NRPT rules, leaving ordinary DNS untouched.
+async fn ai_supervise(hub: Arc<Hub>) {
+    const AUTO_INTERVAL_MS: i64 = 30 * 60 * 1000;
+    let mut last_net = manka_core::network::current_key();
+    let mut last_auto = manka_core::util::now_ms();
+    // Give the network stack and settings file a moment after boot.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    loop {
+        if STOP.load(Ordering::SeqCst) {
+            break;
+        }
+        let started = tokio::time::Instant::now();
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        if STOP.load(Ordering::SeqCst) {
+            break;
+        }
+        hub.reload_settings();
+        let settings = crate::state::settings_of(&hub.core);
+        let now = manka_core::util::now_ms();
+        let net = manka_core::network::current_key();
+        let mut changed = started.elapsed() > Duration::from_secs(30);
+        if !net.is_empty() && !last_net.is_empty() && net != last_net {
+            changed = true;
+        }
+        if !net.is_empty() {
+            last_net = net;
+        }
+        let _ = hub.ai.tick(&hub.core.paths, &settings, changed).await;
+
+        let due = settings.enabled
+            && settings.ai_enabled
+            && settings.ai_auto_check
+            && now.saturating_sub(last_auto) >= AUTO_INTERVAL_MS;
+        if due && !hub.ai_check_running.swap(true, Ordering::SeqCst) {
+            last_auto = now;
+            let hub2 = hub.clone();
+            tokio::spawn(async move {
+                let settings = crate::state::settings_of(&hub2.core);
+                let catalog = manka_core::ai::catalog_from_settings(&settings);
+                hub2.log("ai_auto_check: started");
+                let state = manka_core::ai::check(&settings, &catalog, None).await;
+                match manka_core::ai::write_state(&hub2.core.paths, &state) {
+                    Ok(()) => {
+                        let working = state
+                            .services
+                            .iter()
+                            .filter(|s| {
+                                manka_core::ai::chosen_for(
+                                    &settings,
+                                    &state,
+                                    &catalog,
+                                    &s.service_id,
+                                )
+                                .is_some()
+                            })
+                            .count();
+                        hub2.log(&format!(
+                            "ai_auto_check: checked {} service(s), working {}",
+                            state.services.len(),
+                            working
+                        ));
+                        if working == 0 {
+                            hub2.log("ai_auto_check: no working DNS for selected AI services");
+                        }
+                        // The user may have toggled the mode or selection during
+                        // the long probe: only apply a still-enabled fresh snapshot.
+                        hub2.reload_settings();
+                        let fresh = crate::state::settings_of(&hub2.core);
+                        if !STOP.load(Ordering::SeqCst) {
+                            let _ = hub2
+                                .ai
+                                .apply_from_settings(&hub2.core.paths, &fresh, false, false)
+                                .await;
+                        }
+                    }
+                    Err(e) => hub2.log(&format!("ai_auto_check: state write failed: {e}")),
+                }
+                hub2.ai_check_running.store(false, Ordering::SeqCst);
+            });
+        }
     }
 }

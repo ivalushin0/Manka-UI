@@ -11,6 +11,7 @@
   import Telegram from "./screens/Telegram.svelte";
   import Warp from "./screens/Warp.svelte";
   import Dns from "./screens/Dns.svelte";
+  import Ai from "./screens/Ai.svelte";
   import Monitor from "./screens/Monitor.svelte";
   import SettingsScreen from "./screens/Settings.svelte";
   import Doctor from "./screens/Doctor.svelte";
@@ -25,6 +26,7 @@
         { id: "home", label: t("nav.home"), icon: "home" },
         { id: "bypass", label: t("nav.bypass"), icon: "wand" },
         { id: "telegram", label: t("nav.telegram"), icon: "send" },
+        { id: "ai", label: t("nav.ai"), icon: "sparkles" },
         { id: "warp", label: t("nav.warp"), icon: "cloud" },
         { id: "dns", label: t("nav.dns"), icon: "globe" },
         { id: "monitor", label: t("nav.monitor"), icon: "activity" },
@@ -158,6 +160,9 @@
         await listen<HostlistCheckReport>("list-check-done", (e) =>
           store.onListCheckDone(e.payload),
         ),
+        await listen<{ done: number; total: number }>("ai-progress", (e) =>
+          store.onAiProgress(e.payload),
+        ),
         await listen<{ downloaded: number; total: number | null }>("app-update-progress", (e) =>
           store.onAppUpdateProgress(e.payload),
         ),
@@ -179,6 +184,7 @@
             "telegram",
             "warp",
             "dns",
+            "ai",
             "monitor",
             "doctor",
             "settings",
@@ -363,6 +369,8 @@
           <Warp />
         {:else if store.screen === "dns"}
           <Dns />
+        {:else if store.screen === "ai"}
+          <Ai />
         {:else if store.screen === "monitor"}
           <Monitor />
         {:else if store.screen === "doctor"}

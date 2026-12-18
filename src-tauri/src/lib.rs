@@ -1,3 +1,5 @@
+mod ai_host;
+mod ai_nrpt;
 mod background;
 mod commands;
 mod engine;
@@ -340,6 +342,14 @@ pub fn run() {
             dns_set_ipv6_mode,
             hosts_load,
             hosts_save,
+            ai_status,
+            ai_check,
+            ai_set_enabled,
+            ai_set_services,
+            ai_set_override,
+            ai_set_auto_check,
+            ai_set_custom,
+            ai_clear_custom,
             ipset_get,
             ipset_save,
             ipset_build,

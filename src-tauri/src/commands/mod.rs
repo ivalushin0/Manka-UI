@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod apps;
 pub mod autoselect;
 pub mod discover;
@@ -12,6 +13,7 @@ pub mod telegram;
 pub mod updates;
 pub mod warp;
 
+pub use ai::*;
 pub use apps::*;
 pub use autoselect::*;
 pub use discover::*;

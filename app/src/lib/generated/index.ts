@@ -1,3 +1,11 @@
+export type { AiCatalog } from "./AiCatalog";
+export type { AiProvider } from "./AiProvider";
+export type { AiProviderResult } from "./AiProviderResult";
+export type { AiRuntimeStatus } from "./AiRuntimeStatus";
+export type { AiService } from "./AiService";
+export type { AiServiceResult } from "./AiServiceResult";
+export type { AiState } from "./AiState";
+export type { AiStatusDto } from "./AiStatusDto";
 export type { AppData } from "./AppData";
 export type { AppRule } from "./AppRule";
 export type { AppUpdateInfo } from "./AppUpdateInfo";

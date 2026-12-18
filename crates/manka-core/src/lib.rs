@@ -4,6 +4,7 @@
 //! the strategy catalogue (built-in + CDPI kits), process runner, probes and
 //! autoselection. The Tauri shell only wires commands and events to this crate.
 
+pub mod ai;
 pub mod args;
 pub mod autoselect;
 pub mod builtin;

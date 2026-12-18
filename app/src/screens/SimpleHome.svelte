@@ -15,6 +15,7 @@
   const warp = $derived(store.data?.components.find((c) => c.id === "warp"));
   const active = $derived(store.activeStrategy);
   const proxyOn = $derived(store.data?.proxy.running ?? false);
+  const aiOn = $derived(!!settings?.ai_enabled);
   const running = $derived(store.engineRunning);
   const zapretInstalled = $derived(zapret?.installed ?? false);
   const tgwsInstalled = $derived(tgws?.installed ?? false);
@@ -307,6 +308,22 @@
       </section>
     {/if}
   </section>
+
+  <div class="strip ai-strip">
+    <button class="strip-open" onclick={() => store.openAdvanced("ai")}>
+      <span class="comp-icon ai"><Icon name="sparkles" size={20} /></span>
+      <span class="strip-copy">
+        <span class="comp-title">{t("ai.title")}</span>
+        <span class="comp-sub">
+          {aiOn ? t("ai.heroOnTitle") : t("ai.heroOffTitle")} · {t("ai.heroOffSub")}
+        </span>
+      </span>
+    </button>
+    <span class="badge" class:ok={aiOn} class:muted={!aiOn}>{aiOn ? t("ai.onShort") : t("ai.offShort")}</span>
+    <button class="chev" aria-label={t("ai.title")} onclick={() => store.openAdvanced("ai")}>
+      <Icon name="chevron" size={15} />
+    </button>
+  </div>
 
   {#if store.telegramInstalled}
     <div class="strip telegram-strip">
@@ -661,6 +678,12 @@
     color: var(--accent-3);
     background: color-mix(in srgb, var(--accent-3) 10%, transparent);
     border-color: color-mix(in srgb, var(--accent-3) 24%, transparent);
+  }
+
+  .comp-icon.ai {
+    color: var(--accent-2);
+    background: color-mix(in srgb, var(--accent-2) 10%, transparent);
+    border-color: color-mix(in srgb, var(--accent-2) 26%, transparent);
   }
 
   .comp-title {

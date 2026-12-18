@@ -1,0 +1,6 @@
+dnsproxy v0.87.1 (AdGuard Team)
+Source: https://github.com/AdguardTeam/dnsproxy/releases/tag/v0.87.1
+Archive: dnsproxy-windows-amd64-v0.87.1.zip
+Archive SHA256: 6D4E1B18BE48E5B7799D73C4F9FAB024C2821987B3A56F2663E0DD3A496D8478
+dnsproxy.exe SHA256: 87EF5A96E99784A7E05FEAF67E4509808AA70A020EE224571596B4F65A0F9F9B
+License: Apache-2.0 (see LICENSE)

@@ -299,3 +299,24 @@ Admin-only cache written by `zapretgui_import`:
 вкладка «Сервисы» показывает справа. Запись создаётся командой
 `compose_service_strategy`; `strategy_id` ссылается на пользовательскую
 стратегию в `presets.json`.
+
+## AI Smart DNS (0.11.0)
+
+В `settings.json` добавлены поля (старые файлы без них читаются с безопасными значениями по умолчанию):
+
+- `ai_enabled` (`false`) — запрошен ли Smart DNS;
+- `ai_services` — выбранные id сервисов, по умолчанию `chatgpt`, `gemini`, `claude`;
+- `ai_overrides` — map `service_id -> provider_id` для ручных закреплений;
+- `ai_auto_check` (`true`) — периодическая автопроверка/автолечение;
+- `ai_state` — зеркало последнего отчёта (каноническая копия ниже);
+- `ai_custom_name`, `ai_custom_doh` — свой DoH (только https, проверяется);
+- `ai_catalog_services`, `ai_catalog_providers`, `ai_catalog_updated` — последние валидированные raw-копии удалённых каталогов и время обновления.
+
+Служебные файлы AI (не секреты, но производное состояние):
+
+- `data/user/ai/state.json` — канонический отчёт проверки. Его пишет GUI, а MankaHubd обновляет при фоновой автопроверке с закрытым GUI; GUI при следующем статусе переносит более свежий отчёт в `settings.ai_state`.
+- `data/user/ai/nrpt-owned.json` — снимок принадлежащих Manka NRPT-правил (GUID, display name, comment, namespaces, name servers) для отката и идемпотентной синхронизации.
+- `data/components/aidns/v0.87.1/dnsproxy.exe`, `LICENSE`, `NOTICE.txt` — извлечённый и проверенный по SHA256 официальный AdGuard dnsproxy из встроенного архива `crates/manka-core/assets/aidns/dnsproxy-windows-amd64-v0.87.1.zip`.
+- `data/logs/ai.log` — события aidns/NRPT/автопроверки без ключей и пользовательских URL; `data/logs/aidns-process.log` — stdout/stderr dnsproxy.
+
+Глобальные поля `dns_provider`, `dns_backup`, `dns_local_*`, `ipv6_*`, `warp_split_*` к AI-режиму не относятся и AI-командами не изменяются.
