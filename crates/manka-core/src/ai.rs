@@ -744,8 +744,11 @@ pub fn dnsproxy_args(bind: &str, port: u16, rules: &[AiRule]) -> Vec<String> {
         let valid = (rule.kind == "doh" && valid_doh_url(&rule.endpoint))
             || (rule.kind == "udp" && valid_udp_endpoint(&rule.endpoint));
         if valid {
+            // dnsproxy's domain-scoped upstream syntax requires the trailing
+            // slash before `]`: `[/domain1/domain2/]endpoint`. Without it the
+            // daemon exits with "wrong upstream format" at startup.
             args.push(format!(
-                "--upstream=[/{}]{}",
+                "--upstream=[/{}/]{}",
                 rule.domains.join("/"),
                 rule.endpoint
             ));
@@ -1061,24 +1064,30 @@ pub async fn udp_query(endpoint: &str, domain: &str, timeout_ms: u64) -> Result<
     })
 }
 
-/// Ordinary system resolver result used as the "did DNS actually change?" baseline.
+/// Ordinary (non-Smart-DNS) answer used as the "did DNS actually change?"
+/// baseline. While Smart DNS is enabled, Windows NRPT redirects the selected AI
+/// domains even for the process's own `lookup_host`, so using the system
+/// resolver would compare a provider against the *currently active* proxy
+/// answer and make rechecks reject the working provider. Query public DoH by IP
+/// instead: that path bypasses NRPT and has no dependency on the active rules.
 pub async fn baseline_query(domain: &str, timeout_ms: u64) -> Option<Vec<String>> {
     let domain = clean_domain(domain)?;
-    let lookup = tokio::net::lookup_host((domain.as_str(), 443));
-    let addrs = tokio::time::timeout(Duration::from_millis(timeout_ms), lookup)
-        .await
-        .ok()?
-        .ok()?;
-    let mut out = Vec::new();
-    for addr in addrs {
-        if let IpAddr::V4(v4) = addr.ip() {
-            let s = v4.to_string();
-            if !out.contains(&s) {
-                out.push(s);
+    let queries = AI_DEFAULT_UPSTREAMS
+        .iter()
+        .map(|url| doh_query(url, domain.as_str(), timeout_ms));
+    let answers = futures_util::future::join_all(queries).await;
+    for answer in answers.into_iter().flatten() {
+        if answer.rcode == 0 && !answer.addresses.is_empty() {
+            let mut out: Vec<String> = Vec::new();
+            for addr in answer.addresses {
+                if !out.contains(&addr) {
+                    out.push(addr);
+                }
             }
+            return Some(out);
         }
     }
-    (!out.is_empty()).then_some(out)
+    None
 }
 
 /// Probe a local resolver on a UDP port (used to verify Aidns actually answers).
@@ -2073,9 +2082,18 @@ mod tests {
         let args = dnsproxy_args("127.61.0.1", 53, &rules);
         assert!(args.contains(&"--listen=127.61.0.1".to_string()));
         assert!(args.contains(&"--port=53".to_string()));
+        let magic_arg = args
+            .iter()
+            .find(|a| a.contains("https://dns.magicdns.ru/dns-query"))
+            .expect("MagicDNS upstream rule");
+        assert!(magic_arg.starts_with("--upstream=[/"));
+        assert!(
+            magic_arg.contains("/]https://dns.magicdns.ru/dns-query"),
+            "dnsproxy requires trailing slash before ]: {magic_arg}"
+        );
         assert!(args
             .iter()
-            .any(|a| a.starts_with("--upstream=[/") && a.contains("magicdns")));
+            .any(|a| a.starts_with("--upstream=[/") && a.contains("dns.magicdns.ru")));
         assert!(args.iter().all(|a| !a.contains("accounts.google.com")));
         assert!(plain_resolver_ips(&rules) == vec!["186.243.168.31".to_string()]);
         // A dead manual pin is not silently replaced.
