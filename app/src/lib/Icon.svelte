@@ -128,6 +128,10 @@
   {:else if name === "gamepad"}
     <path d="M7 7h10a5 5 0 0 1 4.6 7.1l-1 2.3a2.2 2.2 0 0 1-3.8.5L15 15H9l-1.8 1.9a2.2 2.2 0 0 1-3.8-.5l-1-2.3A5 5 0 0 1 7 7Z" />
     <path d="M9 11v2M8 12h2M15 11h.01M17 13h.01" />
+  {:else if name === "panel-left"}
+    <rect x="3" y="4" width="18" height="16" rx="3" />
+    <path d="M9 4v16" />
+    <path d="m15 9-3 3 3 3" />
   {:else if name === "sparkles"}
     <path d="m12 3 1.7 4.3L18 9l-4.3 1.7L12 15l-1.7-4.3L6 9l4.3-1.7L12 3Z" />
     <path d="m19 14 .8 2.2L22 17l-2.2.8L19 20l-.8-2.2L16 17l2.2-.8L19 14Z" />

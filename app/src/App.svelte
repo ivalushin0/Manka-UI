@@ -44,6 +44,24 @@
   const appWindow = getCurrentWindow();
   let maximized = $state(false);
   let relaunching = $state(false);
+  let sidebarCollapsed = $state(savedSidebarCollapsed());
+
+  function savedSidebarCollapsed(): boolean {
+    try {
+      return localStorage.getItem("manka.sidebarCollapsed") === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function toggleSidebar() {
+    sidebarCollapsed = !sidebarCollapsed;
+    try {
+      localStorage.setItem("manka.sidebarCollapsed", sidebarCollapsed ? "1" : "0");
+    } catch {
+      /* storage may be disabled; the current session still toggles */
+    }
+  }
 
   // Settings load asynchronously; until then main.ts has already applied the
   // last known theme from localStorage, so there is no dark flash.
@@ -271,15 +289,28 @@
 
     <div class="app-body">
       {#if store.mode === "advanced"}
-        <aside class="sidebar">
-          <nav class="nav">
+        <aside class="sidebar" class:collapsed={sidebarCollapsed}>
+          <div class="sidebar-head">
+            <button
+              class="sidebar-toggle"
+              onclick={toggleSidebar}
+              aria-label={sidebarCollapsed ? t("nav.expandSidebar") : t("nav.collapseSidebar")}
+              aria-expanded={!sidebarCollapsed}
+              title={sidebarCollapsed ? t("nav.expandSidebar") : t("nav.collapseSidebar")}
+            >
+              <Icon name="panel-left" size={17} />
+            </button>
+          </div>
+          <nav class="nav" aria-label={t("nav.sidebarAria")}>
             {#each nav as item (item.id)}
               <button
                 class:active={store.screen === item.id || (item.id === "bypass" && (store.screen === "auto" || store.screen === "strategies"))}
                 onclick={() => (item.id === "bypass" ? store.openBypass() : (store.screen = item.id))}
+                aria-label={item.label}
+                title={sidebarCollapsed ? item.label : undefined}
               >
                 <span class="icon"><Icon name={item.icon} /></span>
-                <span>{item.label}</span>
+                <span class="nav-label">{item.label}</span>
                 {#if (item.id === "settings" || item.id === "home") && store.appUpdate}
                   <span class="nav-dot" title={t("app.updateAvailable", { version: store.appUpdate.version })}></span>
                 {/if}
@@ -302,7 +333,7 @@
                 <span class="mini">TG</span>
               </div>
             {/if}
-            <div class="text">v{store.data?.version} · {store.elevated ? t("app.admin") : t("app.user")}</div>
+            <div class="text sidebar-version">v{store.data?.version} · {store.elevated ? t("app.admin") : t("app.user")}</div>
           </div>
         </aside>
       {/if}

@@ -342,6 +342,108 @@ p {
   backdrop-filter: blur(16px);
   overflow-y: auto;
   overscroll-behavior: contain;
+  transition: width 0.18s cubic-bezier(0.2, 0.8, 0.2, 1), padding 0.18s ease;
+}
+
+.sidebar-head {
+  display: flex;
+  justify-content: flex-end;
+  flex: none;
+  min-height: 30px;
+}
+
+.sidebar-toggle {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  background: var(--panel-bg);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+
+.sidebar-toggle:hover {
+  color: var(--text);
+  border-color: var(--accent-line);
+  background: var(--hover);
+}
+
+.sidebar-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.sidebar.collapsed {
+  width: 74px;
+  padding: 14px 8px;
+  align-items: center;
+}
+
+.sidebar.collapsed .sidebar-head {
+  width: 100%;
+  justify-content: center;
+}
+
+.sidebar.collapsed .sidebar-toggle {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.sidebar.collapsed .nav {
+  width: 100%;
+  align-items: center;
+}
+
+.sidebar.collapsed .nav button {
+  justify-content: center;
+  padding: 11px;
+  gap: 0;
+  position: relative;
+}
+
+.sidebar.collapsed .nav-label,
+.sidebar.collapsed .sidebar-foot .text {
+  display: none;
+}
+
+.sidebar.collapsed .nav-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 6px;
+  height: 6px;
+  margin: 0;
+}
+
+.sidebar.collapsed .sidebar-foot {
+  align-items: center;
+  padding: 0;
+}
+
+.sidebar.collapsed .sidebar-status {
+  width: 44px;
+  height: 42px;
+  padding: 0;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  border-radius: 11px;
+  background: var(--panel-bg);
+}
+
+.sidebar.collapsed .sidebar-status .mini {
+  display: block;
+  font-size: 8.5px;
+  line-height: 1;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: var(--muted);
 }
 
 .brand {
@@ -1108,6 +1210,9 @@ input[type="checkbox"] {
     width: 74px;
     padding: 14px 8px;
     align-items: center;
+  }
+  .sidebar-head {
+    display: none;
   }
   .brand-text,
   .nav span,

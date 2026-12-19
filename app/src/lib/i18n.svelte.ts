@@ -4,6 +4,9 @@
 const ru = {
   // ---- navigation
   "nav.home": "Главная",
+  "nav.collapseSidebar": "Свернуть меню",
+  "nav.expandSidebar": "Развернуть меню",
+  "nav.sidebarAria": "Разделы Manka",
   "nav.ai": "ИИ",
   "nav.bypass": "Подбор и стратегии",
   "nav.strategies": "Стратегии",
@@ -958,6 +961,9 @@ type Key = keyof typeof ru;
 
 const en: Record<Key, string> = {
   "nav.home": "Home",
+  "nav.collapseSidebar": "Collapse sidebar",
+  "nav.expandSidebar": "Expand sidebar",
+  "nav.sidebarAria": "Manka sections",
   "nav.ai": "AI",
   "nav.bypass": "Pick & fix",
   "nav.strategies": "Strategies",
@@ -1893,6 +1899,9 @@ const en: Record<Key, string> = {
 
 const uk: Record<Key, string> = {
   "nav.home": "Головна",
+  "nav.collapseSidebar": "Згорнути меню",
+  "nav.expandSidebar": "Розгорнути меню",
+  "nav.sidebarAria": "Розділи Manka",
   "nav.ai": "ШІ",
   "nav.bypass": "Добір і стратегії",
   "nav.strategies": "Стратегії",
