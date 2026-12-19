@@ -42,6 +42,7 @@
   const splitCommon = $derived(auto?.common ?? null);
   const dedicatedServices = $derived((auto?.services ?? []).filter((s) => s.dedicated));
   const splitVisible = $derived(!!splitCommon && !store.autoScope && auto?.phase === "done");
+  const ipBlocked = $derived(!!auto?.ip_block);
   const progressPc = $derived(auto && auto.total ? Math.round((auto.current / auto.total) * 100) : 0);
   const baselinePc = $derived.by(() => {
     if (!auto) return 0;
@@ -299,7 +300,12 @@
         </div>
       {/if}
 
-      {#if auto.error}
+      {#if auto.ip_block}
+        <div class="banner bad" style="margin-top:12px">
+          <Icon name="info" size={18} />
+          <span>{t("auto.ipBlocked", { host: auto.ip_block.host, ips: auto.ip_block.ips.join(", ") })}</span>
+        </div>
+      {:else if auto.error}
         <div class="banner bad" style="margin-top:12px">{auto.error}</div>
       {/if}
     </div>
@@ -379,7 +385,7 @@
               {#if store.autoScope}
                 <button
                   class="btn small"
-                  disabled={r.percent === 0 || running}
+                  disabled={r.percent === 0 || running || ipBlocked}
                   title={t("auto.composeHint")}
                   onclick={() => store.composeAuto(r)}
                 >
@@ -388,7 +394,7 @@
               {/if}
               <button
                 class="btn small primary"
-                disabled={r.percent === 0 || running}
+                disabled={r.percent === 0 || running || ipBlocked}
                 title={store.autoScope ? t("auto.applyGlobalHint") : t("common.apply")}
                 onclick={() => applyCandidate(r)}
               >

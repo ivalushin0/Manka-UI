@@ -2,6 +2,7 @@
 //! the first 64 KiB of the body, which catches the "freeze after 16–20 KB"
 //! kind of blocking.
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,7 @@ use regex::Regex;
 use reqwest::redirect::Policy;
 use reqwest::{Client, ClientBuilder};
 
-use crate::model::SiteResult;
+use crate::model::{IpBlockInfo, SiteResult};
 
 const LIMIT: u64 = 64 * 1024;
 const YOUTUBE_WATCH: &str = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
@@ -618,6 +619,73 @@ pub async fn check_discord_gateway(timeout_sec: u32) -> SiteResult {
     }
 }
 
+/// Diagnose a site that is unreachable before TLS/HTTP starts. The same URL
+/// can fail because DPI drops a ClientHello (fixable by WinDivert) or because
+/// every resolved IP drops/refuses the TCP connection itself (only a tunnel
+/// fixes that). Resolve the host, then try a raw TCP connect to every address.
+///
+/// Returns `None` when DNS fails, no address is returned, or at least one
+/// address accepts TCP. A positive result lists all failed addresses so the
+/// UI can explain why no strategy can help.
+pub async fn diagnose_ip_block(url: &str, timeout_sec: u32) -> Option<IpBlockInfo> {
+    let normalized = if url.starts_with("http://") || url.starts_with("https://") {
+        url.to_string()
+    } else {
+        format!("https://{url}")
+    };
+    let parsed = reqwest::Url::parse(&normalized).ok()?;
+    let host = parsed
+        .host_str()?
+        .trim_matches(['[', ']'])
+        .to_ascii_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    let port = parsed.port_or_known_default().unwrap_or_else(|| {
+        if parsed.scheme() == "http" {
+            80
+        } else {
+            443
+        }
+    });
+    let lookup = tokio::time::timeout(
+        Duration::from_secs(4),
+        tokio::net::lookup_host((host.as_str(), port)),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    let mut ips: Vec<IpAddr> = Vec::new();
+    for addr in lookup {
+        if !ips.contains(&addr.ip()) {
+            ips.push(addr.ip());
+        }
+    }
+    if ips.is_empty() {
+        return None;
+    }
+    let per_addr = Duration::from_secs(timeout_sec.clamp(2, 4) as u64);
+    let reachable = futures_util::future::join_all(ips.iter().copied().map(|ip| async move {
+        matches!(
+            tokio::time::timeout(
+                per_addr,
+                tokio::net::TcpStream::connect(SocketAddr::new(ip, port)),
+            )
+            .await,
+            Ok(Ok(_))
+        )
+    }))
+    .await;
+    if reachable.into_iter().any(|ok| ok) {
+        return None;
+    }
+    Some(IpBlockInfo {
+        url: normalized,
+        host,
+        ips: ips.iter().map(ToString::to_string).collect(),
+    })
+}
+
 /// Probe every URL `requests` times with at most `concurrency` URLs at once.
 pub async fn check_sites(
     urls: &[String],
@@ -836,6 +904,23 @@ mod tests {
         // Everything else is not Meta at all.
         assert!(!needs_meta_proxy("www.youtube.com"));
         assert!(!needs_meta_proxy("fakeinstagram.com"));
+    }
+
+    #[tokio::test]
+    async fn ip_block_diagnosis_distinguishes_open_and_closed_tcp() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let open_url = format!("http://{addr}/");
+        assert!(diagnose_ip_block(&open_url, 2).await.is_none());
+
+        drop(listener);
+        let closed_url = format!("http://{addr}/");
+        let info = diagnose_ip_block(&closed_url, 2)
+            .await
+            .expect("closed port must be diagnosed as unreachable");
+        assert_eq!(info.host, "127.0.0.1");
+        assert_eq!(info.ips, vec!["127.0.0.1".to_string()]);
+        assert_eq!(info.url, closed_url);
     }
 
     #[test]

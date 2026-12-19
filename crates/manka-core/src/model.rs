@@ -218,6 +218,18 @@ pub struct SiteResult {
     pub error: Option<String>,
 }
 
+/// A scoped service whose primary URL resolves, but whose IP addresses reject
+/// or drop TCP connections. No DPI desync can repair an unreachable endpoint;
+/// only a tunnel/VPN can change the route.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq, ts_rs::TS)]
+#[serde(default)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
+pub struct IpBlockInfo {
+    pub url: String,
+    pub host: String,
+    pub ips: Vec<String>,
+}
+
 impl SiteResult {
     pub fn percent(&self) -> u32 {
         self.ok

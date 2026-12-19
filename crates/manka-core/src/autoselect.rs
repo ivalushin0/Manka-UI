@@ -83,6 +83,11 @@ pub struct AutoState {
     pub baseline: Vec<SiteResult>,
     pub results: Vec<CandidateResult>,
     pub error: Option<String>,
+    /// Scoped run: the service's primary URL is unreachable at TCP/IP level.
+    /// No DPI strategy can fix it; the UI blocks applying a false-positive
+    /// strategy and explains that a tunnel/VPN is required.
+    #[serde(default)]
+    pub ip_block: Option<crate::model::IpBlockInfo>,
     /// Set for a service-scoped run; empty for a global run.
     pub scope_id: Option<String>,
     /// Global run: the strategy chosen for everything that has no dedicated
@@ -426,6 +431,32 @@ fn voice_block_error(state: &AutoState) -> Option<String> {
             "Голос Discord работал без обхода, но ни одна стратегия его не сохранила. Отключите «Голос Discord» в настройках и запустите подбор заново, либо обновите Manka.".into(),
         )
     }
+}
+
+/// Primary page URL of a scoped service run. Built-in groups use their first
+/// target; custom services use the URL the user originally entered.
+fn scoped_primary_url(settings: &Settings, request: &AutoRequest) -> Option<String> {
+    let id = request.service_id.as_deref()?.trim();
+    if let Some(custom_id) = id.strip_prefix("custom:") {
+        let service = settings
+            .custom_services
+            .iter()
+            .find(|s| s.id == custom_id)?;
+        let url = service.url.trim();
+        return (!url.is_empty()).then(|| url.to_string());
+    }
+    crate::TARGET_GROUPS
+        .iter()
+        .find(|(group_id, _, _)| *group_id == id)
+        .and_then(|(_, _, urls)| urls.first().map(|url| (*url).to_string()))
+}
+
+fn ip_block_error(info: &crate::model::IpBlockInfo) -> String {
+    format!(
+        "IP-блокировка: {} ({}) не принимают TCP-соединения — нужен VPN/WARP или другой туннель.",
+        info.host,
+        info.ips.join(", ")
+    )
 }
 
 /// Telegram web/API cannot be fixed by a DPI desync: the endpoints are blocked
@@ -892,6 +923,25 @@ where
     probe::set_socks_proxy(None);
     crate::util::trim_log(&engine_log, 2 * 1024 * 1024);
 
+    // A scoped service can be blocked by IP/route, not by a DPI signature.
+    // Static CDN assets may still answer, so scoring every target produces a
+    // misleading 70%+ "winner" that cannot open the site. Check the primary
+    // page first over raw TCP (engine stopped) and stop with an explicit
+    // IP-block diagnosis instead of testing useless strategies.
+    if let Some(primary) = scoped_primary_url(settings, request) {
+        if let Some(info) = probe::diagnose_ip_block(&primary, request.timeout_sec).await {
+            state.error = Some(ip_block_error(&info));
+            state.ip_block = Some(info);
+            state.phase = "done".into();
+            state.current = 0;
+            state.total = 0;
+            state.current_name.clear();
+            state.current_engine = None;
+            progress(&state);
+            return state;
+        }
+    }
+
     state.baseline = probe::check_sites(
         &targets,
         request.requests.max(1),
@@ -1113,6 +1163,37 @@ mod tests {
             control_ok: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn scoped_primary_url_prefers_custom_service_url() {
+        let settings = Settings {
+            custom_services: vec![crate::settings::CustomService {
+                id: "site-abc".into(),
+                name: "Example".into(),
+                url: "https://example.com/".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let request = AutoRequest {
+            service_id: Some("custom:site-abc".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            scoped_primary_url(&settings, &request).as_deref(),
+            Some("https://example.com/")
+        );
+        let group = AutoRequest {
+            service_id: Some("youtube".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            scoped_primary_url(&settings, &group).as_deref(),
+            Some("https://www.youtube.com/")
+        );
+        let global = AutoRequest::default();
+        assert!(scoped_primary_url(&settings, &global).is_none());
     }
 
     #[test]
