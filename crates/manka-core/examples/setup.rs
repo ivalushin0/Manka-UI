@@ -71,7 +71,7 @@ async fn main() -> Result<(), String> {
         println!("  render error: {e}");
     }
 
-    let mut settings = Settings::load(&paths);
+    let mut settings = Settings::load(&paths).settings;
     if let Some(s) = repository::all(&paths)
         .into_iter()
         .find(|s| s.engine == Engine::Zapret2 && s.id == "builtin-z2-faketls")

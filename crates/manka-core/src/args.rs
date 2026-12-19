@@ -755,13 +755,6 @@ pub fn tgws_args(settings: &Settings) -> Vec<String> {
     args
 }
 
-pub fn tgws_link(settings: &Settings) -> String {
-    format!(
-        "tg://proxy?server=127.0.0.1&port={}&secret=dd{}",
-        settings.tgws_port, settings.tgws_secret
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1225,8 +1218,6 @@ mod tests {
         // Media must not use the HTTP/2 /api path that dies under desync.
         assert!(args.iter().any(|a| a == "--no-h2"));
         assert!(args.iter().any(|a| a == "-q"));
-        let link = tgws_link(&settings);
-        assert!(link.starts_with("tg://proxy?server=127.0.0.1&port=1443&secret=dd"));
     }
 
     #[test]

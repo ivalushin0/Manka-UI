@@ -8,7 +8,6 @@ import type {
   CandidateResult,
   ComponentStatus,
   DiscoveredSite,
-  DnsStatus,
   DoctorReport,
   Engine,
   HostlistCheckReport,
@@ -35,6 +34,8 @@ export const api = {
   portOwner: (port: number) => invoke<PortOwner | null>("port_owner", { port }),
   stopPortOwner: (port: number) => invoke<string>("stop_port_owner", { port }),
   saveSettings: (settings: Settings) => invoke<Settings>("save_settings", { settings }),
+  settingsRecover: (restoreBackup: boolean) =>
+    invoke<Settings>("settings_recover", { restoreBackup }),
   setEnabled: (enabled: boolean) => invoke("set_enabled", { enabled }),
   engineStart: () => invoke("engine_start"),
   engineStop: () => invoke("engine_stop"),
@@ -61,16 +62,6 @@ export const api = {
   warpSplitApply: (services: string[], customHosts: string[]) =>
     invoke<WarpStatus>("warp_split_apply", { services, customHosts }),
   warpSplitDisable: () => invoke<WarpStatus>("warp_split_disable"),
-  dnsStatus: () => invoke<DnsStatus>("dns_status"),
-  dnsApply: (provider: string, customV4: string, customV6: string, customDoh: string) =>
-    invoke<DnsStatus>("dns_apply", { provider, customV4, customV6, customDoh }),
-  dnsRevert: () => invoke<DnsStatus>("dns_revert"),
-  dnsSetIpv6Mode: (mode: string) =>
-    invoke<DnsStatus>("dns_set_ipv6_mode", { mode }),
-  dnsApplyLocal: (localProvider: string, localDoh: string, localUpstream: string, blockAaaa: boolean) =>
-    invoke<DnsStatus>("dns_apply_local", { localProvider, localDoh, localUpstream, blockAaaa }),
-  hostsLoad: () => invoke<string>("hosts_load"),
-  hostsSave: (text: string) => invoke("hosts_save", { text }),
   aiStatus: () => invoke<AiStatusDto>("ai_status"),
   aiCheck: () => invoke<AiStatusDto>("ai_check"),
   aiSetEnabled: (enabled: boolean) => invoke<AiStatusDto>("ai_set_enabled", { enabled }),

@@ -1,13 +1,11 @@
 mod ai_host;
-mod ai_nrpt;
 mod background;
 mod commands;
 mod engine;
 mod hub_client;
 mod hubd;
-mod meta_dns;
-mod meta_nrpt;
 mod network_watch;
+mod nrpt;
 mod state;
 mod tray;
 mod updater;
@@ -62,37 +60,47 @@ pub fn run() {
     let _ = manka_core::settings::ensure_hostlist(&paths);
     // Builds effective-hostlist.txt: built-in + remote + proxy CF domains.
     let _ = manka_core::lists::ensure_defaults(&paths);
-    let mut settings = Settings::load(&paths);
-    if settings.tgws_secret.trim().is_empty() {
-        settings.tgws_secret = Settings::default().tgws_secret;
+    let loaded = Settings::load(&paths);
+    let recovery_pending = loaded.recovery.is_some();
+    let mut settings = loaded.settings;
+    let mut settings_dirty = false;
+    if !recovery_pending {
+        if settings.tgws_secret.trim().is_empty() {
+            settings.tgws_secret = Settings::default().tgws_secret;
+            settings_dirty = true;
+        }
+        // Upgrades from pre-wizard versions already have the engine: they must
+        // never see the first-run wizard.
+        if !settings.setup_completed && paths.engine_dir().is_some() {
+            settings.setup_completed = true;
+            settings_dirty = true;
+        }
+        // Older autoselection runs saved every tested candidate as a new auto
+        // preset. Remove copies of built-in/store strategies and unreferenced
+        // leftovers once, then never create them again.
+        let removed = manka_core::repository::cleanup_autos(&paths, &mut settings).unwrap_or(0);
+        if removed > 0 {
+            settings_dirty = true;
+            manka_core::util::append_log(
+                &paths.logs().join("app.log"),
+                &format!("cleanup: removed {removed} duplicate/unused auto presets"),
+            );
+        }
+        // Kits retired from the catalog (Zapret-Discord-Youtube v1 → replaced by
+        // Flowseal 2.0 / zapret2 port) must not linger on disk once nothing
+        // references them.
+        let pruned = manka_core::store::prune_removed(&paths, &settings);
+        if !pruned.is_empty() {
+            manka_core::util::append_log(
+                &paths.logs().join("app.log"),
+                &format!("cleanup: removed outdated kits: {}", pruned.join(", ")),
+            );
+            let _ = manka_core::lists::rebuild_effective(&paths);
+        }
     }
-    // Upgrades from pre-wizard versions already have the engine: they must
-    // never see the first-run wizard.
-    if !settings.setup_completed && paths.engine_dir().is_some() {
-        settings.setup_completed = true;
+    if settings_dirty {
+        let _ = settings.save(&paths);
     }
-    // Older autoselection runs saved every tested candidate as a new auto
-    // preset. Remove copies of built-in/store strategies and unreferenced
-    // leftovers once, then never create them again.
-    let removed = manka_core::repository::cleanup_autos(&paths, &mut settings).unwrap_or(0);
-    if removed > 0 {
-        manka_core::util::append_log(
-            &paths.logs().join("app.log"),
-            &format!("cleanup: removed {removed} duplicate/unused auto presets"),
-        );
-    }
-    // Kits retired from the catalog (Zapret-Discord-Youtube v1 → replaced by
-    // Flowseal 2.0 / zapret2 port) must not linger on disk once nothing
-    // references them.
-    let pruned = manka_core::store::prune_removed(&paths, &settings);
-    if !pruned.is_empty() {
-        manka_core::util::append_log(
-            &paths.logs().join("app.log"),
-            &format!("cleanup: removed outdated kits: {}", pruned.join(", ")),
-        );
-        let _ = manka_core::lists::rebuild_effective(&paths);
-    }
-    let _ = settings.save(&paths);
 
     let state = CoreState {
         paths,
@@ -107,6 +115,7 @@ pub fn run() {
         monitor: Mutex::new(manka_core::monitor::MonitorState::default()),
         tray: Mutex::new(None),
         last_engine_error: Mutex::new(None),
+        settings_recovery: Mutex::new(loaded.recovery),
     };
 
     tauri::Builder::default()
@@ -120,7 +129,7 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
-        .setup(|app| {
+        .setup(move |app| {
             // Only the primary instance reaches setup; a second launch just
             // focuses the running window. Cleaning stale components here keeps
             // a second launch from killing the live engine. With MankaHubd the
@@ -145,7 +154,8 @@ pub fn run() {
             // A fresh install must greet the user with the setup wizard, not
             // hide in the tray: start_minimized applies only after setup.
             let boot_settings = settings_of(&app.state::<CoreState>());
-            let start_hidden = boot_settings.start_minimized && boot_settings.setup_completed;
+            let start_hidden =
+                boot_settings.start_minimized && boot_settings.setup_completed && !recovery_pending;
             if !start_hidden {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.show();
@@ -163,6 +173,9 @@ pub fn run() {
                 // owns the engine. Without the service the engine still needs
                 // administrator rights, so keep the old UAC relaunch there.
                 let service_active = crate::hub_client::is_active().await;
+                // Undo adapter DNS / IPv6 changes left by older builds before
+                // any network probe, watchdog run or engine start.
+                crate::commands::migrate_legacy_dns(&state, service_active).await;
                 // Reset a previous `stop_all` hold on the service-owned Meta DNS. The setting
                 // itself stays in settings.json and is reconciled by the daemon every few seconds.
                 if service_active {
@@ -320,6 +333,7 @@ pub fn run() {
             port_owner,
             stop_port_owner,
             save_settings,
+            settings_recover,
             set_enabled,
             engine_start,
             engine_stop,
@@ -334,7 +348,6 @@ pub fn run() {
             tgws_stop,
             tgws_check,
             tgws_regenerate_secret,
-            tgws_link,
             warp_status,
             warp_connect,
             warp_disconnect,
@@ -342,13 +355,6 @@ pub fn run() {
             warp_open_app,
             warp_split_apply,
             warp_split_disable,
-            dns_status,
-            dns_apply,
-            dns_apply_local,
-            dns_revert,
-            dns_set_ipv6_mode,
-            hosts_load,
-            hosts_save,
             ai_status,
             ai_check,
             ai_set_enabled,

@@ -153,6 +153,9 @@ pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 
 pub fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> io::Result<()> {
     let text = serde_json::to_vec_pretty(value).map_err(io::Error::other)?;
+    if fs::read(path).ok().as_deref() == Some(text.as_slice()) {
+        return Ok(());
+    }
     atomic_write(path, &text)
 }
 
@@ -197,16 +200,34 @@ pub fn trim_log(path: &Path, limit: u64) {
     }
 }
 
+/// Preserve a full log that grew beyond `limit` as `<name>.old` instead of
+/// erasing the evidence. Called periodically, not for every appended line.
+pub fn rotate_log(path: &Path, limit: u64) {
+    if let Ok(meta) = fs::metadata(path) {
+        if meta.len() > limit {
+            let mut old = path.as_os_str().to_os_string();
+            old.push(".old");
+            let old = std::path::PathBuf::from(old);
+            let _ = fs::remove_file(&old);
+            let _ = fs::rename(path, &old);
+        }
+    }
+}
+
 pub fn append_log(path: &Path, line: &str) {
     use std::io::Write;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static WRITES: AtomicU32 = AtomicU32::new(0);
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
+    }
+    if WRITES.fetch_add(1, Ordering::Relaxed).is_multiple_of(64) {
+        rotate_log(path, 4 * 1024 * 1024);
     }
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
         let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
         let _ = writeln!(f, "{ts} {line}");
     }
-    trim_log(path, 4 * 1024 * 1024);
 }
 
 /// Native process enumeration/termination via Toolhelp32. The previous

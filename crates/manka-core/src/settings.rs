@@ -25,14 +25,6 @@ fn default_ai_services() -> Vec<String> {
     crate::ai::default_service_ids()
 }
 
-fn default_dns_local_provider() -> String {
-    "cloudflare".into()
-}
-
-fn default_dns_local_upstream() -> String {
-    "1.1.1.1:53".into()
-}
-
 fn default_targets() -> Vec<String> {
     // All probe groups except Telegram Web. Telegram is restored by the
     // MTProto proxy, not by a DPI desync, so selecting it by default only
@@ -248,35 +240,15 @@ pub struct Settings {
     #[serde(default)]
     pub warp_split_voice_ips: Vec<String>,
 
-    // ---- DNS / DoH (0.10.0)
-    /// system | cloudflare | google | quad9 | custom
-    #[serde(default)]
-    pub dns_provider: String,
-    #[serde(default)]
-    pub dns_custom_v4: String,
-    #[serde(default)]
-    pub dns_custom_v6: String,
-    #[serde(default)]
-    pub dns_custom_doh: String,
-    /// Adapter settings captured before Manka changed DNS; restore on revert.
+    // ---- legacy system DNS restores (feature removed; kept for migration)
+    /// Adapter DNS captured by old versions; restored and then cleared on
+    /// upgrade, uninstall, or service start. New installs never populate it.
     #[serde(default)]
     pub dns_backup: Option<DnsBackup>,
-    /// Local DNS resolver in MankaHubd: DoH upstream, hosts overrides and an
-    /// AAAA filter. Works on Windows 10 too because DoH is done in userspace.
-    #[serde(default)]
-    pub dns_local_enabled: bool,
-    #[serde(default = "default_dns_local_provider")]
-    pub dns_local_provider: String,
-    #[serde(default)]
-    pub dns_local_doh_url: String,
-    #[serde(default = "default_dns_local_upstream")]
-    pub dns_local_upstream: String,
-    #[serde(default)]
-    pub dns_local_block_aaaa: bool,
-    /// default | prefer_ipv4 | disable_ipv6 — what Manka last applied.
+    /// IPv6 policy last applied by old versions (`default` when untouched).
     #[serde(default = "default_ipv6_mode")]
     pub ipv6_mode: String,
-    /// `DisabledComponents` before Manka changed it; restored on default/uninstall.
+    /// `DisabledComponents` value captured before Manka changed it.
     #[serde(default)]
     pub ipv6_backup: Option<u32>,
 
@@ -435,16 +407,7 @@ impl Default for Settings {
             warp_split_managed_ips: Vec::new(),
             warp_split_voice_ips: Vec::new(),
 
-            dns_provider: "system".into(),
-            dns_custom_v4: String::new(),
-            dns_custom_v6: String::new(),
-            dns_custom_doh: String::new(),
             dns_backup: None,
-            dns_local_enabled: false,
-            dns_local_provider: "cloudflare".into(),
-            dns_local_doh_url: String::new(),
-            dns_local_upstream: "1.1.1.1:53".into(),
-            dns_local_block_aaaa: false,
             ipv6_mode: "default".into(),
             ipv6_backup: None,
 
@@ -507,6 +470,26 @@ impl Default for Settings {
     }
 }
 
+/// Pending manual decision after settings could not be parsed or read.
+/// While present, persistence is blocked and the original file is untouched.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, ts_rs::TS)]
+#[ts(export, export_to = "../../../app/src/lib/generated/")]
+pub struct SettingsRecovery {
+    pub backup_path: Option<String>,
+    pub error: String,
+}
+
+pub struct LoadedSettings {
+    pub settings: Settings,
+    pub recovery: Option<SettingsRecovery>,
+}
+
+fn backup_file(paths: &Paths) -> std::path::PathBuf {
+    let mut name = paths.settings_file().into_os_string();
+    name.push(".bak");
+    std::path::PathBuf::from(name)
+}
+
 /// Bump when `Settings::migrate` needs to run for the new build.
 const SETTINGS_SCHEMA: u32 = 1;
 
@@ -561,25 +544,13 @@ impl Settings {
                 return Err("Некорректный tgws_extra".into());
             }
         }
-        if !self.dns_local_doh_url.trim().is_empty()
-            && !crate::dns::valid_doh_url(&self.dns_local_doh_url)
-        {
-            return Err("Некорректный DoH-шаблон локального DNS".into());
-        }
-        let upstream = self.dns_local_upstream.trim();
-        if !upstream.is_empty()
-            && upstream.parse::<std::net::SocketAddr>().is_err()
-            && upstream.parse::<std::net::IpAddr>().is_err()
-        {
-            return Err("Некорректный upstream локального DNS".into());
-        }
         Ok(())
     }
 
-    /// Load settings. A missing file yields defaults; a corrupt file is backed
-    /// up next to the original and reported in the app log instead of being
-    /// silently discarded.
-    pub fn load(paths: &Paths) -> Self {
+    /// Load settings and report a parse/read failure separately. A corrupt
+    /// file is copied for recovery, but stays in place and is never overwritten
+    /// with defaults until the user explicitly chooses what to do.
+    pub fn load(paths: &Paths) -> LoadedSettings {
         Self::load_inner(paths, true)
     }
 
@@ -589,10 +560,10 @@ impl Settings {
     /// `settings.json`, so a schema migration started by two processes cannot
     /// race a normal GUI save.
     pub fn load_read_only(paths: &Paths) -> Self {
-        Self::load_inner(paths, false)
+        Self::load_inner(paths, false).settings
     }
 
-    fn load_inner(paths: &Paths, persist_migration: bool) -> Self {
+    fn load_inner(paths: &Paths, persist_migration: bool) -> LoadedSettings {
         let file = paths.settings_file();
         if file.exists() {
             match std::fs::read_to_string(&file) {
@@ -601,38 +572,87 @@ impl Settings {
                         if settings.migrate() && persist_migration {
                             let _ = settings.save(paths);
                         }
-                        return settings;
+                        return LoadedSettings {
+                            settings,
+                            recovery: None,
+                        };
                     }
                     Err(e) => {
+                        let error = e.to_string();
                         if persist_migration {
-                            let backup = file.with_extension(format!(
-                                "corrupt-{}.json",
-                                chrono::Local::now().format("%Y%m%d-%H%M%S")
-                            ));
-                            let _ = std::fs::copy(&file, &backup);
+                            let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+                            let mut backup = file.with_extension(format!("corrupt-{stamp}.json"));
+                            let mut n = 1u32;
+                            while backup.exists() {
+                                backup = file.with_extension(format!("corrupt-{stamp}-{n}.json"));
+                                n += 1;
+                            }
+                            let copied = std::fs::copy(&file, &backup).is_ok();
+                            // The timestamped copy is evidence only: it is the
+                            // corrupt bytes. Offer an actual restore only when
+                            // the rolling last-good copy parses cleanly.
+                            let last_good = backup_file(paths);
+                            let restorable = std::fs::read_to_string(&last_good)
+                                .ok()
+                                .and_then(|text| serde_json::from_str::<Settings>(&text).ok())
+                                .is_some();
                             crate::util::append_log(
                                 &paths.logs().join("app.log"),
                                 &format!(
-                                    "settings.json повреждён ({e}); копия сохранена в {}",
-                                    backup.display()
+                                    "settings.json не разобран ({error}); исходный файл сохранён, ожидается восстановление{}",
+                                    if copied {
+                                        format!(" (копия {})", backup.display())
+                                    } else {
+                                        String::new()
+                                    }
                                 ),
                             );
+                            return LoadedSettings {
+                                settings: Self::default(),
+                                recovery: Some(SettingsRecovery {
+                                    backup_path: restorable
+                                        .then(|| last_good.to_string_lossy().to_string()),
+                                    error,
+                                }),
+                            };
                         }
                     }
                 },
                 Err(e) => {
-                    crate::util::append_log(
-                        &paths.logs().join("app.log"),
-                        &format!("settings.json не читается: {e}"),
-                    );
+                    let error = e.to_string();
+                    if persist_migration {
+                        crate::util::append_log(
+                            &paths.logs().join("app.log"),
+                            &format!("settings.json не прочитан: {error}"),
+                        );
+                        return LoadedSettings {
+                            settings: Self::default(),
+                            recovery: Some(SettingsRecovery {
+                                backup_path: None,
+                                error,
+                            }),
+                        };
+                    }
                 }
             }
         }
-        Self::default()
+        LoadedSettings {
+            settings: Self::default(),
+            recovery: None,
+        }
     }
 
     pub fn save(&self, paths: &Paths) -> std::io::Result<()> {
-        crate::util::write_json(&paths.settings_file(), self)
+        let file = paths.settings_file();
+        let text = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
+        // Keep the previous known-good file as `settings.json.bak`. Recovery
+        // stays explicit: a corrupted current file is never auto-replaced.
+        if let Ok(previous) = std::fs::read(&file) {
+            if previous != text && serde_json::from_slice::<Settings>(&previous).is_ok() {
+                let _ = crate::util::atomic_write(&backup_file(paths), &previous);
+            }
+        }
+        crate::util::write_json(&file, self)
     }
 
     /// Apply one-time migrations and keep the legacy `autoselect_targets`
@@ -984,6 +1004,43 @@ mod tests {
         s.migrate();
         assert_eq!(s.targets, vec!["youtube", "tiktok"]);
         assert_eq!(s.autoselect_targets, s.targets);
+    }
+
+    #[test]
+    fn corrupt_settings_are_preserved_for_explicit_recovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        paths.ensure().unwrap();
+        // First save writes the file. Second save with different content
+        // leaves the previous valid version in settings.json.bak.
+        Settings::default().save(&paths).unwrap();
+        let newer = Settings {
+            enabled: true,
+            ..Settings::default()
+        };
+        newer.save(&paths).unwrap();
+
+        let original = b"{\"enabled\":true,\"broken\":";
+        std::fs::write(paths.settings_file(), original).unwrap();
+        let loaded = Settings::load(&paths);
+        let recovery = loaded.recovery.expect("parse error must be reported");
+        assert!(!loaded.settings.enabled);
+        assert_eq!(std::fs::read(paths.settings_file()).unwrap(), original);
+        let backup = recovery
+            .backup_path
+            .expect("last-good backup should be offered");
+        let restored: Settings = serde_json::from_slice(&std::fs::read(&backup).unwrap()).unwrap();
+        assert!(!restored.enabled, "backup is the previous valid version");
+        assert!(!Settings::load_read_only(&paths).enabled);
+
+        // A corrupt file without any last-good copy must not advertise a
+        // restore path pointing at its own corrupt bytes.
+        let dir2 = tempfile::tempdir().unwrap();
+        let paths2 = Paths::new(dir2.path());
+        paths2.ensure().unwrap();
+        std::fs::write(paths2.settings_file(), original).unwrap();
+        let loaded2 = Settings::load(&paths2);
+        assert!(loaded2.recovery.unwrap().backup_path.is_none());
     }
 
     #[test]

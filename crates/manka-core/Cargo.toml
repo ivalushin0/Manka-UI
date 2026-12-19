@@ -1,6 +1,6 @@
 ﻿[package]
 name = "manka-core"
-version = "0.15.0"
+version = "0.16.0"
 edition = "2021"
 description = "Manka core: models, component providers, strategy catalogue, runner, probes"
 
@@ -20,7 +20,7 @@ reqwest = { version = "0.13", features = ["json", "stream", "charset", "http2", 
 # A real Discord gateway check is a TLS WebSocket handshake (101), not an HTTP
 # GET of the gateway root. native-tls keeps the Schannel fingerprint.
 native-tls = "0.2"
-base64 = "0.22"
+base64 = "0.23"
 futures-util = "0.3"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 # Signed component manifests: Ed25519 keys live in the binary, private keys

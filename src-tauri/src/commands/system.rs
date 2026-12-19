@@ -406,6 +406,62 @@ pub async fn emergency_stop(
     })
 }
 
+/// One-time upgrade migration for installations that had system adapter DNS
+/// or IPv6 policy applied by Manka ≤0.15. The LocalSystem service performs
+/// the privileged restore; the GUI only clears the persisted backup after a
+/// successful restore. Failures stay logged and are retried on the next launch.
+pub(crate) async fn migrate_legacy_dns(state: &CoreState, service_active: bool) {
+    let settings = settings_of(state);
+    if !manka_core::dns::legacy_active(&settings) {
+        return;
+    }
+    let result = if service_active {
+        match crate::hub_client::restore_legacy_dns().await {
+            Some(result) => result,
+            None if manka_core::util::is_elevated() => {
+                manka_core::dns::restore_legacy(&settings).await
+            }
+            None => {
+                app_log(
+                    state,
+                    "legacy DNS restore deferred: service and elevation unavailable",
+                );
+                return;
+            }
+        }
+    } else if manka_core::util::is_elevated() {
+        manka_core::dns::restore_legacy(&settings).await
+    } else {
+        app_log(
+            state,
+            "legacy DNS restore deferred: administrator rights required",
+        );
+        return;
+    };
+    match result {
+        Ok(()) => {
+            let mut next = settings_of(state);
+            next.dns_backup = None;
+            next.ipv6_mode = "default".into();
+            next.ipv6_backup = None;
+            match persist_settings(state, &next) {
+                Ok(()) => app_log(
+                    state,
+                    "legacy adapter DNS / IPv6 state restored; backup cleared",
+                ),
+                Err(e) => app_log(
+                    state,
+                    &format!("legacy DNS restored but clearing backup failed: {e}"),
+                ),
+            }
+        }
+        Err(e) => app_log(
+            state,
+            &format!("legacy DNS restore failed (will retry): {e}"),
+        ),
+    }
+}
+
 /// Remove Manka without a trace and launch the system uninstaller:
 /// processes → autostart (task + Run key) → system PAC → WinDivert driver →
 /// the whole data directory (components, lists, settings, logs) → NSIS
@@ -430,26 +486,27 @@ pub async fn full_uninstall(
 
     // 3. system proxy (WhatsApp PAC) and service-owned Meta DNS rule — only if ours
     crate::whatsapp_media::revert_system_pac(&state);
-    if let Err(e) = crate::meta_nrpt::clear_owned(&state.paths).await {
+    if let Err(e) = crate::nrpt::clear_owned(&state.paths, crate::nrpt::META_OWNER).await {
         app_log(
             &state,
             &format!("Meta DNS NRPT cleanup on uninstall failed: {e}"),
         );
     }
 
-    // 3b. DNS / DoH: restore the previous resolver and the IPv6 preference
-    // before deleting settings, otherwise the system stays on Manka's DNS.
+    // 3b. restore the previous resolver and IPv6 preference before deleting
+    // settings. System DNS management was removed in 0.16; this only undoes
+    // state written by older builds.
     let dns_settings = settings_of(&state);
-    if let Some(backup) = dns_settings.dns_backup.clone() {
-        match manka_core::dns::restore_dns(&backup).await {
-            Ok(()) => app_log(&state, &format!("dns restored on {}", backup.adapter)),
-            Err(e) => app_log(&state, &format!("dns restore on uninstall failed: {e}")),
-        }
-    }
-    if dns_settings.ipv6_mode != "default" {
-        if let Err(e) = manka_core::dns::write_ipv6_mode("default", dns_settings.ipv6_backup).await
-        {
-            app_log(&state, &format!("IPv6 mode restore failed: {e}"));
+    if manka_core::dns::legacy_active(&dns_settings) {
+        match manka_core::dns::restore_legacy(&dns_settings).await {
+            Ok(()) => app_log(
+                &state,
+                "legacy adapter DNS / IPv6 state restored on uninstall",
+            ),
+            Err(e) => app_log(
+                &state,
+                &format!("legacy DNS restore on uninstall failed: {e}"),
+            ),
         }
     }
 

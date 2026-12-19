@@ -37,10 +37,11 @@ Manka is the desktop sibling of [Manka for Android](https://github.com/ivalushin
 The app implements no network trickery itself: it orchestrates the official engines
 (`winws2.exe`, `winws.exe`, `ciadpi.exe`) and the `tg-ws-proxy-rs` proxy.
 
-0.7.0 brings the unified **Pick & fix** screen: one auto-selection run chooses a
-global strategy and automatically moves services such as Discord and X/LinkedIn
-into dedicated profiles. Components and logs now live in Settings.
-0.7.1 adds a full domain-list health check in **Settings → Bypass**.
+0.16.0 focuses on reliability and everyday use: safer settings recovery, a shared
+loopback resolver for AI Smart DNS and Meta Horizon DNS, a leaner service and a
+practical tray with quick strategy switching and a real site check. Auto-selection
+still builds a common strategy plus dedicated service profiles, and the
+**Pick & fix → Apps** tab can target installed apps with known network profiles.
 
 ## Features
 
@@ -55,40 +56,41 @@ into dedicated profiles. Components and logs now live in Settings.
 | 🧱 **Bypass scopes** | "List only" keeps banks, games and government sites direct; "all traffic" helps with rare sites. |
 | 📚 **Domain lists** | Built-in list + scheduled updates of external lists with mirrors. `manka-exclude.txt` keeps banks, AI services and remote-access tools untouched. |
 | ✈️ **Telegram proxy** | Local MTProto proxy on `127.0.0.1:1443`, `tg://` link, Cloudflare route check. Independent of the bypass. |
-| 🗂 **Tray and autostart** | Close to tray, grey icon when the bypass is down, Task Scheduler autostart without a UAC prompt. |
+| 🛡 **MankaHubd service** | Keeps the engine, Telegram proxy and local DNS resolvers alive without an open window; the GUI controls them without UAC. |
+| 🧠 **AI Smart DNS & Meta Horizon DNS** | Verified providers for ChatGPT, Gemini, Claude and others, plus clean DoH for Meta Horizon Link. One shared loopback `dnsproxy`; each feature owns its own NRPT rule, snapshot and switch. Adapter DNS, hosts and IPv6 are not changed. |
+| 🖥 **Apps and profiles** | Local scan of installed programs, known network profiles (Discord, Steam, Chrome, Meta Horizon Link, Telegram) and targeted selection for an app. App-triggered bypass automation now lives in the same tab. |
+| 🎛 **Compact tray** | Power, quick strategy selection, a real site availability check, Telegram and WARP switches, monitor/settings shortcuts and Quit — no copy of the main window. |
 | 🌍 **Three UI languages** | Русский, English, українська. |
 
-## What's new in 0.7.1
+## What's new in 0.16.0
 
-- **Full domain-list check.** Settings → Bypass → Domain lists shows how many
-  domains are bypassed and how many stay direct. Quick checks 500 domains; full
-  walks the whole `effective-hostlist` (about 81,000 entries) with progress and
-  a Stop button.
-- **Clear errors.** Domains without DNS are separated from network/TLS failures
-  and hidden by default — they are usually dead sites. Real failures can be
-  added to Services and get a targeted strategy with one click.
-- **Nothing is rebuilt.** Existing strategies, profiles and lists stay as they
-  are; the check only reads the list and reports.
+- **Settings can no longer be lost silently.** A corrupt `settings.json` stays
+  in place, is copied for inspection, and the UI shows a recovery banner until
+  the user explicitly restores or resets. Every changed save keeps the previous
+  valid file as `settings.json.bak`. Startup only rewrites files when content
+  actually changed.
+- **Simpler, safer DNS.** The old system DNS/DoH, hosts editor and IPv6 stack are
+  gone. Existing `dns_backup` / IPv6 changes are restored on upgrade, service
+  start and uninstall. AI Smart DNS and Meta Horizon DNS now share one verified
+  `dnsproxy` on `127.61.0.1:53`, while NRPT rules, snapshots and toggles remain
+  independent so disabling one never breaks the other.
+- **Less duplication and wasted work.** NRPT planning has one implementation,
+  `ai.rs` is split by task, the named-pipe service caps request size, logs rotate
+  to `.old` instead of being erased, and unchanged lists/settings are not
+  rewritten. Dead commands were removed and dependency versions aligned.
+- **A practical tray.** The Telegram switch no longer gets a second knob from
+  the global `.switch` style. The tray now offers the active engine's strategy
+  selector and a real Check button that runs the watchdog and shows its result.
 
-## What's new in 0.7.0
+## What's new in 0.15.0
 
-- **One auto-selection run, no manual per-service loops.** It probes every
-  built-in service and decides what stays on the common strategy and what gets a
-  dedicated profile. Discord is verified with a real WebSocket handshake to
-  `gateway.discord.gg` (expects `101`), not an HTTP response.
-- **Services tab.** The left list is on the common strategy; the right list holds
-  dedicated profiles with their strategy and percentage. Every link shows
-  `1/1`, HTTP status and latency; opening “Links” runs the check.
-- **One-click “Apply the split”.** Builds one `winws2` template: the common
-  strategy plus narrow TLS profiles for Discord, general sites and custom sites.
-  The rest of the traffic is untouched.
-- **Components and logs moved to Settings.** The sidebar is now Home,
-  Pick & fix, Telegram, WARP, Monitor, Diagnostics, Settings.
-- **No list intersections.** Instagram and Facebook were removed from General,
-  `fbcdn.net` is owned by Facebook, `discordapp.io` was added. Tests enforce that
-  hostlist and exclude never overlap and target groups never share a URL.
-- **Media checks preserved.** YouTube uses real video edges, Instagram uses WebP
-  files, and the PAC still leaves media CDNs direct.
+- **Apps tab.** Manka scans installed programs and honestly reports known network
+  profiles and unknown apps without a fake status. Known apps can run targeted
+  auto-selection and save their own profile.
+- **Per-app automation.** Bypass-while-running rules moved next to the apps and
+  keep working as before.
+- **Faster and stable.** Scheduled checks refresh only the needed DNS profiles;
+  saved strategies, custom services, AI and Meta DNS survive upgrades.
 
 ## Screenshots
 
@@ -201,11 +203,14 @@ $env:CARGO_TARGET_DIR="$env:LOCALAPPDATA\manka-target"   # if the repo lives in 
   `rr*.googlevideo.com` CDN can be blocked by IP even when the page opens.
 - **X/Twitter** stayed black without WARP on the test ISP; it opens through WARP.
   Instagram works through the normal bypass.
-- The SYSTEM service `MankaHubd` owns the engines, Telegram proxy and local DNS; the GUI
-  starts without UAC when the service is installed. Custom strategies, store kits and
-  system DNS changes still require administrator rights.
-- Per-app routing/TUN and Xray are not managed; use WARP split tunnel for destination-based
-  routing and ByeDPI SOCKS5 for local apps.
+- The `MankaHubd` SYSTEM service owns the engines, Telegram proxy and local DNS
+  resolvers; the GUI starts without UAC when the service is installed. Custom
+  strategies, store kits and system-changing actions still need administrator rights.
+- Manka does not change adapter DNS, the hosts file or IPv6 policy: AI and Meta DNS
+  use loopback listeners and Manka-owned NRPT rules. Legacy `dns_backup` / IPv6
+  changes are restored on upgrade, service start and uninstall.
+- Per-process packet filtering/TUN and Xray are not managed; use WARP split tunnel for
+  destination-based routing and ByeDPI SOCKS5 for local apps.
 - Code is Windows-first; cross-platform builds are untested.
 
 </details>

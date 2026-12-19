@@ -81,8 +81,3 @@ pub async fn tgws_regenerate_secret(state: State<'_, CoreState>) -> Result<Setti
     }
     Ok(settings)
 }
-
-#[tauri::command]
-pub fn tgws_link(state: State<'_, CoreState>) -> Result<String, String> {
-    Ok(args::tgws_link(&settings_of(&state)))
-}

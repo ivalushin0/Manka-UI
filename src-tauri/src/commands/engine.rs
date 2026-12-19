@@ -73,6 +73,9 @@ pub struct AppDto {
     /// The LocalSystem service is running and answers the pipe. Lets the UI
     /// keep bypass controls enabled in an unprivileged GUI.
     pub service_active: bool,
+    /// Corrupt settings awaiting restore/reset. Normal saves are blocked until
+    /// the user decides, so defaults can never overwrite the original.
+    pub settings_recovery: Option<manka_core::settings::SettingsRecovery>,
 }
 
 fn detect_orphans(
@@ -147,6 +150,7 @@ pub async fn get_state(state: State<'_, CoreState>) -> Result<AppDto, String> {
         telegram_installed: manka_core::detect::telegram_installed(),
         warp_installed: manka_core::detect::warp_cli().is_some(),
         service_active: crate::hub_client::is_active().await,
+        settings_recovery: state.settings_recovery.lock().ok().and_then(|s| s.clone()),
     })
 }
 
@@ -253,6 +257,79 @@ pub async fn save_settings(
     }
     refresh_tray(&app).await;
     Ok(settings)
+}
+
+/// Resolve a pending corrupt-settings state explicitly: either restore the
+/// user's backed-up file after parse validation, or write clean defaults.
+#[tauri::command]
+pub async fn settings_recover(
+    app: tauri::AppHandle,
+    state: State<'_, CoreState>,
+    restore_backup: bool,
+) -> Result<Settings, String> {
+    let recovery = state
+        .settings_recovery
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+        .ok_or("Нет сохранённой копии настроек для восстановления")?;
+    let mut restored = if restore_backup {
+        let path = recovery
+            .backup_path
+            .as_deref()
+            .ok_or("Копия settings.json недоступна")?;
+        let text = std::fs::read_to_string(path).map_err(|e| format!("Копия настроек: {e}"))?;
+        let mut parsed: Settings =
+            serde_json::from_str(&text).map_err(|e| format!("Копия настроек не разобрана: {e}"))?;
+        parsed.migrate();
+        parsed
+    } else {
+        Settings::default()
+    };
+    if restored.tgws_secret.trim().is_empty() {
+        restored.tgws_secret = Settings::default().tgws_secret;
+    }
+    restored.save(&state.paths).map_err(|e| e.to_string())?;
+    if let Ok(mut slot) = state.settings.lock() {
+        *slot = restored.clone();
+    }
+    if let Ok(mut slot) = state.settings_recovery.lock() {
+        *slot = None;
+    }
+    // Apply restored preferences to the running system instead of waiting for
+    // the next manual toggle: PAC services and bypass power state.
+    crate::whatsapp_media::set_enabled(restored.meta_pac_enabled);
+    crate::whatsapp_media::set_services(restored.meta_pac_whatsapp, restored.meta_pac_instagram);
+    let engine_result = if restored.enabled {
+        bring_engine_up(&state).await
+    } else {
+        bring_engine_down(&state).await
+    };
+    if let Err(e) = engine_result {
+        app_log(
+            &state,
+            &format!("settings recovered but applying bypass power failed: {e}"),
+        );
+    }
+    if restored.tgws_enabled {
+        if let Err(e) = start_proxy_impl(&state).await {
+            app_log(
+                &state,
+                &format!("settings recovered but applying Telegram proxy failed: {e}"),
+            );
+        }
+    }
+    app_log(
+        &state,
+        if restore_backup {
+            "settings.json restored from backup after confirmation"
+        } else {
+            "settings.json reset to defaults after confirmation"
+        },
+    );
+    refresh_tray(&app).await;
+    let _ = app.emit("status-changed", ());
+    Ok(restored)
 }
 
 #[tauri::command]

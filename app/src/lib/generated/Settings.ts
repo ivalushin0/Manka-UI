@@ -91,24 +91,16 @@ warp_split_managed_hosts: Array<string>, warp_split_managed_ips: Array<string>,
  */
 warp_split_voice_ips: Array<string>, 
 /**
- * system | cloudflare | google | quad9 | custom
- */
-dns_provider: string, dns_custom_v4: string, dns_custom_v6: string, dns_custom_doh: string, 
-/**
- * Adapter settings captured before Manka changed DNS; restore on revert.
+ * Adapter DNS captured by old versions; restored and then cleared on
+ * upgrade, uninstall, or service start. New installs never populate it.
  */
 dns_backup: DnsBackup | null, 
 /**
- * Local DNS resolver in MankaHubd: DoH upstream, hosts overrides and an
- * AAAA filter. Works on Windows 10 too because DoH is done in userspace.
- */
-dns_local_enabled: boolean, dns_local_provider: string, dns_local_doh_url: string, dns_local_upstream: string, dns_local_block_aaaa: boolean, 
-/**
- * default | prefer_ipv4 | disable_ipv6 — what Manka last applied.
+ * IPv6 policy last applied by old versions (`default` when untouched).
  */
 ipv6_mode: string, 
 /**
- * `DisabledComponents` before Manka changed it; restored on default/uninstall.
+ * `DisabledComponents` value captured before Manka changed it.
  */
 ipv6_backup: number | null, ai_enabled: boolean, ai_services: Array<string>, ai_overrides: { [key in string]?: string }, ai_auto_check: boolean, 
 /**

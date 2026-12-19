@@ -7,7 +7,6 @@ import type {
   AutoScope,
   AutoState,
   CandidateResult,
-  DnsStatus,
   DoctorReport,
   HostFailure,
   HostlistCheckProgress,
@@ -36,7 +35,6 @@ export type Screen =
   | "components"
   | "telegram"
   | "warp"
-  | "dns"
   | "ai"
   | "monitor"
   | "doctor"
@@ -115,8 +113,6 @@ class Store {
   tgwsChecking = $state(false);
   warp = $state<WarpStatus | null>(null);
   warpBusy = $state(false);
-  dns = $state<DnsStatus | null>(null);
-  dnsBusy = $state(false);
   ai = $state<AiStatusDto | null>(null);
   aiBusy = $state(false);
   aiChecking = $state(false);
@@ -411,14 +407,6 @@ class Store {
     }
   }
 
-  async refreshDns() {
-    try {
-      this.dns = await api.dnsStatus();
-    } catch (e) {
-      this.fail(e);
-    }
-  }
-
   async refreshAi() {
     try {
       this.ai = await api.aiStatus();
@@ -553,66 +541,6 @@ class Store {
     }
   }
 
-  async applyDns(provider: string, customV4: string, customV6: string, customDoh: string) {
-    if (this.dnsBusy) return;
-    this.dnsBusy = true;
-    try {
-      this.dns = await api.dnsApply(provider, customV4, customV6, customDoh);
-      this.notify(t("dns.applied"));
-      await this.refresh();
-    } catch (e) {
-      this.fail(e);
-      await this.refreshDns();
-    } finally {
-      this.dnsBusy = false;
-    }
-  }
-
-  async revertDns() {
-    if (this.dnsBusy) return;
-    this.dnsBusy = true;
-    try {
-      this.dns = await api.dnsRevert();
-      this.notify(t("dns.reverted"));
-      await this.refresh();
-    } catch (e) {
-      this.fail(e);
-      await this.refreshDns();
-    } finally {
-      this.dnsBusy = false;
-    }
-  }
-
-  async setIpv6Mode(mode: string) {
-    if (this.dnsBusy) return;
-    this.dnsBusy = true;
-    try {
-      this.dns = await api.dnsSetIpv6Mode(mode);
-      this.notify(t("dns.ipv6ModeSaved"));
-      await this.refresh();
-    } catch (e) {
-      this.fail(e);
-      await this.refreshDns();
-    } finally {
-      this.dnsBusy = false;
-    }
-  }
-
-  async applyLocalDns(localProvider: string, localDoh: string, localUpstream: string, blockAaaa: boolean) {
-    if (this.dnsBusy) return;
-    this.dnsBusy = true;
-    try {
-      this.dns = await api.dnsApplyLocal(localProvider, localDoh, localUpstream, blockAaaa);
-      this.notify(t("dns.applied"));
-      await this.refresh();
-    } catch (e) {
-      this.fail(e);
-      await this.refreshDns();
-    } finally {
-      this.dnsBusy = false;
-    }
-  }
-
   async saveSettings(patch: Partial<Settings>) {
     const s = this.settings;
     if (!s) return;
@@ -632,6 +560,21 @@ class Store {
       if (this.data) setLanguage(this.data.settings.language || "ru");
       this.fail(e);
     }
+  }
+
+  async recoverSettings(restoreBackup: boolean) {
+    await this.guard(async () => {
+      const saved = await api.settingsRecover(restoreBackup);
+      if (this.data) {
+        this.data.settings = saved;
+        this.data.settings_recovery = null;
+      }
+      setLanguage(saved.language || "ru");
+      await this.refresh();
+      this.notify(
+        t(restoreBackup ? "settingsRecovery.restored" : "settingsRecovery.resetDone"),
+      );
+    });
   }
 
   async applyStrategy(id: string) {
@@ -969,7 +912,11 @@ class Store {
       this.installedApps = await api.scanInstalledApps();
       this.appsScanned = true;
       const s = this.settings;
-      const queue = this.installedApps.filter((a) => a.targets.length > 0);
+      const queue = this.installedApps.filter(
+        (a) =>
+          a.targets.length > 0 &&
+          (a.kind === "dpi" || (a.kind === "meta" && s?.meta_horizon_dns)),
+      );
       let cursor = 0;
       const worker = async () => {
         while (cursor < queue.length) {

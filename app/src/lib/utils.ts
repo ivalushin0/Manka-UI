@@ -1,5 +1,6 @@
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { locale, t } from "./i18n.svelte";
+import type { Strategy } from "./types";
 
 export async function copyText(text: string): Promise<boolean> {
   try {
@@ -55,6 +56,29 @@ export function engineTitle(engine: string): string {
   if (engine === "zapret") return "Zapret 1";
   if (engine === "byedpi") return "ByeDPI";
   return engine;
+}
+
+/** Component ids use one bundled "zapret" entry for both Zapret engines. */
+export function engineComponentId(engine?: string | null): string {
+  return engine === "byedpi" ? "byedpi" : "zapret";
+}
+
+export function desyncModes(template: string): string[] {
+  return [
+    ...new Set(
+      [...template.matchAll(/--(?:lua|dpi)-desync=([a-z_]+)/g)].map((m) => m[1]),
+    ),
+  ];
+}
+
+/** Readable label for the active auto-selected strategy; user names stay as-is. */
+export function strategyLabel(active: Strategy | null, maxModes = 3): string {
+  if (!active) return "";
+  const modes = desyncModes(active.template);
+  if (active.source === "auto" && modes.length) {
+    return `${engineTitle(active.engine)} · ${modes.slice(0, maxModes).join(" + ")}`;
+  }
+  return active.name;
 }
 
 export function sourceTitle(source: string): string {

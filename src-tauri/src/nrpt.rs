@@ -1,24 +1,41 @@
-//! Ownership and reconciliation of the NRPT rule used by Meta DNS.
+//! Manka-owned Windows NRPT rules for both loopback DNS resolvers.
 //!
-//! All cmdlets run through one fixed PowerShell script using hidden PowerShell;
-//! rule IDs and JSON travel through environment variables/files and are never
-//! interpolated into command text. Only the dedicated Manka Meta DNS rule is
-//! ever removed or changed. AI Smart DNS (`Manka AI Smart DNS`) and corporate
-//! or user NRPT policies are foreign and are treated as read-only conflicts.
+//! AI Smart DNS and Meta Horizon DNS have separate labels, snapshots and
+//! loopback servers, but identical ownership/reconciliation mechanics. One
+//! implementation keeps validation and rollback identical for both.
+//! All cmdlets run through one fixed hidden PowerShell script; rule ids and
+//! JSON travel through environment variables/files, never command text.
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use manka_core::ai::{self, NrptCreate, NrptOwnedState, NrptRule};
+use manka_core::ai::{self, NrptCreate, NrptOwnedState, NrptRule, AI_DNS_BIND};
 use manka_core::paths::Paths;
 use serde_json::{json, Value};
 
-use crate::meta_dns::META_DNS_BIND;
+#[derive(Clone, Copy)]
+pub struct NrptOwner {
+    pub dir: &'static str,
+    pub display_name: &'static str,
+    /// Semicolon on Meta's prefix keeps diagnostic lookalikes foreign.
+    pub comment_prefix: &'static str,
+    pub server: &'static str,
+}
 
-pub const META_NRPT_DISPLAY_NAME: &str = "Manka Meta DNS";
-/// Semicolon is deliberate: a diagnostic rule named "Manka Meta DNS ..."
-/// without this ownership marker must remain foreign and untouched.
-pub const META_NRPT_COMMENT_PREFIX: &str = "Manka Meta DNS;";
+pub const AI_OWNER: NrptOwner = NrptOwner {
+    dir: "ai",
+    display_name: ai::NRPT_DISPLAY_NAME,
+    comment_prefix: ai::NRPT_COMMENT_PREFIX,
+    server: AI_DNS_BIND,
+};
+
+pub const META_OWNER: NrptOwner = NrptOwner {
+    dir: "meta",
+    display_name: "Manka Meta DNS",
+    comment_prefix: "Manka Meta DNS;",
+    // Both features resolve through the single shared dnsproxy; ownership is
+    // still separated by display name, comment, snapshot and namespace set.
+    server: AI_DNS_BIND,
+};
 
 const NRPT_SCRIPT: &str = r#"
 $ErrorActionPreference = 'Stop'
@@ -36,10 +53,10 @@ function Read-Rules {
   })
   [pscustomobject]@{ rules = $items } | ConvertTo-Json -Depth 6 -Compress
 }
-switch ($env:MANKA_META_NRPT_ACTION) {
+switch ($env:MANKA_NRPT_ACTION) {
   'list' { Read-Rules }
   'add' {
-    $in = Get-Content -LiteralPath $env:MANKA_META_NRPT_INPUT -Raw -Encoding UTF8 | ConvertFrom-Json
+    $in = Get-Content -LiteralPath $env:MANKA_NRPT_INPUT -Raw -Encoding UTF8 | ConvertFrom-Json
     $r = Add-DnsClientNrptRule -Namespace @($in.namespaces) -NameServers @($in.nameServers) -DisplayName ([string]$in.displayName) -Comment ([string]$in.comment) -PassThru -ErrorAction Stop
     [pscustomobject]@{
       name = [string]$r.Name
@@ -50,7 +67,7 @@ switch ($env:MANKA_META_NRPT_ACTION) {
     } | ConvertTo-Json -Depth 6 -Compress
   }
   'remove' {
-    $name = [string]$env:MANKA_META_NRPT_NAME
+    $name = [string]$env:MANKA_NRPT_NAME
     if ($name -notmatch '^\{?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}?$') { throw 'invalid NRPT rule id' }
     Remove-DnsClientNrptRule -Name $name -Force -ErrorAction Stop
     '{"ok":true}'
@@ -59,24 +76,29 @@ switch ($env:MANKA_META_NRPT_ACTION) {
 }
 "#;
 
-fn owned_file(paths: &Paths) -> PathBuf {
-    paths.user_dir().join("meta").join("nrpt-owned.json")
+fn owned_file(paths: &Paths, owner: NrptOwner) -> PathBuf {
+    paths.user_dir().join(owner.dir).join("nrpt-owned.json")
 }
 
-fn read_owned(paths: &Paths) -> NrptOwnedState {
-    std::fs::read_to_string(owned_file(paths))
+fn read_owned(paths: &Paths, owner: NrptOwner) -> NrptOwnedState {
+    std::fs::read_to_string(owned_file(paths, owner))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
 
-fn write_owned(paths: &Paths, state: &NrptOwnedState) -> Result<(), String> {
-    let file = owned_file(paths);
+fn write_owned(paths: &Paths, owner: NrptOwner, state: &NrptOwnedState) -> Result<(), String> {
+    let file = owned_file(paths, owner);
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("NRPT state dir: {e}"))?;
     }
     let bytes = serde_json::to_vec_pretty(state).map_err(|e| format!("NRPT state json: {e}"))?;
     manka_core::util::atomic_write(&file, &bytes).map_err(|e| format!("NRPT state: {e}"))
+}
+
+fn rule_is_owned(rule: &NrptRule, owner: NrptOwner) -> bool {
+    rule.display_name.trim() == owner.display_name
+        || rule.comment.trim().starts_with(owner.comment_prefix)
 }
 
 async fn run_ps(action: &str, extra_env: &[(&str, String)]) -> Result<String, String> {
@@ -90,7 +112,7 @@ async fn run_ps(action: &str, extra_env: &[(&str, String)]) -> Result<String, St
         "-Command",
         NRPT_SCRIPT,
     ])
-    .env("MANKA_META_NRPT_ACTION", action);
+    .env("MANKA_NRPT_ACTION", action);
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
@@ -140,12 +162,12 @@ pub async fn list_rules() -> Result<Vec<NrptRule>, String> {
     Ok(rules)
 }
 
-async fn add_rule(create: &NrptCreate) -> Result<NrptRule, String> {
-    if create.namespaces.is_empty() || !create.name_servers.iter().all(|s| s == META_DNS_BIND) {
+async fn add_rule(create: &NrptCreate, owner: NrptOwner) -> Result<NrptRule, String> {
+    if create.namespaces.is_empty() || !create.name_servers.iter().all(|s| s == owner.server) {
         return Err("invalid NRPT rule parameters".into());
     }
     let file = std::env::temp_dir().join(format!(
-        "manka-meta-nrpt-{}-{}.json",
+        "manka-nrpt-{}-{}.json",
         std::process::id(),
         manka_core::util::now_ms()
     ));
@@ -159,7 +181,7 @@ async fn add_rule(create: &NrptCreate) -> Result<NrptRule, String> {
     std::fs::write(&file, body).map_err(|e| format!("NRPT input: {e}"))?;
     let result = run_ps(
         "add",
-        &[("MANKA_META_NRPT_INPUT", file.to_string_lossy().to_string())],
+        &[("MANKA_NRPT_INPUT", file.to_string_lossy().to_string())],
     )
     .await;
     let _ = std::fs::remove_file(&file);
@@ -173,148 +195,8 @@ async fn remove_rule(name: &str) -> Result<(), String> {
     if !ai::valid_nrpt_rule_name(name) {
         return Err("invalid NRPT rule id".into());
     }
-    run_ps("remove", &[("MANKA_META_NRPT_NAME", name.to_string())]).await?;
+    run_ps("remove", &[("MANKA_NRPT_NAME", name.to_string())]).await?;
     Ok(())
-}
-
-fn rule_is_owned(rule: &NrptRule) -> bool {
-    rule.display_name.trim() == META_NRPT_DISPLAY_NAME
-        || rule.comment.trim().starts_with(META_NRPT_COMMENT_PREFIX)
-}
-
-fn normalize_namespace(ns: &str) -> String {
-    ns.trim()
-        .trim_start_matches('.')
-        .trim_end_matches('.')
-        .to_ascii_lowercase()
-}
-
-fn valid_root(root: &str) -> Option<String> {
-    let root = normalize_namespace(root);
-    if root.is_empty()
-        || root.len() > 200
-        || !root
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')
-        || root.starts_with('.')
-        || root.ends_with('.')
-        || root.contains("..")
-    {
-        None
-    } else {
-        Some(root)
-    }
-}
-
-fn namespace_overlaps(ns: &str, root: &str) -> bool {
-    let base = normalize_namespace(ns);
-    !base.is_empty()
-        && (root == base
-            || root.ends_with(&format!(".{base}"))
-            || base.ends_with(&format!(".{root}")))
-}
-
-fn rule_matches_create(rule: &NrptRule, create: &NrptCreate) -> bool {
-    let ns: BTreeSet<String> = rule
-        .namespaces
-        .iter()
-        .map(|n| n.trim().to_ascii_lowercase())
-        .collect();
-    let want: BTreeSet<String> = create.namespaces.iter().cloned().collect();
-    let servers: BTreeSet<String> = rule
-        .name_servers
-        .iter()
-        .map(|s| s.trim().to_string())
-        .collect();
-    ns == want
-        && servers == create.name_servers.iter().cloned().collect::<BTreeSet<_>>()
-        && rule.display_name.trim() == create.display_name
-        && rule.comment.trim() == create.comment
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct MetaPlan {
-    remove_rule_names: Vec<String>,
-    create: Option<NrptCreate>,
-    conflicts: Vec<String>,
-    skipped_roots: Vec<String>,
-    unchanged: bool,
-}
-
-/// Plan one Manka-owned rule for all non-conflicting roots. A foreign rule on
-/// any parent or child namespace excludes only that root; other Meta namespaces
-/// can still be repaired. When no root is usable the old own rule is removed.
-fn plan_meta_nrpt(
-    existing: &[NrptRule],
-    pinned_owned_names: &[String],
-    roots: &[&str],
-) -> MetaPlan {
-    let pinned: BTreeSet<String> = pinned_owned_names
-        .iter()
-        .map(|s| s.trim().to_ascii_lowercase())
-        .collect();
-    let mut own = Vec::new();
-    let mut foreign = Vec::new();
-    for rule in existing {
-        let name_key = rule.name.trim().to_ascii_lowercase();
-        if pinned.contains(&name_key) || rule_is_owned(rule) {
-            own.push(rule);
-        } else {
-            foreign.push(rule);
-        }
-    }
-    let mut plan = MetaPlan::default();
-    let mut namespaces = BTreeSet::new();
-    for raw_root in roots {
-        let Some(root) = valid_root(raw_root) else {
-            continue;
-        };
-        if let Some(bad) = foreign.iter().find(|rule| {
-            rule.namespaces
-                .iter()
-                .any(|ns| namespace_overlaps(ns, &root))
-        }) {
-            let owner = if bad.display_name.trim().is_empty() {
-                bad.name.clone()
-            } else {
-                bad.display_name.trim().to_string()
-            };
-            plan.skipped_roots.push(root.clone());
-            plan.conflicts.push(format!("{root}: {owner}"));
-            continue;
-        }
-        namespaces.insert(root.clone());
-        namespaces.insert(format!(".{root}"));
-    }
-    let create = if namespaces.is_empty() {
-        None
-    } else {
-        Some(NrptCreate {
-            display_name: META_NRPT_DISPLAY_NAME.to_string(),
-            comment: format!("{META_NRPT_COMMENT_PREFIX} managed by Manka"),
-            namespaces: namespaces.into_iter().collect(),
-            name_servers: vec![META_DNS_BIND.to_string()],
-        })
-    };
-    let matching_own = create
-        .as_ref()
-        .and_then(|wanted| own.iter().find(|rule| rule_matches_create(rule, wanted)));
-    if let Some(keep) = matching_own {
-        for rule in &own {
-            if rule.name != keep.name {
-                plan.remove_rule_names.push(rule.name.clone());
-            }
-        }
-        plan.create = None;
-        plan.unchanged = plan.remove_rule_names.is_empty();
-        return plan;
-    }
-    for rule in &own {
-        plan.remove_rule_names.push(rule.name.clone());
-    }
-    plan.create = create;
-    plan.unchanged = plan.remove_rule_names.is_empty() && plan.create.is_none();
-    plan
 }
 
 fn restore_create(rule: &NrptRule) -> NrptCreate {
@@ -328,6 +210,7 @@ fn restore_create(rule: &NrptRule) -> NrptCreate {
 
 async fn restore_removed(
     paths: &Paths,
+    owner: NrptOwner,
     old_owned: &[NrptRule],
     removed_names: &[String],
 ) -> Result<Vec<NrptRule>, String> {
@@ -337,7 +220,7 @@ async fn restore_removed(
             .iter()
             .any(|n| n.eq_ignore_ascii_case(&rule.name))
         {
-            match add_rule(&restore_create(rule)).await {
+            match add_rule(&restore_create(rule), owner).await {
                 Ok(new_rule) => restored.push(new_rule),
                 Err(e) => return Err(format!("could not restore NRPT rule: {e}")),
             }
@@ -347,7 +230,7 @@ async fn restore_removed(
         rules: restored.clone(),
         updated_at: manka_core::util::now_ms(),
     };
-    let _ = write_owned(paths, &state);
+    let _ = write_owned(paths, owner, &state);
     Ok(restored)
 }
 
@@ -358,15 +241,24 @@ pub struct NrptOutcome {
     pub conflicts: Vec<String>,
 }
 
-/// Reconcile only the Manka Meta DNS rule. The roots are fixed constants; a
-/// snapshot of the owned GUID protects cleanup even if labels or namespaces
-/// were partially written before a crash.
-pub async fn sync_nrpt(paths: &Paths, roots: &[String]) -> Result<NrptOutcome, String> {
+/// Reconcile only `owner`'s rule. Foreign rules and the other Manka feature's
+/// rule are read-only conflicts; the snapshot protects cleanup after a crash.
+pub async fn sync_nrpt(
+    paths: &Paths,
+    owner: NrptOwner,
+    domains: &[String],
+) -> Result<NrptOutcome, String> {
     let existing = list_rules().await?;
-    let previous = read_owned(paths);
+    let previous = read_owned(paths, owner);
     let pinned: Vec<String> = previous.rules.iter().map(|r| r.name.clone()).collect();
-    let root_refs: Vec<&str> = roots.iter().map(String::as_str).collect();
-    let plan = plan_meta_nrpt(&existing, &pinned, &root_refs);
+    let plan = ai::plan_nrpt_for(
+        &existing,
+        &pinned,
+        domains,
+        owner.server,
+        owner.display_name,
+        owner.comment_prefix,
+    );
     let mut outcome = NrptOutcome {
         owned_rules: previous.rules.len() as u32,
         warnings: plan
@@ -379,30 +271,32 @@ pub async fn sync_nrpt(paths: &Paths, roots: &[String]) -> Result<NrptOutcome, S
     if plan.unchanged {
         outcome.owned_rules = existing
             .iter()
-            .filter(|r| pinned.iter().any(|p| p.eq_ignore_ascii_case(&r.name)) || rule_is_owned(r))
+            .filter(|r| {
+                pinned.iter().any(|p| p.eq_ignore_ascii_case(&r.name)) || rule_is_owned(r, owner)
+            })
             .count() as u32;
         return Ok(outcome);
     }
     let mut removed = Vec::new();
     for name in &plan.remove_rule_names {
         if let Err(e) = remove_rule(name).await {
-            let _ = restore_removed(paths, &previous.rules, &removed).await;
+            let _ = restore_removed(paths, owner, &previous.rules, &removed).await;
             return Err(e);
         }
         removed.push(name.clone());
     }
     if let Some(create) = &plan.create {
-        match add_rule(create).await {
+        match add_rule(create, owner).await {
             Ok(rule) => {
                 let state = NrptOwnedState {
                     rules: vec![rule],
                     updated_at: manka_core::util::now_ms(),
                 };
-                write_owned(paths, &state)?;
+                write_owned(paths, owner, &state)?;
                 outcome.owned_rules = 1;
             }
             Err(e) => {
-                let restore = restore_removed(paths, &previous.rules, &removed).await;
+                let restore = restore_removed(paths, owner, &previous.rules, &removed).await;
                 return Err(match restore {
                     Ok(_) => e,
                     Err(re) => format!("{e}; {re}"),
@@ -415,27 +309,27 @@ pub async fn sync_nrpt(paths: &Paths, roots: &[String]) -> Result<NrptOutcome, S
                 .remove_rule_names
                 .iter()
                 .any(|n| n.eq_ignore_ascii_case(&r.name))
-            && (pinned.iter().any(|p| p.eq_ignore_ascii_case(&r.name)) || rule_is_owned(r))
+            && (pinned.iter().any(|p| p.eq_ignore_ascii_case(&r.name)) || rule_is_owned(r, owner))
     }) {
         let state = NrptOwnedState {
             rules: vec![keep.clone()],
             updated_at: manka_core::util::now_ms(),
         };
-        write_owned(paths, &state)?;
+        write_owned(paths, owner, &state)?;
         outcome.owned_rules = 1;
     } else {
         let state = NrptOwnedState {
             rules: Vec::new(),
             updated_at: manka_core::util::now_ms(),
         };
-        write_owned(paths, &state)?;
+        write_owned(paths, owner, &state)?;
         outcome.owned_rules = 0;
     }
     Ok(outcome)
 }
 
-pub async fn clear_owned(paths: &Paths) -> Result<NrptOutcome, String> {
-    sync_nrpt(paths, &[]).await
+pub async fn clear_owned(paths: &Paths, owner: NrptOwner) -> Result<NrptOutcome, String> {
+    sync_nrpt(paths, owner, &[]).await
 }
 
 #[cfg(test)]
@@ -453,64 +347,86 @@ mod tests {
     }
 
     #[test]
-    fn script_is_fixed_and_never_contains_a_server_or_user_text() {
-        assert!(NRPT_SCRIPT.contains("MANKA_META_NRPT_ACTION"));
+    fn script_is_fixed_and_has_no_user_interpolation() {
+        assert!(NRPT_SCRIPT.contains("MANKA_NRPT_ACTION"));
         assert!(!NRPT_SCRIPT.contains("127.61"));
-        assert!(!NRPT_SCRIPT.contains("Manka Meta DNS"));
+        assert!(!NRPT_SCRIPT.contains("Manka "));
     }
 
     #[test]
-    fn diagnostic_lookalike_is_foreign_not_owned() {
+    fn meta_lookalike_remains_foreign() {
         let diag = foreign(
             "{51391B83-476D-408D-AE98-97D672CB4DA0}",
             "Manka Meta DNS diagnostic",
             &[".oculus.com", ".meta.com"],
         );
-        assert!(!rule_is_owned(&diag));
-        let plan = plan_meta_nrpt(&[diag], &[], &["oculus.com", "meta.com", "facebook.com"]);
-        // Only the unaffected root is redirected; the foreign rule is reported
-        // and never included in remove_rule_names.
+        assert!(!rule_is_owned(&diag, META_OWNER));
+        let plan = ai::plan_nrpt_for(
+            std::slice::from_ref(&diag),
+            &[],
+            &[
+                "oculus.com".into(),
+                "meta.com".into(),
+                "facebook.com".into(),
+            ],
+            META_OWNER.server,
+            META_OWNER.display_name,
+            META_OWNER.comment_prefix,
+        );
         assert!(plan.remove_rule_names.is_empty());
-        assert_eq!(plan.skipped_roots, vec!["oculus.com", "meta.com"]);
-        assert_eq!(plan.conflicts.len(), 2);
+        assert_eq!(plan.skipped_domains, vec!["oculus.com", "meta.com"]);
         let create = plan.create.expect("facebook rule");
-        assert_eq!(create.name_servers, vec![META_DNS_BIND.to_string()]);
+        assert_eq!(create.name_servers, vec![AI_DNS_BIND.to_string()]);
+        assert_eq!(META_OWNER.server, AI_OWNER.server);
+        assert_eq!(create.comment, "Manka Meta DNS; managed by Manka");
         assert!(create.namespaces.contains(&"facebook.com".to_string()));
         assert!(create.namespaces.contains(&".facebook.com".to_string()));
         assert_eq!(create.namespaces.len(), 2);
     }
 
     #[test]
-    fn own_rule_is_kept_when_namespaces_match() {
+    fn matching_rule_is_kept_and_other_owner_stays_untouched() {
         let mut own = foreign(
             "{00000000-0000-0000-0000-000000000001}",
-            META_NRPT_DISPLAY_NAME,
+            "Manka Meta DNS",
             &["oculus.com", ".oculus.com"],
         );
-        own.comment = format!("{META_NRPT_COMMENT_PREFIX} managed by Manka");
-        own.name_servers = vec![META_DNS_BIND.into()];
-        let plan = plan_meta_nrpt(std::slice::from_ref(&own), &[], &["oculus.com"]);
-        assert!(plan.unchanged);
-        assert!(plan.create.is_none());
-        assert!(plan.remove_rule_names.is_empty());
-    }
+        own.comment = "Manka Meta DNS; managed by Manka".into();
+        own.name_servers = vec![AI_DNS_BIND.into()];
+        let meta = ai::plan_nrpt_for(
+            std::slice::from_ref(&own),
+            &[],
+            &["oculus.com".into()],
+            META_OWNER.server,
+            META_OWNER.display_name,
+            META_OWNER.comment_prefix,
+        );
+        assert!(meta.unchanged);
+        assert!(meta.create.is_none());
 
-    #[test]
-    fn unrelated_foreign_and_ai_rules_are_not_modified() {
         let ai_rule = foreign(
             "{00000000-0000-0000-0000-000000000002}",
             "Manka AI Smart DNS",
             &[".chatgpt.com"],
         );
-        let plan = plan_meta_nrpt(
-            std::slice::from_ref(&ai_rule),
+        assert!(!rule_is_owned(&ai_rule, META_OWNER));
+        let ai_name = ai_rule.name.clone();
+        let own_name = own.name.clone();
+        let rules = [own, ai_rule];
+        let plan = ai::plan_nrpt_for(
+            &rules,
             &[],
-            &["oculus.com", "meta.com"],
+            &["meta.com".into()],
+            META_OWNER.server,
+            META_OWNER.display_name,
+            META_OWNER.comment_prefix,
         );
-        assert!(plan.remove_rule_names.is_empty());
         assert!(plan.conflicts.is_empty());
-        let create = plan.create.expect("meta rule");
-        assert_eq!(create.namespaces.len(), 4);
-        assert!(!rule_is_owned(&ai_rule));
+        // The Meta owner replaces only its own stale rule; the AI owner's
+        // rule is foreign to this reconciliation and must never be removed.
+        assert_eq!(plan.remove_rule_names, vec![own_name]);
+        assert!(!plan.remove_rule_names.contains(&ai_name));
+        let create = plan.create.expect("new meta rule");
+        assert_eq!(create.namespaces.len(), 2);
     }
 }

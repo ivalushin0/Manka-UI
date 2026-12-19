@@ -14,7 +14,7 @@ use manka_core::{builtin, repository, Settings};
 #[tokio::main]
 async fn main() -> Result<(), String> {
     let paths = Paths::detect();
-    let settings = Settings::load(&paths);
+    let settings = Settings::load(&paths).settings;
     let engine = settings.engine;
     if !manka_core::util::is_elevated() {
         return Err("run as administrator".into());

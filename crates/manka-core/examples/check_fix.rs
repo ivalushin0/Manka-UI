@@ -37,7 +37,7 @@ fn main() -> Result<(), String> {
         );
     }
 
-    let settings = Settings::load(&paths);
+    let settings = Settings::load(&paths).settings;
     let strategy =
         repository::active(&paths, &settings, settings.engine).ok_or("no active strategy")?;
     let kit = strategy.kit_id.as_ref().map(|id| paths.kit(id));

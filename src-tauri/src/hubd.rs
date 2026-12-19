@@ -13,22 +13,19 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use tokio::sync::watch;
-
-use manka_core::dns_server::{self, ResolverConfig, ResolverStatus};
 use manka_core::paths::Paths;
 use manka_core::runner::ProcessManager;
 use manka_core::settings::Settings;
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
-use crate::ai_host::AiHost;
+use crate::ai_host::DnsHost;
 use crate::engine;
-use crate::meta_dns::MetaDnsHost;
 use crate::state::CoreState;
 
 pub const SERVICE_NAME: &str = "MankaHubd";
 pub const PIPE_NAME: &str = r"\\.\pipe\manka-hubd";
+const MAX_REQUEST_BYTES: usize = 256 * 1024;
 
 static SERVICE_STATUS_HANDLE: AtomicUsize = AtomicUsize::new(0);
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -40,14 +37,10 @@ struct Hub {
     core: CoreState,
     engine_hold: AtomicBool,
     proxy_hold: AtomicBool,
-    dns_task: tokio::sync::Mutex<Option<(watch::Sender<()>, tokio::task::JoinHandle<()>)>>,
-    dns_key: tokio::sync::Mutex<String>,
-    dns_status: Arc<Mutex<ResolverStatus>>,
-    /// AI Smart DNS (separate loopback Aidns + Manka-owned NRPT rules).
-    ai: Arc<AiHost>,
+    /// One shared loopback dnsproxy serving AI Smart DNS and Meta Horizon
+    /// DNS; each feature keeps its own Manka-owned NRPT rule.
+    dns: Arc<DnsHost>,
     ai_check_running: Arc<AtomicBool>,
-    /// Meta Horizon clean DNS on a second loopback dnsproxy + its own NRPT rule.
-    meta_dns: Arc<MetaDnsHost>,
 }
 
 impl Hub {
@@ -69,15 +62,12 @@ impl Hub {
                 monitor: Mutex::new(manka_core::monitor::MonitorState::default()),
                 tray: Mutex::new(None),
                 last_engine_error: Mutex::new(None),
+                settings_recovery: Mutex::new(None),
             },
             engine_hold: AtomicBool::new(false),
             proxy_hold: AtomicBool::new(false),
-            dns_task: tokio::sync::Mutex::new(None),
-            dns_key: tokio::sync::Mutex::new(String::new()),
-            dns_status: Arc::new(Mutex::new(ResolverStatus::default())),
-            ai: Arc::new(AiHost::new()),
+            dns: Arc::new(DnsHost::new()),
             ai_check_running: Arc::new(AtomicBool::new(false)),
-            meta_dns: Arc::new(MetaDnsHost::new()),
         }
     }
 
@@ -95,95 +85,16 @@ impl Hub {
     }
 
     async fn shutdown(&self) {
-        // Remove Manka-owned NRPT rules and stop Aidns before the service exits.
-        self.ai.hold.store(true, Ordering::SeqCst);
-        if let Some(e) = self.ai.stop(&self.core.paths, false, None).await {
-            self.log(&format!("ai shutdown cleanup error: {e}"));
-        }
-        if let Some(e) = self.meta_dns.stop(&self.core.paths).await {
-            self.log(&format!("Meta DNS shutdown cleanup error: {e}"));
-        }
-        if let Some((stop, task)) = self.dns_task.lock().await.take() {
-            drop(stop);
-            let _ = task.await;
+        // Remove all Manka-owned NRPT rules and stop the shared resolver
+        // before the service exits.
+        self.dns.hold_all();
+        if let Some(e) = self.dns.stop_all(&self.core.paths).await {
+            self.log(&format!("DNS shutdown cleanup error: {e}"));
         }
         // Wait for an in-flight start to finish (the handler holds the engine
         // lock), then kill whatever it managed to spawn.
         engine::stop_all_processes(&self.core).await;
         self.log("service stopped, engine and proxy terminated");
-    }
-
-    /// Start, restart or stop the local DNS resolver from the current settings.
-    async fn sync_dns_resolver(&self) -> ResolverStatus {
-        let settings = crate::state::settings_of(&self.core);
-        let mut task_slot = self.dns_task.lock().await;
-        let mut key_slot = self.dns_key.lock().await;
-        if !settings.dns_local_enabled {
-            if let Some((stop, task)) = task_slot.take() {
-                drop(stop);
-                let _ = task.await;
-            }
-            key_slot.clear();
-            return self.reset_dns_status();
-        }
-
-        let config = local_resolver_config(&self.core.paths, &settings);
-        let key = format!(
-            "{:?}|{}|{}|{}|{}",
-            config.doh_url,
-            config.upstream,
-            config.block_aaaa,
-            config.hosts_path.display(),
-            config.port
-        );
-        let alive = task_slot
-            .as_ref()
-            .map(|(_, task)| !task.is_finished())
-            .unwrap_or(false);
-        if alive && *key_slot == key {
-            return self.dns_status_snapshot();
-        }
-        if let Some((stop, task)) = task_slot.take() {
-            drop(stop);
-            let _ = task.await;
-        }
-        *key_slot = key;
-        if let Ok(mut status) = self.dns_status.lock() {
-            *status = ResolverStatus {
-                doh: config.doh_url.is_some(),
-                ..Default::default()
-            };
-        }
-        let status = self.dns_status.clone();
-        let (stop, stop_rx) = watch::channel(());
-        *task_slot = Some((
-            stop,
-            tokio::spawn(dns_server::serve(config, status, stop_rx)),
-        ));
-        // Give the localhost bind a moment so callers can refuse to switch the
-        // adapter DNS to a resolver that failed to start.
-        for _ in 0..30 {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            let snapshot = self.dns_status_snapshot();
-            if snapshot.running || snapshot.error.is_some() {
-                return snapshot;
-            }
-        }
-        self.dns_status_snapshot()
-    }
-
-    fn dns_status_snapshot(&self) -> ResolverStatus {
-        self.dns_status
-            .lock()
-            .map(|status| status.clone())
-            .unwrap_or_default()
-    }
-
-    fn reset_dns_status(&self) -> ResolverStatus {
-        if let Ok(mut status) = self.dns_status.lock() {
-            *status = ResolverStatus::default();
-        }
-        self.dns_status_snapshot()
     }
 
     fn component_status(&self, id: &str) -> Result<manka_core::model::ComponentStatus, String> {
@@ -303,47 +214,6 @@ impl Hub {
         }
         self.log(&format!("component {id} rolled back"));
         self.component_status(id)
-    }
-}
-
-fn local_resolver_config(paths: &Paths, settings: &Settings) -> ResolverConfig {
-    let provider = settings.dns_local_provider.trim().to_ascii_lowercase();
-    let preset = match provider.as_str() {
-        "cloudflare" | "google" | "quad9" => Some(provider.as_str()),
-        _ => None,
-    };
-    let mut v4: Vec<String> = Vec::new();
-    let mut doh = None;
-    if let Some(preset) = preset {
-        if let Ok(resolved) = manka_core::dns::resolve_provider(preset, "", "", "") {
-            v4 = resolved.v4;
-            doh = resolved.doh;
-        }
-    }
-    let custom_doh = settings.dns_local_doh_url.trim();
-    if !custom_doh.is_empty() {
-        if manka_core::dns::valid_doh_url(custom_doh) {
-            doh = Some(custom_doh.to_string());
-        } else {
-            doh = None;
-        }
-    }
-    let upstream = settings.dns_local_upstream.trim();
-    let upstream = if let Ok(addr) = upstream.parse::<std::net::SocketAddr>() {
-        addr
-    } else if let Ok(ip) = upstream.parse::<std::net::IpAddr>() {
-        std::net::SocketAddr::new(ip, 53)
-    } else if let Some(ip) = v4.first().and_then(|s| s.parse::<std::net::IpAddr>().ok()) {
-        std::net::SocketAddr::new(ip, 53)
-    } else {
-        std::net::SocketAddr::from(([1, 1, 1, 1], 53))
-    };
-    ResolverConfig {
-        doh_url: doh,
-        upstream,
-        block_aaaa: settings.dns_local_block_aaaa,
-        hosts_path: paths.hosts_file(),
-        port: 53,
     }
 }
 
@@ -635,10 +505,18 @@ async fn run_server(hub: Arc<Hub>, service_mode: bool) -> Result<(), String> {
             );
         }
     }
+    let legacy_settings = crate::state::settings_of(&hub.core);
+    if manka_core::dns::legacy_active(&legacy_settings) {
+        match manka_core::dns::restore_legacy(&legacy_settings).await {
+            Ok(()) => hub.log("legacy system DNS state restored on service start"),
+            Err(e) => hub.log(&format!(
+                "legacy system DNS restore on service start failed: {e}"
+            )),
+        }
+    }
     hub.log(&format!("pipe ready ({PIPE_NAME})"));
     let supervisor = tokio::spawn(supervise(hub.clone()));
-    let ai_supervisor = tokio::spawn(ai_supervise(hub.clone()));
-    let meta_dns_supervisor = tokio::spawn(meta_dns_supervise(hub.clone()));
+    let dns_supervisor = tokio::spawn(dns_supervise(hub.clone()));
 
     let mut result = Ok(());
     loop {
@@ -674,8 +552,7 @@ async fn run_server(hub: Arc<Hub>, service_mode: bool) -> Result<(), String> {
     }
     STOP.store(true, Ordering::SeqCst);
     supervisor.abort();
-    ai_supervisor.abort();
-    meta_dns_supervisor.abort();
+    dns_supervisor.abort();
     result
 }
 
@@ -685,12 +562,16 @@ async fn serve_client(
 ) -> Result<(), String> {
     let mut line = String::new();
     {
-        let mut reader = BufReader::new(&mut client);
+        let mut reader = BufReader::new((&mut client).take(MAX_REQUEST_BYTES as u64 + 1));
         let read = tokio::time::timeout(Duration::from_secs(5), reader.read_line(&mut line)).await;
         match read {
             Ok(Ok(n)) if n > 0 => {}
             _ => return Ok(()),
         }
+    }
+    let request_ok = request_size_ok(line.len());
+    if !request_ok {
+        return Err("pipe request exceeds size limit".into());
     }
     let response = handle_request(&hub, line.trim()).await;
     let mut body = serde_json::to_vec(&response).map_err(|e| e.to_string())?;
@@ -782,27 +663,22 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
         "stop_all" => {
             hub.engine_hold.store(true, Ordering::SeqCst);
             hub.proxy_hold.store(true, Ordering::SeqCst);
-            hub.ai.hold.store(true, Ordering::SeqCst);
-            let _ = hub.ai.stop(&hub.core.paths, false, None).await;
+            hub.dns.hold_all();
             hub.ai_check_running.store(false, Ordering::SeqCst);
-            let meta_cleanup = hub.meta_dns.stop(&hub.core.paths).await;
-            if let Some(e) = meta_cleanup {
-                hub.log(&format!("Meta DNS stop cleanup error: {e}"));
+            if let Some(e) = hub.dns.stop_all(&hub.core.paths).await {
+                hub.log(&format!("DNS stop cleanup error: {e}"));
             }
             engine::stop_all_processes(&hub.core).await;
             json!({"ok": true})
         }
         "ai_status" => {
-            let status = hub.ai.status().await;
+            let status = hub.dns.status().await;
             json!({"ok": true, "status": status})
         }
         "ai_apply" => {
             hub.reload_settings();
             let settings = crate::state::settings_of(&hub.core);
-            let status = hub
-                .ai
-                .apply_from_settings(&hub.core.paths, &settings, false, true)
-                .await;
+            let status = hub.dns.apply_ai(&hub.core.paths, &settings).await;
             hub.log(&format!(
                 "ai_apply pid={from_pid}: enabled={} running={} nrpt={} error={:?}",
                 status.enabled, status.running, status.nrpt_rules, status.error
@@ -810,41 +686,39 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
             json!({"ok": true, "status": status})
         }
         "ai_stop" => {
-            hub.ai.hold.store(true, Ordering::SeqCst);
-            let cleanup = hub.ai.stop(&hub.core.paths, false, None).await;
-            let status = hub.ai.status().await;
+            hub.reload_settings();
+            let settings = crate::state::settings_of(&hub.core);
+            let status = hub.dns.stop_ai(&hub.core.paths, &settings).await;
+            let cleanup = status.error.clone();
             json!({"ok": cleanup.is_none(), "status": status, "error": cleanup})
         }
         "meta_dns_apply" => {
             hub.reload_settings();
             let settings = crate::state::settings_of(&hub.core);
-            hub.meta_dns.apply(&hub.core.paths, &settings).await;
+            hub.dns.apply_meta(&hub.core.paths, &settings).await;
             hub.log(&format!(
                 "meta_dns_apply pid={from_pid}: enabled={}",
                 settings.meta_horizon_dns
             ));
             json!({"ok": true})
         }
-        "dns_local_status" => {
-            json!({"ok": true, "status": hub.dns_status_snapshot()})
-        }
-        "dns_ensure_local" => {
+        "restore_legacy_dns" => {
             hub.reload_settings();
-            let status = hub.sync_dns_resolver().await;
-            if status.running {
-                json!({"ok": true, "status": status})
+            let settings = crate::state::settings_of(&hub.core);
+            if !manka_core::dns::legacy_active(&settings) {
+                json!({"ok": true, "restored": false})
             } else {
-                json!({
-                    "ok": false,
-                    "error": status.error.clone().unwrap_or_else(|| "локальный DNS не запустился".into()),
-                    "status": status
-                })
+                match manka_core::dns::restore_legacy(&settings).await {
+                    Ok(()) => {
+                        hub.log("legacy system DNS state restored by hubd");
+                        json!({"ok": true, "restored": true})
+                    }
+                    Err(e) => {
+                        hub.log(&format!("legacy system DNS restore failed: {e}"));
+                        json!({"ok": false, "error": e})
+                    }
+                }
             }
-        }
-        "dns_reload" => {
-            hub.reload_settings();
-            let status = hub.sync_dns_resolver().await;
-            json!({"ok": true, "status": status})
         }
         "install_component" => {
             let id = request
@@ -888,6 +762,10 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
     }
 }
 
+fn request_size_ok(len: usize) -> bool {
+    len > 0 && len <= MAX_REQUEST_BYTES
+}
+
 fn backoff_sec(failures: u32) -> i64 {
     let exponent = failures.saturating_sub(1).min(5);
     (60i64 * 2i64.pow(exponent)).min(1800)
@@ -910,7 +788,6 @@ async fn supervise(hub: Arc<Hub>) {
         hub.reload_settings();
         let settings = crate::state::settings_of(&hub.core);
         let now = manka_core::util::now_ms();
-        let _ = hub.sync_dns_resolver().await;
 
         if settings.enabled
             && !hub.engine_hold.load(Ordering::SeqCst)
@@ -973,34 +850,11 @@ async fn supervise(hub: Arc<Hub>) {
     }
 }
 
-/// Meta Horizon clean-DNS lifecycle. Independent from AI Smart DNS so turning
-/// off the bypass or AI must not break the native Oculus runtime's resolver.
-async fn meta_dns_supervise(hub: Arc<Hub>) {
-    let mut last_net = manka_core::network::current_key();
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    loop {
-        if STOP.load(Ordering::SeqCst) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_secs(4)).await;
-        if STOP.load(Ordering::SeqCst) {
-            break;
-        }
-        hub.reload_settings();
-        let settings = crate::state::settings_of(&hub.core);
-        let net = manka_core::network::current_key();
-        let changed = !net.is_empty() && !last_net.is_empty() && net != last_net;
-        if !net.is_empty() {
-            last_net = net;
-        }
-        hub.meta_dns.tick(&hub.core.paths, &settings, changed).await;
-    }
-}
-
-/// AI Smart DNS lifecycle + scheduled self-healing. Checks do not block engine
-/// supervision; a due check runs in a spawned task and updates Manka's own
-/// state file + Manka-owned NRPT rules, leaving ordinary DNS untouched.
-async fn ai_supervise(hub: Arc<Hub>) {
+/// Shared DNS lifecycle + scheduled AI self-healing. One loop reconciles the
+/// shared dnsproxy for AI Smart DNS and Meta Horizon DNS; turning off the
+/// bypass or AI must not break the native Oculus runtime's resolver. Checks
+/// run in a spawned task and never block engine supervision or DNS recovery.
+async fn dns_supervise(hub: Arc<Hub>) {
     const AUTO_INTERVAL_MS: i64 = 30 * 60 * 1000;
     let mut last_net = manka_core::network::current_key();
     let mut last_auto = manka_core::util::now_ms();
@@ -1026,7 +880,7 @@ async fn ai_supervise(hub: Arc<Hub>) {
         if !net.is_empty() {
             last_net = net;
         }
-        let _ = hub.ai.tick(&hub.core.paths, &settings, changed).await;
+        let _ = hub.dns.tick(&hub.core.paths, &settings, changed).await;
 
         let due = settings.enabled
             && settings.ai_enabled
@@ -1075,10 +929,7 @@ async fn ai_supervise(hub: Arc<Hub>) {
                         hub2.reload_settings();
                         let fresh = crate::state::settings_of(&hub2.core);
                         if !STOP.load(Ordering::SeqCst) {
-                            let _ = hub2
-                                .ai
-                                .apply_from_settings(&hub2.core.paths, &fresh, false, false)
-                                .await;
+                            let _ = hub2.dns.tick(&hub2.core.paths, &fresh, false).await;
                         }
                     }
                     Err(e) => hub2.log(&format!("ai_auto_check: state write failed: {e}")),
@@ -1086,5 +937,26 @@ async fn ai_supervise(hub: Arc<Hub>) {
                 hub2.ai_check_running.store(false, Ordering::SeqCst);
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pipe_request_limit_blocks_oversized_and_empty_payloads() {
+        assert!(request_size_ok(1));
+        assert!(request_size_ok(MAX_REQUEST_BYTES));
+        assert!(!request_size_ok(MAX_REQUEST_BYTES + 1));
+        assert!(!request_size_ok(0));
+        assert_eq!(MAX_REQUEST_BYTES, 256 * 1024);
+    }
+
+    #[test]
+    fn supervisor_backoff_is_bounded() {
+        assert_eq!(backoff_sec(1), 60);
+        assert_eq!(backoff_sec(2), 120);
+        assert_eq!(backoff_sec(99), 1800);
     }
 }

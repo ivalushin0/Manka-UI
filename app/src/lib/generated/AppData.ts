@@ -5,6 +5,7 @@ import type { KitInfo } from "./KitInfo";
 import type { OrphanProcess } from "./OrphanProcess";
 import type { ProcessStatus } from "./ProcessStatus";
 import type { Settings } from "./Settings";
+import type { SettingsRecovery } from "./SettingsRecovery";
 import type { Strategy } from "./Strategy";
 import type { TargetGroup } from "./TargetGroup";
 
@@ -28,4 +29,9 @@ warp_installed: boolean,
  * The LocalSystem service is running and answers the pipe. Lets the UI
  * keep bypass controls enabled in an unprivileged GUI.
  */
-service_active: boolean, };
+service_active: boolean, 
+/**
+ * Corrupt settings awaiting restore/reset. Normal saves are blocked until
+ * the user decides, so defaults can never overwrite the original.
+ */
+settings_recovery: SettingsRecovery | null, };

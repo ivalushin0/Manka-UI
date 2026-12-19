@@ -2,9 +2,10 @@
   import Icon from "../lib/Icon.svelte";
   import { onMount } from "svelte";
   import { store } from "../lib/store.svelte";
+  import { api } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
   import { fmtTime } from "../lib/utils";
-  import type { InstalledApp, ServiceProfile, SiteResult } from "../lib/types";
+  import type { InstalledApp, RunningApp, ServiceProfile, SiteResult } from "../lib/types";
 
   let { embedded = false }: { embedded?: boolean } = $props();
 
@@ -17,6 +18,10 @@
 
   let openTargets = $state<string | null>(null);
   let showOthers = $state(false);
+  let runningApps = $state<RunningApp[]>([]);
+  let appChoice = $state("");
+  let appsBusy = $state(false);
+  let appsLoaded = $state(false);
 
   type Tone = "ok" | "warn" | "bad" | "muted";
 
@@ -29,7 +34,40 @@
 
   onMount(() => {
     if (!store.appsScanned && !store.appsScanBusy) void store.scanApps();
+    if (!appsLoaded && !appsBusy) void loadRunningApps();
   });
+
+  async function loadRunningApps() {
+    appsBusy = true;
+    try {
+      runningApps = await api.runningApps();
+      appsLoaded = true;
+      if (!runningApps.some((a) => a.path === appChoice)) appChoice = runningApps[0]?.path ?? "";
+    } catch (e) {
+      store.fail(e);
+    } finally {
+      appsBusy = false;
+    }
+  }
+
+  function addAppRule() {
+    if (!appChoice || !settings) return;
+    const app = runningApps.find((a) => a.path === appChoice);
+    if (!app) return;
+    if (settings.app_rules.some((r) => r.path.toLowerCase() === app.path.toLowerCase())) {
+      store.notify(t("settings.appAlreadyAdded"));
+      return;
+    }
+    void store.saveSettings({
+      app_rules: [...settings.app_rules, { name: app.name, path: app.path, enabled: true }],
+    });
+    store.notify(t("settings.appAdded", { name: app.name }));
+  }
+
+  function removeAppRule(path: string) {
+    if (!settings) return;
+    void store.saveSettings({ app_rules: settings.app_rules.filter((r) => r.path !== path) });
+  }
 
   function profileFor(app: InstalledApp): ServiceProfile | null {
     return app.profile_key ? (profiles[app.profile_key] ?? null) : null;
@@ -158,6 +196,57 @@
     <div class="small dim intro-note">
       <Icon name="shield" size={14} />
       <span>{t("apps.scanNote")}</span>
+    </div>
+  </section>
+
+  <section class="card automation-card">
+    <div class="card-title"><Icon name="bolt" size={18} /> {t("settings.apps")}</div>
+    <div class="small muted" style="margin-bottom:12px;line-height:1.55">
+      {t("settings.appsDesc")}
+    </div>
+    <label class="check">
+      <input
+        type="checkbox"
+        checked={settings?.app_rules_enabled ?? false}
+        onchange={(e) => store.saveSettings({ app_rules_enabled: (e.target as HTMLInputElement).checked })}
+      />
+      {t("settings.appsEnable")}
+    </label>
+
+    {#if settings?.app_rules.length}
+      <div class="list" style="margin-top:14px">
+        {#each settings.app_rules as rule (rule.path)}
+          <div class="list-item">
+            <span class="badge muted">{rule.name || "app"}</span>
+            <span class="grow small mono ellipsis" title={rule.path}>{rule.path}</span>
+            <button class="btn small ghost" onclick={() => removeAppRule(rule.path)}>
+              <Icon name="trash" size={14} />
+            </button>
+          </div>
+        {/each}
+      </div>
+    {:else}
+      <div class="empty" style="margin-top:14px">{t("settings.appsEmpty")}</div>
+    {/if}
+
+    <div class="row" style="margin-top:14px;align-items:flex-end">
+      <label class="field grow">
+        {t("settings.appsAdd")}
+        <select bind:value={appChoice} disabled={appsBusy || runningApps.length === 0}>
+          {#each runningApps as app (app.path)}
+            <option value={app.path}>{app.name} — {app.path}</option>
+          {/each}
+        </select>
+      </label>
+      <button class="btn" onclick={addAppRule} disabled={appsBusy || !appChoice}>
+        <Icon name="check" size={14} /> {t("settings.appsAddButton")}
+      </button>
+      <button class="btn small ghost" onclick={loadRunningApps} disabled={appsBusy}>
+        <Icon name="refresh" size={14} />
+      </button>
+    </div>
+    <div class="small dim" style="margin-top:10px;line-height:1.55">
+      {t("settings.appsNote")}
     </div>
   </section>
 
@@ -416,6 +505,15 @@
       opacity: 0.55;
       transform: scale(0.94);
     }
+  }
+
+  .automation-card {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .automation-card .card-title {
+    margin-bottom: 4px;
   }
 
   .apps-grid {

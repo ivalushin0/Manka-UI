@@ -5,7 +5,7 @@
   import Icon from "../lib/Icon.svelte";
   import { api } from "../lib/api";
   import { store } from "../lib/store.svelte";
-  import { engineTitle } from "../lib/utils";
+  import { engineTitle, strategyLabel } from "../lib/utils";
   import { applyTheme } from "../lib/theme";
   import { t } from "../lib/i18n.svelte";
 
@@ -33,19 +33,10 @@
       ? settings.last_check_rate
       : active?.score ?? null,
   );
-  const activeLabel = $derived.by(() => {
-    if (!active) return t("tray.noStrategy");
-    const modes = [
-      ...new Set(
-        [...active.template.matchAll(/--(?:lua|dpi)-desync=([a-z_]+)/g)].map((m) => m[1]),
-      ),
-    ];
-    if (active.source === "auto" && modes.length) {
-      const name = engineTitle(active.engine);
-      return `${name} · ${modes.slice(0, 2).join(" + ")}`;
-    }
-    return active.name;
-  });
+  const activeLabel = $derived(active ? strategyLabel(active, 2) : t("tray.noStrategy"));
+  const engineStrategies = $derived(
+    store.strategies.filter((s) => s.engine === settings?.engine),
+  );
 
   async function toggleInternet() {
     await store.togglePower();
@@ -57,6 +48,14 @@
 
   async function toggleWarp() {
     await store.toggleWarp();
+  }
+
+  async function chooseStrategy(event: Event) {
+    const select = event.target as HTMLSelectElement;
+    const id = select.value;
+    if (!id || id === active?.id) return;
+    await store.applyStrategy(id);
+    select.value = store.activeStrategy?.id ?? "";
   }
 
   async function openMain(screen?: string) {
@@ -122,6 +121,38 @@
     {/if}
   </div>
 
+  <div class="strategy-row">
+    <label class="strategy-pick">
+      <span class="small dim">{t("tray.strategy")}</span>
+      <select
+        value={active?.id ?? ""}
+        onchange={chooseStrategy}
+        disabled={store.busy || store.autoBusy || !engineStrategies.length}
+        title={active?.name ?? activeLabel}
+      >
+        {#if !active}
+          <option value="">{t("tray.noStrategy")}</option>
+        {/if}
+        {#each engineStrategies as item (item.id)}
+          <option value={item.id}>{strategyLabel(item, 2)}</option>
+        {/each}
+      </select>
+    </label>
+    <button
+      class="btn small check-now"
+      onclick={() => store.watchdogCheckNow()}
+      disabled={store.watchdogBusy || store.busy || !store.engineRunning}
+      title={t("tray.checkHint")}
+    >
+      {#if store.watchdogBusy}
+        <span class="spinner tiny"></span>
+      {:else}
+        <Icon name="activity" size={14} />
+      {/if}
+      {store.watchdogBusy ? t("tray.checking") : t("tray.check")}
+    </button>
+  </div>
+
   <div class="toggles">
     {#if store.telegramInstalled}
       <button class="toggle" onclick={toggleTelegram} disabled={store.busy || !tgws?.installed}>
@@ -132,7 +163,7 @@
             {tgws?.installed ? `127.0.0.1:${settings?.tgws_port ?? 1443}` : t("tray.notInstalled")}
           </span>
         </span>
-        <span class="switch" class:on={proxyOn}><span></span></span>
+        <span class="tray-switch" class:on={proxyOn}><span></span></span>
       </button>
     {/if}
 
@@ -151,7 +182,7 @@
                 : t("warp.disconnected")}
           </span>
         </span>
-        <span class="switch" class:on={warpOn}><span></span></span>
+        <span class="tray-switch" class:on={warpOn}><span></span></span>
       </button>
     {/if}
   </div>
@@ -177,6 +208,10 @@
     <span class="small dim">{store.elevated ? t("app.admin") : store.serviceActive ? t("app.service") : t("app.user")}</span>
     <button class="btn small ghost" onclick={quit}>{t("tray.quit")}</button>
   </footer>
+
+  {#if store.notice}
+    <div class="tray-notice">{store.notice}</div>
+  {/if}
 
   {#if store.error}
     <div class="tray-error">{store.error}</div>
@@ -276,6 +311,61 @@
     font-size: 14.5px;
   }
 
+  .strategy-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+  }
+
+  .strategy-pick {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .strategy-pick select {
+    width: 100%;
+    height: 32px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--inset-bg);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+  }
+
+  .check-now {
+    height: 32px;
+    flex: none;
+    white-space: nowrap;
+  }
+
+  .spinner {
+    display: inline-block;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    animation: tray-turn 0.8s linear infinite;
+  }
+
+  .spinner.tiny {
+    width: 11px;
+    height: 11px;
+    border-width: 1.6px;
+  }
+
+  @keyframes tray-turn {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
   .toggles {
     display: flex;
     flex-direction: column;
@@ -345,7 +435,11 @@
     white-space: nowrap;
   }
 
-  .switch {
+  /* Tray-only switch class: the global `.switch::after` knob belongs to a
+     single-element button and used to draw a second white circle here. */
+  .tray-switch {
+    display: flex;
+    align-items: center;
     width: 36px;
     height: 21px;
     padding: 2px;
@@ -356,7 +450,7 @@
     transition: 0.18s ease;
   }
 
-  .switch span {
+  .tray-switch span {
     display: block;
     width: 15px;
     height: 15px;
@@ -365,12 +459,12 @@
     transition: 0.18s ease;
   }
 
-  .switch.on {
+  .tray-switch.on {
     border-color: color-mix(in srgb, var(--good) 45%, transparent);
-    background: color-mix(in srgb, var(--good) 18%, transparent);
+    background: color-mix(in srgb, var(--good) 20%, transparent);
   }
 
-  .switch.on span {
+  .tray-switch.on span {
     background: var(--good);
     transform: translateX(15px);
     box-shadow: 0 0 10px color-mix(in srgb, var(--good) 60%, transparent);
@@ -409,11 +503,26 @@
     border-top: 1px solid var(--line-soft);
   }
 
+  .tray-notice,
   .tray-error {
     font-size: 11.5px;
     line-height: 1.45;
-    color: var(--bad-ink);
+    padding: 7px 9px;
+    border-radius: 10px;
     max-height: 54px;
     overflow: auto;
+    flex: none;
+  }
+
+  .tray-notice {
+    color: var(--good-ink);
+    border: 1px solid color-mix(in srgb, var(--good) 30%, transparent);
+    background: color-mix(in srgb, var(--good) 9%, transparent);
+  }
+
+  .tray-error {
+    color: var(--bad-ink);
+    border: 1px solid color-mix(in srgb, var(--bad) 32%, transparent);
+    background: color-mix(in srgb, var(--bad) 8%, transparent);
   }
 </style>

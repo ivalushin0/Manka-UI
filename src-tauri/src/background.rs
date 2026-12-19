@@ -11,8 +11,12 @@ use crate::engine::{bring_engine_up, start_proxy_impl};
 use crate::state::{app_log, persist_settings, settings_of, CoreState};
 use crate::tray::refresh_tray;
 
-fn rules_running(rules: &[manka_core::settings::AppRule]) -> bool {
-    let procs = manka_core::util::list_processes();
+/// Pure matching core, split out so app-rule automation is testable without
+/// inspecting the live process table.
+fn rules_running_in(
+    rules: &[manka_core::settings::AppRule],
+    procs: &[(u32, String, String)],
+) -> bool {
     rules.iter().filter(|r| r.enabled).any(|rule| {
         let path = rule.path.trim();
         if path.is_empty() {
@@ -23,6 +27,10 @@ fn rules_running(rules: &[manka_core::settings::AppRule]) -> bool {
                 || (proc_path.is_empty() && name.eq_ignore_ascii_case(&rule.name))
         })
     })
+}
+
+fn rules_running(rules: &[manka_core::settings::AppRule]) -> bool {
+    rules_running_in(rules, &manka_core::util::list_processes())
 }
 
 /// Application rules: while at least one selected program is running, keep the
@@ -958,4 +966,62 @@ async fn rollback_strategy(app: &tauri::AppHandle, state: &CoreState) {
     let _ = app.emit("watchdog-rollback", serde_json::json!({ "name": name }));
     refresh_tray(app).await;
     let _ = app.emit("status-changed", ());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use manka_core::settings::AppRule;
+
+    fn rule(name: &str, path: &str, enabled: bool) -> AppRule {
+        AppRule {
+            name: name.into(),
+            path: path.into(),
+            enabled,
+        }
+    }
+
+    fn procs() -> Vec<(u32, String, String)> {
+        vec![
+            (
+                10,
+                "Discord.exe".into(),
+                r"C:\Apps\Discord\Discord.exe".into(),
+            ),
+            (11, "game.exe".into(), String::new()),
+            (12, "Steam.exe".into(), r"C:\Games\Steam\steam.exe".into()),
+        ]
+    }
+
+    #[test]
+    fn app_rules_match_path_case_insensitively_and_skip_disabled() {
+        let list = procs();
+        assert!(rules_running_in(
+            &[rule("Discord", r"c:\apps\discord\DISCORD.EXE", true)],
+            &list
+        ));
+        assert!(!rules_running_in(
+            &[rule("Discord", r"C:\Apps\Discord\Discord.exe", false)],
+            &list
+        ));
+        assert!(!rules_running_in(
+            &[rule("Discord", r"C:\Other\Discord.exe", true)],
+            &list
+        ));
+    }
+
+    #[test]
+    fn app_rules_fallback_to_name_only_when_process_path_is_empty() {
+        let list = procs();
+        assert!(rules_running_in(
+            &[rule("GAME.exe", r"C:\Any\game.exe", true)],
+            &list
+        ));
+        assert!(!rules_running_in(
+            &[rule("Steam.exe", r"C:\Any\game.exe", true)],
+            &list
+        ));
+        assert!(!rules_running_in(&[rule("game.exe", "", true)], &list));
+        assert!(!rules_running_in(&[], &list));
+    }
 }

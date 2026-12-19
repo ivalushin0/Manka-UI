@@ -10,7 +10,6 @@
   import Bypass from "./screens/Bypass.svelte";
   import Telegram from "./screens/Telegram.svelte";
   import Warp from "./screens/Warp.svelte";
-  import Dns from "./screens/Dns.svelte";
   import Ai from "./screens/Ai.svelte";
   import Monitor from "./screens/Monitor.svelte";
   import SettingsScreen from "./screens/Settings.svelte";
@@ -28,7 +27,6 @@
         { id: "telegram", label: t("nav.telegram"), icon: "send" },
         { id: "ai", label: t("nav.ai"), icon: "sparkles" },
         { id: "warp", label: t("nav.warp"), icon: "cloud" },
-        { id: "dns", label: t("nav.dns"), icon: "globe" },
         { id: "monitor", label: t("nav.monitor"), icon: "activity" },
         { id: "doctor", label: t("nav.doctor"), icon: "stethoscope" },
         { id: "settings", label: t("nav.settings"), icon: "sliders" },
@@ -201,7 +199,6 @@
             "components",
             "telegram",
             "warp",
-            "dns",
             "ai",
             "monitor",
             "doctor",
@@ -349,6 +346,34 @@
           </div>
         {/if}
 
+        {#if store.data?.settings_recovery}
+          <div class="banner bad" style="max-width:1000px;margin:0 auto 14px">
+            <Icon name="info" size={20} />
+            <span class="grow">
+              {t("settingsRecovery.title")}
+              <div class="small" style="margin-top:4px;opacity:0.9">
+                {t("settingsRecovery.desc")}
+              </div>
+            </span>
+            {#if store.data.settings_recovery.backup_path}
+              <button
+                class="btn small primary"
+                onclick={() => store.recoverSettings(true)}
+                disabled={store.busy}
+              >
+                {t("settingsRecovery.restore")}
+              </button>
+            {/if}
+            <button
+              class="btn small danger"
+              onclick={() => store.recoverSettings(false)}
+              disabled={store.busy}
+            >
+              {t("settingsRecovery.reset")}
+            </button>
+          </div>
+        {/if}
+
         {#if store.appUpdate && store.screen !== "home"}
           <div class="banner update" style="max-width:1000px;margin:0 auto 14px">
             <Icon name="download" size={20} />
@@ -398,8 +423,6 @@
           <Telegram />
         {:else if store.screen === "warp"}
           <Warp />
-        {:else if store.screen === "dns"}
-          <Dns />
         {:else if store.screen === "ai"}
           <Ai />
         {:else if store.screen === "monitor"}
@@ -414,7 +437,7 @@
   </div>
 {/if}
 
-{#if store.settings && !store.settings.setup_completed}
+{#if store.settings && !store.settings.setup_completed && !store.data?.settings_recovery}
   <Wizard />
 {/if}
 

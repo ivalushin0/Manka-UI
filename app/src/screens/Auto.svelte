@@ -1,7 +1,7 @@
 <script lang="ts">
   import Icon from "../lib/Icon.svelte";
   import { store } from "../lib/store.svelte";
-  import { engineTitle, fmtTime, percent } from "../lib/utils";
+  import { desyncModes, engineTitle, fmtTime, percent } from "../lib/utils";
   import { t } from "../lib/i18n.svelte";
   import type { Engine } from "../lib/types";
 
@@ -134,11 +134,10 @@
   function prettyName(r: { name: string; template: string }): string {
     const n = (r.name ?? "").trim();
     if (n && !n.startsWith("-") && n.length <= 96) return n;
-    const modes = new Set<string>();
-    for (const m of r.template.matchAll(/--(?:lua|dpi)-desync=([a-z_]+)/g)) modes.add(m[1]);
-    if (modes.size) {
+    const modes = desyncModes(r.template);
+    if (modes.length) {
       const engine = r.template.includes("lua-desync") ? "Zapret 2" : "Zapret 1";
-      return `${engine} · ${[...modes].slice(0, 3).join(" + ")}`;
+      return `${engine} · ${modes.slice(0, 3).join(" + ")}`;
     }
     const raw = (n || r.template).replace(/\s+/g, " ");
     return raw.length > 88 ? `${raw.slice(0, 88)}…` : raw;

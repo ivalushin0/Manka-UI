@@ -148,7 +148,10 @@ pub fn rebuild_effective(paths: &Paths) -> std::io::Result<u32> {
         normalize(&text, &mut domains);
     }
     let body: String = domains.iter().map(|d| format!("{d}\n")).collect();
-    crate::util::atomic_write(&effective_hostlist_file(paths), body.as_bytes())?;
+    let file = effective_hostlist_file(paths);
+    if fs::read(&file).ok().as_deref() != Some(body.as_bytes()) {
+        crate::util::atomic_write(&file, body.as_bytes())?;
+    }
     Ok(domains.len() as u32)
 }
 

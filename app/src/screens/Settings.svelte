@@ -8,18 +8,13 @@
   import { api } from "../lib/api";
   import { locale, t } from "../lib/i18n.svelte";
   import { fmtTime } from "../lib/utils";
-  import type { RunningApp } from "../lib/types";
 
-  type Tab = "general" | "bypass" | "apps" | "network" | "components" | "updates" | "logs" | "system";
+  type Tab = "general" | "bypass" | "network" | "components" | "updates" | "logs" | "system";
   const tab = $derived((store.settingsTab as Tab) || "general");
   let confirmUninstall = $state(false);
   let ipsetText = $state("");
   let ipsetBusy = $state(false);
   let ipsetLoaded = $state(false);
-  let runningApps = $state<RunningApp[]>([]);
-  let appChoice = $state("");
-  let appsBusy = $state(false);
-  let appsLoaded = $state(false);
 
   let checkModal = $state(false);
   let includeExcluded = $state(false);
@@ -48,7 +43,6 @@
   const tabs = $derived<{ id: Tab; label: string; icon: string }[]>([
     { id: "general", label: t("settings.tabGeneral"), icon: "sliders" },
     { id: "bypass", label: t("settings.tabBypass"), icon: "shield" },
-    { id: "apps", label: t("settings.tabApps"), icon: "gamepad" },
     { id: "network", label: t("settings.tabNetwork"), icon: "globe" },
     { id: "components", label: t("nav.components"), icon: "package" },
     { id: "updates", label: t("settings.tabUpdates"), icon: "download" },
@@ -117,38 +111,6 @@
     }
   }
 
-  async function loadRunningApps() {
-    appsBusy = true;
-    try {
-      runningApps = await api.runningApps();
-      appsLoaded = true;
-      if (!runningApps.some((a) => a.path === appChoice)) appChoice = runningApps[0]?.path ?? "";
-    } catch (e) {
-      store.fail(e);
-    } finally {
-      appsBusy = false;
-    }
-  }
-
-  function addAppRule() {
-    if (!appChoice || !settings) return;
-    const app = runningApps.find((a) => a.path === appChoice);
-    if (!app) return;
-    if (settings.app_rules.some((r) => r.path.toLowerCase() === app.path.toLowerCase())) {
-      store.notify(t("settings.appAlreadyAdded"));
-      return;
-    }
-    void store.saveSettings({
-      app_rules: [...settings.app_rules, { name: app.name, path: app.path, enabled: true }],
-    });
-    store.notify(t("settings.appAdded", { name: app.name }));
-  }
-
-  function removeAppRule(path: string) {
-    if (!settings) return;
-    void store.saveSettings({ app_rules: settings.app_rules.filter((r) => r.path !== path) });
-  }
-
   $effect(() => {
     if (tab === "bypass") {
       if (!ipsetLoaded) void loadIpset();
@@ -157,7 +119,6 @@
         void store.loadListCheckReport();
       }
     }
-    if (tab === "apps" && !appsLoaded && !appsBusy) void loadRunningApps();
   });
 </script>
 
@@ -605,59 +566,6 @@
         onchange={(e) => store.saveSettings({ custom_targets: (e.target as HTMLTextAreaElement).value })}
       ></textarea>
     </label>
-  </div>
-  {/if}
-
-  {#if tab === "apps"}
-  <div class="card">
-    <div class="card-title"><Icon name="gamepad" size={18} /> {t("settings.apps")}</div>
-    <div class="small muted" style="margin-bottom:12px;line-height:1.55">
-      {t("settings.appsDesc")}
-    </div>
-    <label class="check">
-      <input
-        type="checkbox"
-        checked={settings?.app_rules_enabled ?? false}
-        onchange={(e) => store.saveSettings({ app_rules_enabled: (e.target as HTMLInputElement).checked })}
-      />
-      {t("settings.appsEnable")}
-    </label>
-
-    {#if settings?.app_rules.length}
-      <div class="list" style="margin-top:14px">
-        {#each settings.app_rules as rule (rule.path)}
-          <div class="list-item">
-            <span class="badge muted">{rule.name || "app"}</span>
-            <span class="grow small mono ellipsis" title={rule.path}>{rule.path}</span>
-            <button class="btn small ghost" onclick={() => removeAppRule(rule.path)}>
-              <Icon name="trash" size={14} />
-            </button>
-          </div>
-        {/each}
-      </div>
-    {:else}
-      <div class="empty" style="margin-top:14px">{t("settings.appsEmpty")}</div>
-    {/if}
-
-    <div class="row" style="margin-top:14px;align-items:flex-end">
-      <label class="field grow">
-        {t("settings.appsAdd")}
-        <select bind:value={appChoice} disabled={appsBusy || runningApps.length === 0}>
-          {#each runningApps as app (app.path)}
-            <option value={app.path}>{app.name} — {app.path}</option>
-          {/each}
-        </select>
-      </label>
-      <button class="btn" onclick={addAppRule} disabled={appsBusy || !appChoice}>
-        <Icon name="check" size={14} /> {t("settings.appsAddButton")}
-      </button>
-      <button class="btn small ghost" onclick={loadRunningApps} disabled={appsBusy}>
-        <Icon name="refresh" size={14} />
-      </button>
-    </div>
-    <div class="small dim" style="margin-top:10px;line-height:1.55">
-      {t("settings.appsNote")}
-    </div>
   </div>
   {/if}
 

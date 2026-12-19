@@ -2,14 +2,14 @@
   import { onMount } from "svelte";
   import Icon from "../lib/Icon.svelte";
   import { store } from "../lib/store.svelte";
-  import { copyText, engineTitle, fmtBytes, fmtTime, fmtUptime } from "../lib/utils";
+  import { copyText, engineComponentId, engineTitle, fmtBytes, fmtTime, fmtUptime } from "../lib/utils";
   import { api } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
   import type { TrafficSnapshot } from "../lib/types";
 
   const settings = $derived(store.settings);
   const zapret = $derived(
-    (store.data?.components ?? []).find((c) => c.id === (settings?.engine ?? "zapret2")),
+    (store.data?.components ?? []).find((c) => c.id === engineComponentId(settings?.engine)),
   );
   const tgws = $derived(store.data?.components.find((c) => c.id === "tgws"));
   const warp = $derived(store.data?.components.find((c) => c.id === "warp"));
@@ -166,7 +166,7 @@
       <div class="aside-metrics">
         <div>
           <span>{t("simple.latency")}</span>
-          <b>{latency != null ? `${latency} ${t("units.ms")}` : "—"}</b>
+          <b>{latency != null ? `${latency} ${t("common.ms")}` : "—"}</b>
         </div>
         <div>
           <span>{t("simple.network")}</span>
@@ -260,7 +260,7 @@
         <div class="comp-actions">
           <button
             class="btn primary"
-            onclick={() => store.installComponent("zapret")}
+            onclick={() => store.installComponent(engineComponentId(settings?.engine))}
             disabled={store.busy}
           >
             <Icon name="download" size={15} /> {t("simple.install")}

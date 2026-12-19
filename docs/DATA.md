@@ -5,8 +5,12 @@
 записи не оставляет ни обрезанный, ни пропавший файл.
 Корень данных — `<папка установки>\data` (по умолчанию `C:\Program Files\Manka\data`;
 переопределяется `MANKA_DATA_DIR`). Всё приложение и его данные живут в одной папке.
-Повреждённый `settings.json` не затирается молча: копия сохраняется рядом как
-`settings.corrupt-ГГГГММДД-ЧЧММСС.json`, событие пишется в `logs\app.log`.
+Повреждённый `settings.json` не затирается молча и не заменяется дефолтами:
+он остаётся на месте, копируется рядом как `settings.corrupt-ГГГГММДД-ЧЧММСС.json`,
+событие пишется в `logs\app.log`, а GUI показывает баннер восстановления.
+Обычные сохранения блокируются, пока пользователь явно не восстановит
+последнюю рабочую копию `settings.json.bak` или не сбросит настройки.
+Неизменившиеся файлы настроек, списков и JSON не переписываются при старте.
 
 ## settings.json
 
@@ -63,22 +67,15 @@ UAC; компоненты, `presets.json`, kits и списки остаются
   "warp_split_managed_ips": ["104.29.136.184"],
   "warp_split_voice_ips": ["104.29.136.184"],
 
-  // DNS / DoH (0.10.0). dns_backup restores the previous resolver on revert;
-  // empty static arrays mean DHCP. ipv6_mode is default | prefer_ipv4 |
-  // disable_ipv6; ipv6_backup is DisabledComponents before Manka changed it.
-  "dns_provider": "system",
-  "dns_custom_v4": "",
-  "dns_custom_v6": "",
-  "dns_custom_doh": "",
+  // Только миграция legacy-состояния системы (0.16.0 удалила управление
+  // системным DNS/DoH, hosts и IPv6). Если старая версия успела применить
+  // dns_backup или режим IPv6, апгрейд/служба/uninstall восстанавливают
+  // исходный резолвер и DisabledComponents, после чего backup очищается.
+  // Новые установки эти поля не заполняют; dns_provider, dns_custom_*,
+  // dns_local_* и ipv6_mode=default больше не используются.
   "dns_backup": null,
   "ipv6_mode": "default",
   "ipv6_backup": null,
-  // Local resolver (0.10.1): MankaHubd listens on 127.0.0.1:53 and ::1:53.
-  "dns_local_enabled": false,
-  "dns_local_provider": "cloudflare",
-  "dns_local_doh_url": "",
-  "dns_local_upstream": "1.1.1.1:53",
-  "dns_local_block_aaaa": false,
 
   "targets": ["youtube", "discord", "general", "instagram", "facebook", "tiktok", "cdn"],
   "custom_targets": "example.com",
@@ -255,9 +252,14 @@ Admin-only cache written by `zapretgui_import`:
 - `logs/engine.log` — командная строка движка (winws/winws2/ciadpi), PID, код
   выхода, stderr/stdout;
 - `logs/tgws.log` — то же для прокси;
-- `logs/hubd.log` — служба `MankaHubd`.
+- `logs/hubd.log` — служба `MankaHubd`;
+- `logs/dns-host.log` — общий loopback-резолвер AI Smart DNS и Meta Horizon DNS
+  (старт/остановка/ошибки NRPT и backoff без пользовательских данных);
+- `logs/dns-host-process.log` — stdout/stderr общего `dnsproxy.exe`.
 
-Файлы обрезаются при превышении лимита (app — 4 МБ, engine перед прогоном — 2 МБ).
+Логи действий при превышении 4 МБ ротируются: предыдущий файл сохраняется
+рядом как `<имя>.old`, вместо безвозвратного стирания содержимого. Процессные
+логи (`engine.log` и т.п.) по-прежнему ограничиваются хвостом.
 
 ## network_profiles
 
@@ -356,21 +358,17 @@ Admin-only cache written by `zapretgui_import`:
 
 Служебные файлы AI (не секреты, но производное состояние):
 
-- `data/user/ai/state.json` — канонический отчёт проверки. Его пишет GUI, а MankaHubd обновляет при фоновой автопроверке с закрытым GUI; GUI при следующем статусе переносит более свежий отчёт в `settings.ai_state`.
-- `data/user/ai/nrpt-owned.json` — снимок принадлежащих Manka NRPT-правил (GUID, display name, comment, namespaces, name servers) для отката и идемпотентной синхронизации.
+- `data/user/ai/state.json` — канонический отчёт проверки. Его пишет GUI, а MankaHubd обновляет при фоновой автопроверке с закрытым GUI; GUI переносит более свежий отчёт в `settings.ai_state`.
+- `data/user/ai/nrpt-owned.json` — снимок принадлежащих Manka AI NRPT-правил (GUID, display name, comment, namespaces, name servers) для отката и идемпотентной синхронизации.
+- `data/user/meta/nrpt-owned.json` — отдельный снимок правила `Manka Meta DNS`.
 - `data/components/aidns/v0.87.1/dnsproxy.exe`, `LICENSE`, `NOTICE.txt` — извлечённый и проверенный по SHA256 официальный AdGuard dnsproxy из встроенного архива `crates/manka-core/assets/aidns/dnsproxy-windows-amd64-v0.87.1.zip`.
-- `data/logs/ai.log` — события aidns/NRPT/автопроверки без ключей и пользовательских URL; `data/logs/aidns-process.log` — stdout/stderr dnsproxy.
-- Начиная с 0.13.0 отчёт `state.json` и зеркало `settings.ai_state` содержат `checkVersion` (`check_version` в Rust, текущая версия 5; встроенные каталоги services v2 / providers v4). Снимки без этого поля или с другой версией считаются устаревшими: они не используются для выбора провайдера/правил, а `ai_supervise` при включённой автопроверке запускает новую проверку. Кэш удалённых каталогов AI применяется только при версии не ниже встроенной (сейчас services v2, providers v4).
+- `data/logs/dns-host.log` — события общего резолвера; `data/logs/dns-host-process.log` — stdout/stderr dnsproxy.
+- Начиная с 0.13.0 отчёт `state.json` и зеркало `settings.ai_state` содержат `checkVersion` (`check_version` в Rust, текущая версия 5; встроенные каталоги services v2 / providers v4). Снимки без этого поля или с другой версией считаются устаревшими: они не используются для выбора провайдера/правил, а `dns_supervise` при включённой автопроверке запускает новую проверку. Кэш удалённых каталогов AI применяется только при версии не ниже встроенной (сейчас services v2, providers v4).
 
-Глобальные поля `dns_provider`, `dns_backup`, `dns_local_*`, `ipv6_*`, `warp_split_*` к AI-режиму не относятся и AI-командами не изменяются.
+Глобальные поля `dns_backup`, `ipv6_*`, `warp_split_*` к AI-режиму не относятся и AI-командами не изменяются. В 0.16.0 legacy-поля `dns_provider`, `dns_custom_*`, `dns_local_*` удалены из схемы; `dns_backup` и `ipv6_*` сохранены только для восстановления состояния, применённого старыми версиями.
 
-## Meta Horizon DNS (0.14.1)
+## AI Smart DNS и Meta Horizon DNS (общий резолвер с 0.16.0)
 
-`meta_horizon_dns` (bool, по умолчанию `true`; отсутствие поля в старом `settings.json` означает `true`) включает отдельный чистый DoH-путь для Meta Horizon Link. Провайдер отдаёт для `graph.oculus.com`, `www.facebook.com`, `edge-mqtt.facebook.com` и CDN-имён пустой/CNAME-only ответ, хотя публичные anycast-площадки Meta доступны по TCP/TLS. Нативный Oculus Runtime использует системный `getaddrinfo`, поэтому PAC-прокси его не спасает.
+Оба режима используют один проверенный AdGuard `dnsproxy.exe` только на `127.61.0.1:53` с публичными DoH `1.1.1.1`/`8.8.8.8`. Глобальный DNS адаптера, hosts, IPv6 и чужие NRPT-правила не изменяются; `dnsproxy` запускается скрыто, его stdout/stderr пишется в `data/logs/dns-host-process.log`. NRPT-владение остаётся раздельным: AI использует `DisplayName`/comment «Manka AI Smart DNS» и `user/ai/nrpt-owned.json`, Meta — `DisplayName` «Manka Meta DNS», comment-префикс «Manka Meta DNS;» и `user/meta/nrpt-owned.json`. У каждого владельца собственные namespaces, поэтому отключение AI снимает только AI-правило и оставляет Meta, а отключение Meta — наоборот. При падении/ошибке старта снимаются только принадлежащие Manka правила; backoff 30→60→120→240→480 с. При смене сети процесс перезапускается для сброса GeoDNS-кэша; после старта/снятия правил и смены конфигурации вызывается `flush_dns_cache`.
 
-MankaHubd запускает второй экземпляр проверенного AdGuard `dnsproxy.exe` только на `127.61.0.2:53` (отдельно от Aidns `127.61.0.1`) с публичными DoH `1.1.1.1`/`8.8.8.8` и добавляет одно собственное NRPT-правило для корней `oculus.com`, `oculuscdn.com`, `meta.com`, `facebook.com`, `facebook.net`, `fbcdn.net`, `fbsbx.com`. Глобальный DNS адаптера, hosts и чужие NRPT-правила не изменяются. При отключении `meta_horizon_dns`, остановке службы, обновлении/удалении снимаются только правила с `DisplayName` «Manka Meta DNS» или comment-префиксом «Manka Meta DNS;» и снимком GUID.
-
-- `data/user/meta/nrpt-owned.json` — снимок единственного принадлежащего Manka Meta DNS NRPT-правила (GUID, метки, namespaces, name servers).
-- `data/logs/meta-dns.log` — запуск/остановка/ошибки metadns без пользовательских данных; `data/logs/meta-dns-process.log` — stdout/stderr второго dnsproxy.
-- `dnsproxy.exe` использует тот же SHA256-проверенный компонент `data/components/aidns/v0.87.1/`, что и AI Smart DNS; отдельная копия не нужна.
-- Пересекающийся чужой NRPT namespace пропускается с предупреждением в логе; если заняты все корни, процесс останавливается и правило Manka не создаётся. Настройка не зависит от `enabled`, `ai_enabled` и `meta_pac_enabled`.
+`meta_horizon_dns` (bool, по умолчанию `true`; отсутствие поля в старом `settings.json` означает `true`) направляет через собственное NRPT-правило корни `oculus.com`, `oculuscdn.com`, `meta.com`, `facebook.com`, `facebook.net`, `fbcdn.net`, `fbsbx.com`. Провайдер отдаёт для `graph.oculus.com`, `www.facebook.com`, `edge-mqtt.facebook.com` и CDN-имён пустой/CNAME-only ответ, хотя публичные anycast-площадки Meta доступны по TCP/TLS; нативный Oculus Runtime использует системный `getaddrinfo`, поэтому PAC-прокси его не спасает. Настройка не зависит от `enabled`, `ai_enabled` и `meta_pac_enabled`: выключение обхода или AI не ломает разрешение Meta. Пересекающийся чужой NRPT namespace пропускается с предупреждением в логе; если заняты все корни единственного активного режима, процесс останавливается и правило Manka не создаётся.

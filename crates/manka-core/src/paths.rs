@@ -91,15 +91,6 @@ impl Paths {
         self.root.join("settings.json")
     }
 
-    /// User-editable hosts overrides served by the local DNS resolver.
-    pub fn hosts_file(&self) -> PathBuf {
-        self.user_dir().join("hosts.txt")
-    }
-
-    pub fn legacy_hosts_file(&self) -> PathBuf {
-        self.root.join("hosts.txt")
-    }
-
     pub fn presets_file(&self) -> PathBuf {
         self.root.join("presets.json")
     }
@@ -312,15 +303,12 @@ fn migrate_user_files(paths: &Paths) {
     if fs::create_dir_all(&user).is_err() {
         return;
     }
-    for (old, new) in [
-        (paths.legacy_settings_file(), paths.settings_file()),
-        (paths.legacy_hosts_file(), paths.hosts_file()),
-    ] {
-        if !new.exists() && old.is_file() {
-            // The old file is admin-owned; copy instead of rename so an
-            // unprivileged GUI can complete the migration after an upgrade.
-            let _ = fs::copy(old, new);
-        }
+    let old = paths.legacy_settings_file();
+    let new = paths.settings_file();
+    if !new.exists() && old.is_file() {
+        // The old file is admin-owned; copy instead of rename so an
+        // unprivileged GUI can complete the migration after an upgrade.
+        let _ = fs::copy(old, new);
     }
 }
 

@@ -412,9 +412,7 @@ async fn read_http_head(client: &mut TcpStream) -> Option<(String, Vec<u8>)> {
             return None;
         }
         buf.extend_from_slice(&tmp[..n]);
-        if let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            let head = String::from_utf8_lossy(&buf[..end + 4]).to_string();
-            let rest = buf[end + 4..].to_vec();
+        if let Some((head, rest)) = take_http_head(&buf) {
             return Some((head, rest));
         }
         if buf.len() >= 8192 {
@@ -736,13 +734,78 @@ pub fn revert_system_pac(state: &CoreState) {
 
 /// Delete our PAC and — if nothing else needs it — `ProxyEnable`. A configured
 /// `ProxyServer` keeps the switch on: the user had a manual proxy before us.
+/// Pure registry decision for cleanup: only clear `ProxyEnable` when no manual
+/// `ProxyServer` would still need it. An unrelated manual proxy keeps the
+/// switch on after removing Manka's PAC URL.
+fn should_disable_proxy_enable(proxy_server: Option<&str>) -> bool {
+    proxy_server.unwrap_or_default().trim().is_empty()
+}
+
+fn take_http_head(buf: &[u8]) -> Option<(String, Vec<u8>)> {
+    let end = buf.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = String::from_utf8_lossy(&buf[..end + 4]).to_string();
+    let rest = buf[end + 4..].to_vec();
+    Some((head, rest))
+}
+
 fn clear_own_pac() {
     let subkey = REG_KEY.trim_start_matches(r"HKCU\");
     delete_autoconfig();
-    let server = manka_core::util::reg_get_hkcu(subkey, PROXY_SERVER).unwrap_or_default();
-    if server.trim().is_empty() {
+    let server = manka_core::util::reg_get_hkcu(subkey, PROXY_SERVER);
+    if should_disable_proxy_enable(server.as_deref()) {
         let _ = manka_core::util::reg_set_dword_hkcu(subkey, PROXY_ENABLE, 0);
     }
     notify_proxy_change();
     manka_core::probe::set_meta_proxy(None);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pac_body_routes_only_selected_meta_frontends_through_local_proxy() {
+        let both = pac_body(51013, true, true);
+        assert!(both.contains("PROXY 127.0.0.1:51013; DIRECT"));
+        assert!(!both.contains("PORT"));
+        assert!(both.contains(".whatsapp.com"));
+        assert!(both.contains(".whatsapp.net"));
+        assert!(both.contains(".instagram.com"));
+        assert!(both.contains("dnsDomainIs(host, \".fna.whatsapp.net\")"));
+        assert!(both.contains("dnsDomainIs(host, \".cdninstagram.com\")"));
+        assert!(both.contains("dnsDomainIs(host, \".fbcdn.net\")"));
+
+        let whatsapp_only = pac_body(51014, true, false);
+        assert!(whatsapp_only.contains("PROXY 127.0.0.1:51014; DIRECT"));
+        assert!(whatsapp_only.contains(".whatsapp.com"));
+        assert!(!whatsapp_only.contains("instagram.com"));
+
+        let instagram_only = pac_body(51015, false, true);
+        assert!(instagram_only.contains("PROXY 127.0.0.1:51015; DIRECT"));
+        assert!(!instagram_only.contains("whatsapp.com"));
+        assert!(instagram_only.contains(".instagram.com"));
+
+        let none = pac_body(51013, false, false);
+        assert!(!none.contains("PROXY 127.0.0.1"));
+        assert!(!none.contains("PORT"));
+        assert!(none.contains("return \"DIRECT\";"));
+    }
+
+    #[test]
+    fn header_parser_splits_only_complete_http_head() {
+        assert!(take_http_head(b"GET / HTTP/1.1\r\nHost: x").is_none());
+        let (head, rest) =
+            take_http_head(b"CONNECT x:443 HTTP/1.1\r\nHost: x\r\n\r\nPAYLOAD").unwrap();
+        assert!(head.starts_with("CONNECT x:443"));
+        assert!(head.ends_with("\r\n\r\n"));
+        assert_eq!(rest, b"PAYLOAD");
+    }
+
+    #[test]
+    fn cleanup_keeps_proxy_enable_for_a_manual_server_only() {
+        assert!(should_disable_proxy_enable(None));
+        assert!(should_disable_proxy_enable(Some("   ")));
+        assert!(!should_disable_proxy_enable(Some("127.0.0.1:8080")));
+        assert!(!should_disable_proxy_enable(Some("corp-proxy:3128")));
+    }
 }
