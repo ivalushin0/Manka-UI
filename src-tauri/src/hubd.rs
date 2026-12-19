@@ -984,7 +984,14 @@ async fn ai_supervise(hub: Arc<Hub>) {
         let due = settings.enabled
             && settings.ai_enabled
             && settings.ai_auto_check
-            && now.saturating_sub(last_auto) >= AUTO_INTERVAL_MS;
+            && (now.saturating_sub(last_auto) >= AUTO_INTERVAL_MS
+                // After upgrading from a build whose check only probed the
+                // landing page, stored choices are discarded on purpose. Run a
+                // fresh auth-aware check now instead of waiting 30 minutes.
+                || !manka_core::ai::state_is_current(&manka_core::ai::effective_state(
+                    &hub.core.paths,
+                    &settings,
+                )));
         if due && !hub.ai_check_running.swap(true, Ordering::SeqCst) {
             last_auto = now;
             let hub2 = hub.clone();

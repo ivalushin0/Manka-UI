@@ -238,6 +238,17 @@ fn auth_or_challenge_host(host: &str) -> bool {
         "facebook.com",
         "github.com",
         "gitlab.com",
+        "id.twitch.tv",
+        "passport.twitch.tv",
+        "oauth.telegram.org",
+        "telegram.org",
+        "steamcommunity.com",
+        "accounts.spotify.com",
+        "linkedin.com",
+        "oauth.vk.com",
+        "oauth.yandex.ru",
+        "auth.services.adobe.com",
+        "adobelogin.com",
     ];
     SUFFIXES
         .iter()
@@ -590,12 +601,62 @@ fn detect_sso_hosts(html_lower: &str, scan: &mut PageScan) {
     if html_lower.contains("appleid.apple.com") || html_lower.contains("apple_signin") {
         push("appleid.apple.com");
     }
+    // Third-party identity SDKs/widgets often never appear as a plain <a href>:
+    // MSAL, Azure AD, Telegram Login and Twitch/Steam OAuth load from scripts.
+    if html_lower.contains("login.microsoftonline.com")
+        || html_lower.contains("login.live.com")
+        || html_lower.contains("msal-browser")
+        || html_lower.contains("msal.min.js")
+        || html_lower.contains("msal.js")
+        || html_lower.contains("msauth")
+    {
+        push("login.microsoftonline.com");
+        push("login.live.com");
+    }
+    if html_lower.contains("github.com/login/oauth") || html_lower.contains("github.com/apps/") {
+        push("github.com");
+    }
+    if html_lower.contains("gitlab.com/oauth") {
+        push("gitlab.com");
+    }
+    if html_lower.contains("oauth.telegram.org")
+        || html_lower.contains("telegram-widget.js")
+        || html_lower.contains("telegram-login")
+    {
+        push("oauth.telegram.org");
+        push("telegram.org");
+    }
+    if html_lower.contains("steamcommunity.com/openid")
+        || html_lower.contains("steampowered.com/openid")
+    {
+        push("steamcommunity.com");
+    }
+    if html_lower.contains("id.twitch.tv/oauth2") || html_lower.contains("passport.twitch.tv") {
+        push("id.twitch.tv");
+        push("passport.twitch.tv");
+    }
+    if html_lower.contains("accounts.spotify.com") {
+        push("accounts.spotify.com");
+    }
+    if html_lower.contains("patreon.com/oauth") {
+        push("patreon.com");
+    }
+    if html_lower.contains("linkedin.com/oauth") {
+        push("linkedin.com");
+    }
+    if html_lower.contains("oauth.vk.com") {
+        push("oauth.vk.com");
+    }
+    if html_lower.contains("oauth.yandex.ru") {
+        push("oauth.yandex.ru");
+    }
     for marker in [
         ("challenges.cloudflare.com", "challenges.cloudflare.com"),
         ("hcaptcha.com", "hcaptcha.com"),
         ("recaptcha.net", "recaptcha.net"),
         ("google.com/recaptcha", "www.google.com"),
         ("arkoselabs.com", "arkoselabs.com"),
+        ("funcaptcha.com", "funcaptcha.com"),
     ] {
         if html_lower.contains(marker.0) {
             push(marker.1);
@@ -1447,6 +1508,35 @@ mod tests {
         assert!(scan.high_hosts.contains("accounts.google.com"));
         assert!(scan.high_hosts.contains("discord.com"));
         assert!(scan.high_hosts.contains("x.com"));
+    }
+
+    #[test]
+    fn detects_additional_identity_sdks_and_captcha_hosts() {
+        let base = Url::parse("https://example.com/").unwrap();
+        let html = r#"
+          <script src="https://telegram.org/js/telegram-widget.js"></script>
+          <script src="https://login.microsoftonline.com/common/oauth2/v2.0/authorize"></script>
+          <script src="https://id.twitch.tv/oauth2/authorize"></script>
+          <a href="https://steamcommunity.com/openid/login?openid.return_to=x">Steam</a>
+          <form action="https://github.com/login/oauth/authorize"></form>
+          <div class="funcaptcha" data-host="funcaptcha.com"></div>
+        "#;
+        let scan = scan_html(&base, html, "example.com", true);
+        for host in [
+            "telegram.org",
+            "login.microsoftonline.com",
+            "login.live.com",
+            "id.twitch.tv",
+            "steamcommunity.com",
+            "github.com",
+            "funcaptcha.com",
+        ] {
+            assert!(scan.high_hosts.contains(host), "missing auth host {host}");
+        }
+        assert!(
+            scan.login_candidates.is_empty(),
+            "external login pages must not be fetched as probe targets"
+        );
     }
 
     #[test]

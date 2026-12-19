@@ -88,6 +88,11 @@ fn sanitize_ai_settings(settings: &mut Settings) {
         })
         .collect();
     settings.ai_overrides = cleaned;
+    // Old snapshots only verified the landing page; drop them so neither the
+    // UI nor a manual pin can keep using a provider that breaks sign-in.
+    if !ai::state_is_current(&settings.ai_state) {
+        settings.ai_state = AiState::default();
+    }
     // Normalize state to known ids and provider ids, and recompute automatic
     // choice from the stored result flags (so a forged `chosen` is ignored).
     let known_provider_ids: std::collections::HashSet<String> =

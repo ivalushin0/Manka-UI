@@ -24,6 +24,10 @@ pub const AI_DNS_PORT: u16 = 53;
 pub const AI_DOH_TIMEOUT_MS: u64 = 6000;
 pub const AI_HTTPS_TIMEOUT_MS: u64 = 10000;
 pub const AI_PROBE_CONCURRENCY: usize = 12;
+/// Version of the provider verification algorithm. A stored check made by an
+/// older build only verified the landing page and could keep routing sign-in
+/// domains to an edge that presents the wrong TLS certificate for them.
+pub const AI_CHECK_VERSION: u32 = 2;
 pub const AI_DEFAULT_UPSTREAMS: [&str; 2] =
     ["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"];
 
@@ -134,6 +138,8 @@ pub struct AiServiceResult {
     export_to = "../../../app/src/lib/generated/"
 )]
 pub struct AiState {
+    /// Verification algorithm version; zero/missing means a legacy snapshot.
+    pub check_version: u32,
     #[ts(type = "number")]
     pub checked_at: i64,
     pub services: Vec<AiServiceResult>,
@@ -570,7 +576,12 @@ pub fn state_file(paths: &Paths) -> std::path::PathBuf {
 
 pub fn read_state(paths: &Paths) -> Option<AiState> {
     let text = std::fs::read_to_string(state_file(paths)).ok()?;
-    serde_json::from_str(&text).ok()
+    let state: AiState = serde_json::from_str(&text).ok()?;
+    (state.check_version == AI_CHECK_VERSION).then_some(state)
+}
+
+pub fn state_is_current(state: &AiState) -> bool {
+    state.check_version == AI_CHECK_VERSION
 }
 
 pub fn write_state(paths: &Paths, state: &AiState) -> Result<(), String> {
@@ -585,9 +596,13 @@ pub fn write_state(paths: &Paths, state: &AiState) -> Result<(), String> {
 /// Canonical check state: the GUI mirrors it in settings.json, while the service
 /// can update the file for scheduled checks when the GUI is closed.
 pub fn effective_state(paths: &Paths, settings: &Settings) -> AiState {
-    match (read_state(paths), &settings.ai_state) {
-        (Some(file), mem) if file.checked_at >= mem.checked_at => file,
-        (_, mem) => mem.clone(),
+    let file = read_state(paths);
+    let memory = state_is_current(&settings.ai_state).then(|| settings.ai_state.clone());
+    match (file, memory) {
+        (Some(file), Some(mem)) if file.checked_at >= mem.checked_at => file,
+        (_, Some(mem)) => mem,
+        (Some(file), None) => file,
+        (None, None) => AiState::default(),
     }
 }
 
@@ -623,6 +638,9 @@ pub fn chosen_for(
     catalog: &AiCatalog,
     service_id: &str,
 ) -> Option<String> {
+    if !state_is_current(state) {
+        return None;
+    }
     let override_id = settings
         .ai_overrides
         .get(service_id)
@@ -1241,6 +1259,15 @@ pub async fn https_probe(
         let code = resp.status().as_u16();
         let ttfb = started.elapsed().as_millis() as u64;
         match mode {
+            // Secondary probe domains (API, CDN, auth0 aliases) do not share
+            // the main page's path: any HTTP response after a valid TLS
+            // handshake proves this provider edge serves the hostname.
+            "reachable" => Ok(ProbeReply {
+                ok: true,
+                ttfb_ms: ttfb,
+                exit_country: String::new(),
+                error: String::new(),
+            }),
             "status" => {
                 let ok = (200..400).contains(&code);
                 Ok(ProbeReply {
@@ -1322,12 +1349,41 @@ pub async fn https_probe(
     })
 }
 
+/// Labels that identify a sign-in/account edge rather than a static asset.
+/// Providers sometimes route the landing page correctly while their shared IP
+/// only has a certificate for that one hostname; login then dies on TLS. These
+/// domains are therefore checked over HTTPS, not only over DNS.
+fn is_auth_domain(domain: &str) -> bool {
+    domain.split('.').any(|label| {
+        matches!(
+            label,
+            "auth"
+                | "auth0"
+                | "accounts"
+                | "account"
+                | "login"
+                | "signin"
+                | "sign-in"
+                | "sso"
+                | "oauth"
+                | "oauth2"
+                | "authentication"
+                | "identity"
+                | "idp"
+        ) || label.starts_with("auth-")
+            || label.starts_with("auth0-")
+            || label.starts_with("login-")
+            || label.starts_with("signin-")
+    })
+}
+
 fn probe_domains(service: &AiService) -> Vec<String> {
     let mut out = Vec::new();
     for d in service
         .probe_domains
         .iter()
         .chain(std::iter::once(&service.probe_host))
+        .chain(service.domains.iter().filter(|d| is_auth_domain(d)))
     {
         if let Some(clean) = clean_domain(d) {
             if !out.contains(&clean) {
@@ -1336,6 +1392,44 @@ fn probe_domains(service: &AiService) -> Vec<String> {
         }
     }
     out
+}
+
+fn proxy_ips(answers: &[String], base: &HashSet<&str>, limit: usize) -> Vec<String> {
+    let mut ips = Vec::new();
+    for ip in answers {
+        if ip != "0.0.0.0" && ip != "::" && !base.contains(ip.as_str()) && !ips.contains(ip) {
+            ips.push(ip.clone());
+            if ips.len() == limit {
+                break;
+            }
+        }
+    }
+    ips
+}
+
+/// Verify that the provider edge for one extra domain actually completes TLS
+/// with a certificate valid for that exact hostname. Auth domains must also
+/// answer HTTP 2xx/3xx; API/CDN aliases may return 4xx for `/` (the transport
+/// and certificate are what matter for them).
+async fn secondary_probe(domain: &str, ips: &[String], auth: bool) -> Result<u64, String> {
+    if ips.is_empty() {
+        return Err("нет IP для проверки TLS".into());
+    }
+    let mode = if auth { "status" } else { "reachable" };
+    let probes = ips.iter().map(|ip| {
+        let domain = domain.to_string();
+        let ip = ip.clone();
+        async move { https_probe(&domain, &ip, "/", mode, "", AI_HTTPS_TIMEOUT_MS).await }
+    });
+    let replies = futures_util::future::join_all(probes).await;
+    if let Some(best) = replies.iter().filter(|r| r.ok).min_by_key(|r| r.ttfb_ms) {
+        return Ok(best.ttfb_ms);
+    }
+    let error = replies
+        .iter()
+        .find_map(|r| (!r.error.is_empty()).then(|| r.error.clone()))
+        .unwrap_or_else(|| "HTTPS не ответил".into());
+    Err(error)
 }
 
 async fn probe_pair(
@@ -1385,10 +1479,13 @@ async fn probe_pair(
     let mut covered = 0u32;
     let mut dns_ms = 0u64;
     let mut last_error = String::new();
+    let mut missing: Vec<String> = Vec::new();
     let mut host_answers: Option<Vec<String>> = None;
+    let mut resolved: HashMap<String, Vec<String>> = HashMap::new();
     for (domain, reply) in replies {
         match reply {
             Err(e) => {
+                missing.push(domain);
                 last_error = if e.contains("DoH") {
                     "DoH не ответил".into()
                 } else if e.contains("UDP timeout") {
@@ -1400,21 +1497,26 @@ async fn probe_pair(
             Ok(answer) => {
                 dns_ms = dns_ms.max(answer.elapsed_ms);
                 if answer.rcode != 0 {
+                    missing.push(domain);
                     last_error = format!("rcode {}", answer.rcode);
                     continue;
                 }
                 let Some(base) = baselines.get(&domain) else {
+                    missing.push(domain);
                     last_error = "обычный DNS не ответил".into();
                     continue;
                 };
                 if is_proxy_answer(&answer.addresses, base) {
                     covered += 1;
+                    resolved.insert(domain.clone(), answer.addresses.clone());
                     if domain == service.probe_host {
                         host_answers = Some(answer.addresses);
                     }
                 } else if answer.addresses.is_empty() {
+                    missing.push(domain);
                     last_error = "нет A-ответа".into();
                 } else {
+                    missing.push(domain);
                     last_error = "DNS не подменяется".into();
                 }
             }
@@ -1433,7 +1535,7 @@ async fn probe_pair(
                     last_error
                 }
             } else {
-                format!("частично {covered}/{total}")
+                format!("частично {covered}/{total}: {}", missing.join(", "))
             },
             ..Default::default()
         };
@@ -1479,30 +1581,81 @@ async fn probe_pair(
         let ip = ip.clone();
         async move { https_probe(&host, &ip, &path, &mode, &expect, AI_HTTPS_TIMEOUT_MS).await }
     });
-    let replies = futures_util::future::join_all(probes).await;
-    if let Some(best) = replies.iter().filter(|r| r.ok).min_by_key(|r| r.ttfb_ms) {
+    // Verify API/CDN/auth aliases concurrently with the landing-page probe.
+    // DNS alone is not enough: one popular provider maps every domain to the
+    // same edge IP, which serves chatgpt.com but presents the wrong TLS
+    // certificate for auth.openai.com/api.openai.com.
+    let extra_domains: Vec<String> = domains
+        .iter()
+        .filter(|d| d.as_str() != service.probe_host)
+        .cloned()
+        .collect();
+    let extra_probes = extra_domains.iter().map(|domain| {
+        let base: HashSet<&str> = baselines
+            .get(domain)
+            .map(|v| v.iter().map(String::as_str).collect())
+            .unwrap_or_default();
+        let answers = resolved.get(domain).cloned().unwrap_or_default();
+        let secondary_ips = proxy_ips(&answers, &base, 2);
+        let domain = domain.clone();
+        async move {
+            let auth = is_auth_domain(&domain);
+            let result = secondary_probe(&domain, &secondary_ips, auth).await;
+            (domain, result)
+        }
+    });
+    let (host_replies, extra_results) = futures_util::future::join(
+        futures_util::future::join_all(probes),
+        futures_util::future::join_all(extra_probes),
+    )
+    .await;
+    let host_ok = host_replies
+        .iter()
+        .filter(|r| r.ok)
+        .min_by_key(|r| r.ttfb_ms)
+        .cloned();
+    let failed_extra = extra_results
+        .iter()
+        .find_map(|(domain, result)| result.as_ref().err().map(|e| (domain, e)));
+    if let Some((domain, error)) = failed_extra {
         return AiProviderResult {
             provider_id: provider.id.clone(),
-            ok: true,
-            latency_ms: dns_ms + best.ttfb_ms,
+            ok: false,
+            latency_ms: 0,
             coverage: covered,
             total,
-            exit_country: best.exit_country.clone(),
-            error: String::new(),
+            exit_country: String::new(),
+            error: format!("{domain}: {error}"),
         };
     }
-    let error = replies
+    let Some(best) = host_ok else {
+        let error = host_replies
+            .iter()
+            .find_map(|r| (!r.error.is_empty()).then(|| r.error.clone()))
+            .unwrap_or_else(|| "HTTPS не ответил".into());
+        return AiProviderResult {
+            provider_id: provider.id.clone(),
+            ok: false,
+            latency_ms: dns_ms,
+            coverage: covered,
+            total,
+            exit_country: String::new(),
+            error,
+        };
+    };
+    let extra_ms = extra_results
         .iter()
-        .find_map(|r| (!r.error.is_empty()).then(|| r.error.clone()))
-        .unwrap_or_else(|| "HTTPS не подключился".into());
+        .filter_map(|(_, result)| result.as_ref().ok().copied())
+        .max()
+        .unwrap_or(0);
     AiProviderResult {
         provider_id: provider.id.clone(),
-        ok: false,
-        latency_ms: dns_ms,
+        ok: true,
+        latency_ms: dns_ms + best.ttfb_ms.max(extra_ms),
         coverage: covered,
         total,
-        exit_country: String::new(),
-        error,
+        exit_country: best.exit_country.clone(),
+        error: String::new(),
     }
 }
 
@@ -1548,6 +1701,7 @@ pub async fn check(
         .collect();
     if services.is_empty() || providers.is_empty() {
         return AiState {
+            check_version: AI_CHECK_VERSION,
             checked_at: crate::util::now_ms(),
             services: Vec::new(),
         };
@@ -1626,6 +1780,7 @@ pub async fn check(
         })
         .collect();
     AiState {
+        check_version: AI_CHECK_VERSION,
         checked_at: crate::util::now_ms(),
         services: service_results,
     }
@@ -2053,6 +2208,7 @@ mod tests {
             });
         }
         let state = AiState {
+            check_version: AI_CHECK_VERSION,
             checked_at: 1,
             services,
         };
@@ -2113,6 +2269,72 @@ mod tests {
     }
 
     #[test]
+    fn auth_domains_are_included_and_verified_beyond_landing_page() {
+        let c = catalog();
+        let chatgpt = c.services.iter().find(|s| s.id == "chatgpt").unwrap();
+        let probes = probe_domains(chatgpt);
+        for key in [
+            "chatgpt.com",
+            "api.openai.com",
+            "auth.openai.com",
+            "auth0.openai.com",
+        ] {
+            assert!(probes.contains(&key.to_string()), "missing probe {key}");
+        }
+        assert_eq!(probes.iter().filter(|d| *d == "chatgpt.com").count(), 1);
+        let grok = c.services.iter().find(|s| s.id == "grok").unwrap();
+        assert!(probe_domains(grok).contains(&"auth.grok.com".to_string()));
+        let cursor = c.services.iter().find(|s| s.id == "cursor").unwrap();
+        assert!(probe_domains(cursor).contains(&"prod.authentication.cursor.sh".to_string()));
+        assert!(is_auth_domain("accounts.x.ai"));
+        assert!(is_auth_domain("login.microsoftonline.com"));
+        assert!(!is_auth_domain("files.oaiusercontent.com"));
+        assert!(!is_auth_domain("cdn.oaistatic.com"));
+    }
+
+    #[test]
+    fn legacy_state_without_auth_verification_is_ignored() {
+        let c = catalog();
+        let settings = Settings {
+            enabled: true,
+            ai_enabled: true,
+            ai_services: vec!["chatgpt".into()],
+            ..Default::default()
+        };
+        let mut results = Vec::new();
+        for p in &c.providers {
+            results.push(AiProviderResult {
+                provider_id: p.id.clone(),
+                ok: p.id == "zombiez",
+                latency_ms: if p.id == "zombiez" { 1 } else { 0 },
+                coverage: 3,
+                total: 3,
+                ..Default::default()
+            });
+        }
+        // Serialised in the old shape (no checkVersion) — e.g. the state that
+        // selected Zombiez before sign-in edges were verified.
+        let legacy: AiState = serde_json::from_str(&format!(
+            r#"{{"checkedAt":1,"services":[{{"serviceId":"chatgpt","results":{},"chosen":"zombiez","manual":false}}]}}"#,
+            serde_json::to_string(&results).unwrap()
+        ))
+        .unwrap();
+        assert_eq!(legacy.check_version, 0);
+        assert!(!state_is_current(&legacy));
+        assert_eq!(chosen_for(&settings, &legacy, &c, "chatgpt"), None);
+        assert!(build_rules(&settings, &legacy, &c).is_empty());
+        let current = AiState {
+            check_version: AI_CHECK_VERSION,
+            ..legacy
+        };
+        assert_eq!(
+            chosen_for(&settings, &current, &c, "chatgpt").as_deref(),
+            Some("zombiez")
+        );
+        assert!(!build_rules(&settings, &current, &c).is_empty());
+    }
+
+    #[test]
     fn rules_empty_when_no_working_or_selection_empty() {
         let c = catalog();
         let mut settings = Settings {
@@ -2122,6 +2344,7 @@ mod tests {
             ..Default::default()
         };
         let state = AiState {
+            check_version: AI_CHECK_VERSION,
             checked_at: 1,
             services: vec![AiServiceResult {
                 service_id: "gemini".into(),

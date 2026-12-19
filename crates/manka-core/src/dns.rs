@@ -289,6 +289,12 @@ async fn flush_dns() {
         .await;
 }
 
+/// Drop Windows' resolver cache after Manka changes which resolver owns a
+/// namespace, so browsers do not keep an edge IP from the previous provider.
+pub async fn flush_dns_cache() {
+    flush_dns().await;
+}
+
 async fn set_family(alias: &str, family: &str, servers: &[String]) -> Result<(), String> {
     if servers.is_empty() {
         return Ok(());

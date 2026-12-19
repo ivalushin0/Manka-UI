@@ -122,6 +122,7 @@ impl AiHost {
         };
         if had_child {
             Self::log(paths, "aidns stopped");
+            manka_core::dns::flush_dns_cache().await;
         }
         cleanup
     }
@@ -372,6 +373,10 @@ impl AiHost {
                         outcome.owned_rules
                     ),
                 );
+                // The provider/rule set may have changed in this call; cached
+                // answers or DNS-over-HTTPS connection pools must not pin the
+                // browser to the previous edge/certificate.
+                manka_core::dns::flush_dns_cache().await;
             }
             Err(e) => {
                 self.record_failure(paths, &mut inner, format!("NRPT apply failed: {e}"), true)

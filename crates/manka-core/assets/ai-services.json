@@ -12,7 +12,7 @@
         "chat.openai.com", "platform.openai.com", "oaistatic.com", "cdn.oaistatic.com",
         "persistent.oaistatic.com", "oaiusercontent.com", "files.oaiusercontent.com"
       ],
-      "probeDomains": ["chatgpt.com", "api.openai.com", "cdn.oaistatic.com"],
+      "probeDomains": ["chatgpt.com", "api.openai.com", "auth.openai.com", "auth0.openai.com", "cdn.oaistatic.com"],
       "probeHost": "chatgpt.com",
       "probePath": "/cdn-cgi/trace",
       "probeMode": "trace",
