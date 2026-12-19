@@ -165,7 +165,11 @@
     const editedHosts = targets
       .map((u) => u.replace(/^https?:\/\//, "").split(/[/?#]/)[0].split(":")[0].toLowerCase())
       .filter(Boolean);
-    const domains = [...new Set([...discovered.domains, ...editedHosts])];
+    const baseDomains = discovered.domains;
+    const extraHosts = editedHosts.filter(
+      (h) => !baseDomains.some((d) => h === d || h.endsWith(`.${d}`)),
+    );
+    const domains = [...new Set([...baseDomains, ...extraHosts])];
     await store.saveSettings({
       custom_services: [
         ...(settings?.custom_services ?? []),
@@ -377,10 +381,36 @@
       {/if}
       {#if discovered}
         {#if discovered.partial}
-          <div class="banner bad" style="margin-top:10px">{t("auto.discoverPartial")}</div>
+          <div class="banner" style="margin-top:10px">
+            <Icon name="info" size={16} />
+            <span>{t("auto.discoverPassive")}</span>
+          </div>
+        {:else if discovered.sources.includes("archive")}
+          <div class="discover-info" role="status">
+            <Icon name="info" size={16} />
+            <span>{t("auto.discoverArchive")}</span>
+          </div>
         {/if}
         <div class="small dim" style="margin-top:12px">
-          {t("auto.discovered", { targets: discovered.targets.length, hosts: discovered.hosts.length })}
+          {t("auto.discovered", {
+            targets: discovered.targets.length,
+            hosts: discovered.hosts.length,
+            domains: discovered.domains.length,
+          })}
+          {#if discovered.login_urls.length}
+            · {t("auto.loginPages", { count: discovered.login_urls.length })}
+          {/if}
+        </div>
+        <div class="found-domains">
+          <div class="small dim" style="margin-bottom:6px">
+            {t("auto.foundDomainsTitle", { count: discovered.domains.length })}
+          </div>
+          <div class="domain-chips" aria-label={t("auto.foundDomainsTitle", { count: discovered.domains.length })}>
+            {#each discovered.domains as domain (domain)}
+              <span class="mono domain-chip">{domain}</span>
+            {/each}
+          </div>
+          <div class="small dim" style="margin-top:6px">{t("auto.foundDomainsHint")}</div>
         </div>
         <label class="field" style="margin-top:8px">
           {t("auto.discoveredTargets")}
@@ -495,5 +525,54 @@
   .discover-box {
     border-color: var(--accent-line);
     background: var(--accent-soft);
+  }
+
+  .discover-info {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    color: var(--text);
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+
+  .discover-info :global(svg) {
+    flex: none;
+    margin-top: 2px;
+    color: var(--accent);
+  }
+
+  .found-domains {
+    margin-top: 12px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--line-soft);
+    background: var(--inset-bg);
+  }
+
+  .domain-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 132px;
+    overflow: auto;
+  }
+
+  .domain-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--line-soft);
+    background: var(--card);
+    color: var(--text);
+    font-size: 11.5px;
+    line-height: 1.35;
+    word-break: break-all;
   }
 </style>

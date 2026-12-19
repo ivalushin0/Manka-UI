@@ -37,7 +37,7 @@ const ru = {
   "services.emptyMine": "Пока нет отдельных профилей. Запустите автоподбор или добавьте сайт, который не открывается.",
   "services.add": "Добавить сервис",
   "services.addTitle": "Новый сервис",
-  "services.addHint": "Введите адрес сайта — Manka прочитает страницу и найдёт домены и ссылки, которые должны работать.",
+  "services.addHint": "Введите адрес сайта — Manka сама прочитает страницу (или её архивную копию), найдёт страницы входа, CDN и API-домены, которые должны работать.",
   "services.custom": "свой",
   "services.meta": "Ссылок: {targets} · доменов: {domains}",
   "services.noProfile": "не подобран",
@@ -454,7 +454,7 @@ const ru = {
   "auto.serviceNamePh": "Например, Discord",
   "auto.discover": "Найти домены и ссылки",
   "auto.discovering": "Ищу домены…",
-  "auto.discovered": "Найдено ссылок: {targets}, доменов: {hosts}. Проверьте список перед сохранением.",
+  "auto.discovered": "Найдено целей: {targets} · хостов: {hosts} · доменов: {domains}. Проверьте списки перед сохранением.",
   "auto.discoverPartial": "Страницу прочитать не удалось (возможно, она уже заблокирована). Оставил основной домен — можно добавить ссылки вручную или сразу подобрать стратегию.",
   "auto.discoveredTargets": "Что проверять у этого сервиса",
   "auto.saveService": "Сохранить сервис",
@@ -947,6 +947,11 @@ const ru = {
   "ai.reportProviderNotChecked": "не проверялся · {provider}",
   "ai.reportTime": "Проверено: {time}",
   "ai.providerCount": "{ok} из {total} провайдеров работают",
+  "auto.discoverArchive": "Прямая страница не открылась, но найдена её свежая архивная копия. Домены и страницы входа собраны из реального содержимого страницы.",
+  "auto.discoverPassive": "Прямую страницу и архив прочитать не удалось. Домены собраны по DNS и сертификатам; проверьте список перед сохранением.",
+  "auto.loginPages": "страниц входа: {count}",
+  "auto.foundDomainsTitle": "Домены для обхода ({count})",
+  "auto.foundDomainsHint": "Домен покрывает и свои поддомены. В профиль попадут только эти домены.",
 };
 
 type Key = keyof typeof ru;
@@ -984,7 +989,7 @@ const en: Record<Key, string> = {
   "services.emptyMine": "No dedicated profiles yet. Run auto-select or add a site that does not open.",
   "services.add": "Add service",
   "services.addTitle": "New service",
-  "services.addHint": "Enter a site address — Manka reads the page and finds the domains and links that must work.",
+  "services.addHint": "Enter a site address — Manka reads the page (or its archived copy) and finds the sign-in pages, CDN and API domains that need to work.",
   "services.custom": "custom",
   "services.meta": "Links: {targets} · domains: {domains}",
   "services.noProfile": "not selected",
@@ -1392,7 +1397,7 @@ const en: Record<Key, string> = {
   "auto.serviceNamePh": "For example, Discord",
   "auto.discover": "Find domains and links",
   "auto.discovering": "Finding domains…",
-  "auto.discovered": "Found {targets} links and {hosts} domains. Review the list before saving.",
+  "auto.discovered": "Found {targets} targets · {hosts} hosts · {domains} domains. Review the lists before saving.",
   "auto.discoverPartial": "The page could not be read (it may already be blocked). Kept the main host — add links manually or run the selection right away.",
   "auto.discoveredTargets": "What to check for this service",
   "auto.saveService": "Save service",
@@ -1879,6 +1884,11 @@ const en: Record<Key, string> = {
   "ai.reportProviderNotChecked": "not checked · {provider}",
   "ai.reportTime": "Checked: {time}",
   "ai.providerCount": "{ok} of {total} providers work",
+  "auto.discoverArchive": "The live page could not be opened, but its recent archived copy was found. Domains and sign-in pages were collected from the real page content.",
+  "auto.discoverPassive": "Neither the live page nor an archive copy could be read. Domains were collected from DNS and certificates; review the list before saving.",
+  "auto.loginPages": "sign-in pages: {count}",
+  "auto.foundDomainsTitle": "Domains to bypass ({count})",
+  "auto.foundDomainsHint": "A domain also covers its subdomains. Only these domains are added to the profile.",
 };
 
 const uk: Record<Key, string> = {
@@ -1914,7 +1924,7 @@ const uk: Record<Key, string> = {
   "services.emptyMine": "Поки немає окремих профілів. Запустіть автодобір або додайте сайт, який не відкривається.",
   "services.add": "Додати сервіс",
   "services.addTitle": "Новий сервіс",
-  "services.addHint": "Введіть адресу сайту — Manka прочитає сторінку й знайде домени та посилання, які мають працювати.",
+  "services.addHint": "Введіть адресу сайту — Manka сама прочитає сторінку (або її архівну копію), знайде сторінки входу, CDN та API-домени, які мають працювати.",
   "services.custom": "свій",
   "services.meta": "Посилань: {targets} · доменів: {domains}",
   "services.noProfile": "не підібрано",
@@ -2322,7 +2332,7 @@ const uk: Record<Key, string> = {
   "auto.serviceNamePh": "Наприклад, Discord",
   "auto.discover": "Знайти домени й посилання",
   "auto.discovering": "Шукаю домени…",
-  "auto.discovered": "Знайдено посилань: {targets}, доменів: {hosts}. Перевірте список перед збереженням.",
+  "auto.discovered": "Знайдено цілей: {targets} · хостів: {hosts} · доменів: {domains}. Перевірте списки перед збереженням.",
   "auto.discoverPartial": "Сторінку прочитати не вдалося (можливо, вона вже заблокована). Залишив основний домен — додайте посилання вручну або одразу підберіть стратегію.",
   "auto.discoveredTargets": "Що перевіряти в цього сервісу",
   "auto.saveService": "Зберегти сервіс",
@@ -2809,6 +2819,11 @@ const uk: Record<Key, string> = {
   "ai.reportProviderNotChecked": "не перевірявся · {provider}",
   "ai.reportTime": "Перевірено: {time}",
   "ai.providerCount": "{ok} з {total} провайдерів працюють",
+  "auto.discoverArchive": "Пряма сторінка не відкрилася, але знайдено її свіжу архівну копію. Домени й сторінки входу зібрано з реального вмісту сторінки.",
+  "auto.discoverPassive": "Пряму сторінку й архів прочитати не вдалося. Домени зібрано за DNS і сертифікатами; перевірте список перед збереженням.",
+  "auto.loginPages": "сторінок входу: {count}",
+  "auto.foundDomainsTitle": "Домени для обходу ({count})",
+  "auto.foundDomainsHint": "Домен покриває й свої піддомени. У профіль потраплять лише ці домени.",
 };
 
 const dictionaries: Record<string, Record<string, string>> = { ru, en, uk };

@@ -2,8 +2,15 @@
 
 export type DiscoveredSite = { url: string, title: string, hosts: Array<string>, targets: Array<string>, domains: Array<string>, 
 /**
- * The page itself could not be read (blocked or offline); the result only
- * contains the main host. The UI keeps the service saveable so autoselect
- * can still try to restore that host.
+ * No live/archive HTML could be read. The result still carries at least
+ * the apex and seed host, plus any passive DNS/CT names that were found.
  */
-partial: boolean, };
+partial: boolean, 
+/**
+ * Content sources actually used: direct, archive, login, scripts, dns, ct.
+ */
+sources: Array<string>, 
+/**
+ * Same-site login/signup/account URLs found on the page (without query).
+ */
+login_urls: Array<string>, };
