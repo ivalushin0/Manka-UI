@@ -23,11 +23,14 @@ pub const AI_DNS_BIND: &str = "127.61.0.1";
 pub const AI_DNS_PORT: u16 = 53;
 pub const AI_DOH_TIMEOUT_MS: u64 = 6000;
 pub const AI_HTTPS_TIMEOUT_MS: u64 = 10000;
-pub const AI_PROBE_CONCURRENCY: usize = 12;
-/// Version of the provider verification algorithm. A stored check made by an
-/// older build only verified the landing page and could keep routing sign-in
-/// domains to an edge that presents the wrong TLS certificate for them.
-pub const AI_CHECK_VERSION: u32 = 2;
+/// Several provider probes run their own DNS/TLS fan-out; six concurrent
+/// checks keep latency measurements representative instead of saturating the
+/// uplink and producing false timeouts during a full catalogue check.
+pub const AI_PROBE_CONCURRENCY: usize = 6;
+/// Version of the provider verification algorithm. Version 2 added sign-in
+/// domain checks; each later bump invalidates snapshots after expanding the AI
+/// domain catalogue, static-CDN probe rules and DNS provider generation.
+pub const AI_CHECK_VERSION: u32 = 5;
 pub const AI_DEFAULT_UPSTREAMS: [&str; 2] =
     ["https://1.1.1.1/dns-query", "https://8.8.8.8/dns-query"];
 
@@ -360,16 +363,34 @@ pub fn endpoint(provider: &AiProvider) -> Option<(String, &'static str)> {
     }
 }
 
-pub fn parse_services(text: &str) -> Option<Vec<AiService>> {
+fn cached_services(text: &str) -> Option<(u32, Vec<AiService>)> {
     let file: AiServicesFile = serde_json::from_str(text).ok()?;
     let services = sanitize_services(&file);
-    (!services.is_empty()).then_some(services)
+    (!services.is_empty()).then_some((file.version, services))
+}
+
+fn cached_providers(text: &str) -> Option<(u32, Vec<AiProvider>)> {
+    let file: AiProvidersFile = serde_json::from_str(text).ok()?;
+    let providers = sanitize_providers(&file);
+    (!providers.is_empty()).then_some((file.version, providers))
+}
+
+fn builtin_versions() -> (u32, u32) {
+    let services = serde_json::from_str::<AiServicesFile>(BUILTIN_AI_SERVICES_JSON)
+        .map(|f| f.version)
+        .unwrap_or(0);
+    let providers = serde_json::from_str::<AiProvidersFile>(BUILTIN_AI_PROVIDERS_JSON)
+        .map(|f| f.version)
+        .unwrap_or(0);
+    (services, providers)
+}
+
+pub fn parse_services(text: &str) -> Option<Vec<AiService>> {
+    cached_services(text).map(|(_, services)| services)
 }
 
 pub fn parse_providers(text: &str) -> Option<Vec<AiProvider>> {
-    let file: AiProvidersFile = serde_json::from_str(text).ok()?;
-    let providers = sanitize_providers(&file);
-    (!providers.is_empty()).then_some(providers)
+    cached_providers(text).map(|(_, providers)| providers)
 }
 
 fn sanitize_services(file: &AiServicesFile) -> Vec<AiService> {
@@ -495,12 +516,22 @@ pub fn builtin_catalog() -> AiCatalog {
     }
 }
 
-/// Load the sanitized catalog, preferring the last validated remote copy cached in
-/// settings, and falling back to the built-ins on malformed/empty cache data.
+/// Load the sanitized catalog. A cached remote copy is used only when its
+/// schema version is at least the bundled one; otherwise new built-in
+/// providers/services shipped by a Manka update would stay invisible for up
+/// to a day (or forever when the remote repository still serves an older
+/// version). Older snapshots remain harmless on disk and are superseded.
 pub fn catalog_from_settings(settings: &Settings) -> AiCatalog {
     let builtin = builtin_catalog();
-    let services = parse_services(&settings.ai_catalog_services).unwrap_or(builtin.services);
-    let providers = parse_providers(&settings.ai_catalog_providers).unwrap_or(builtin.providers);
+    let (builtin_services, builtin_providers) = builtin_versions();
+    let services = match cached_services(&settings.ai_catalog_services) {
+        Some((version, list)) if version >= builtin_services => list,
+        _ => builtin.services,
+    };
+    let providers = match cached_providers(&settings.ai_catalog_providers) {
+        Some((version, list)) if version >= builtin_providers => list,
+        _ => builtin.providers,
+    };
     AiCatalog {
         services,
         providers,
@@ -1179,11 +1210,18 @@ where
 {
     let mut out = Vec::new();
     let mut stream = resp.bytes_stream();
+    // Per-chunk timeout alone lets a provider that drips bytes slowly keep a
+    // probe (and therefore the whole auto-check) busy forever. Keep the
+    // generous allowance for Gemini's ~0.84 MB SPA title, but enforce an
+    // absolute three-timeout ceiling for the complete body read.
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms.saturating_mul(3).max(15_000));
     loop {
-        // Idle/socket timeout per chunk, not a total download deadline: Gemini's
-        // SPA title lives after ~0.84 MB and can legitimately take >10 s on a
-        // slow provider while still being a working service.
-        let next = tokio::time::timeout(Duration::from_millis(timeout_ms), stream.next())
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err("HTTPS body timeout".to_string());
+        }
+        let wait = Duration::from_millis(timeout_ms).min(remaining);
+        let next = tokio::time::timeout(wait, stream.next())
             .await
             .map_err(|_| "HTTPS body timeout".to_string())?;
         let Some(chunk) = next else {
@@ -1354,7 +1392,16 @@ pub async fn https_probe(
 /// only has a certificate for that one hostname; login then dies on TLS. These
 /// domains are therefore checked over HTTPS, not only over DNS.
 fn is_auth_domain(domain: &str) -> bool {
-    domain.split('.').any(|label| {
+    let mut labels = domain.split('.');
+    let first = labels.next().unwrap_or("");
+    // Static assets used by an identity page (cdn.auth0.com, static.*) can be
+    // loaded directly even when the provider does not hijack that CDN. They
+    // belong in the routing list but must not disqualify a provider from
+    // signing in; testing them as an auth endpoint rejected nine good nodes.
+    if matches!(first, "cdn" | "static" | "assets" | "img" | "js" | "files") {
+        return false;
+    }
+    labels.chain(std::iter::once(first)).any(|label| {
         matches!(
             label,
             "auth"
@@ -1996,8 +2043,24 @@ mod tests {
     #[test]
     fn builtin_catalog_valid_and_complete() {
         let c = catalog();
-        assert_eq!(c.services.len(), 13);
-        assert_eq!(c.providers.len(), 11);
+        assert_eq!(c.services.len(), 15);
+        assert_eq!(c.providers.len(), 16);
+        for (id, endpoint) in [
+            ("magicinfo", "https://api.magicinfo.art/dns-query"),
+            ("magicinfo_8443", "https://api.magicinfo.art:8443/dns-query"),
+            ("dagami_luma", "https://luma.dagami.ru/dns-query"),
+            ("lunemi", "https://lunemi.ru/dns-query"),
+            ("xrock_de", "https://dns2.xrock.cc/dns-query"),
+            ("weave", "https://dns.weavevpn.com/dns-query"),
+            ("bezmezhau_sync", "https://sync.bezmezhau.com/dns-query"),
+        ] {
+            let p = c
+                .providers
+                .iter()
+                .find(|p| p.id == id)
+                .unwrap_or_else(|| panic!("missing provider {id}"));
+            assert_eq!(p.doh, endpoint);
+        }
         let ids: Vec<&str> = c.services.iter().map(|s| s.id.as_str()).collect();
         for id in [
             "chatgpt",
@@ -2006,6 +2069,8 @@ mod tests {
             "grok",
             "copilot",
             "perplexity",
+            "openrouter",
+            "qwen",
             "cursor",
             "github_copilot",
             "adobe_firefly",
@@ -2017,7 +2082,45 @@ mod tests {
             assert!(ids.contains(&id), "missing {id}");
         }
         let gemini = c.services.iter().find(|s| s.id == "gemini").unwrap();
-        assert_eq!(gemini.domains.len(), 33);
+        assert_eq!(gemini.domains.len(), 63);
+        for key in [
+            "ai.studio",
+            "alkalicore-pa.clients6.google.com",
+            "notebooklm.googleapis.com",
+            "notebook.google.com",
+            "opal.withgoogle.com",
+            "flowmusic.app",
+            "signaler-pa.clients6.google.com",
+            "antigravity-pa.googleapis.com",
+        ] {
+            assert!(
+                gemini.domains.contains(&key.to_string()),
+                "missing domain {key}"
+            );
+        }
+        let chatgpt = c.services.iter().find(|s| s.id == "chatgpt").unwrap();
+        assert_eq!(chatgpt.domains.len(), 30);
+        for key in [
+            "webrtc.chatgpt.com",
+            "operator.chatgpt.com",
+            "sora.chatgpt.com",
+            "tcr9i.chat.openai.com",
+            "sora.com",
+            "videos.openai.com",
+            "cdn.auth0.com",
+            "android.apis.google.com",
+        ] {
+            assert!(
+                chatgpt.domains.contains(&key.to_string()),
+                "missing domain {key}"
+            );
+        }
+        assert!(
+            !probe_domains(chatgpt).contains(&"cdn.auth0.com".to_string()),
+            "static auth0 CDN reachable directly must not be an auth-endpoint probe"
+        );
+        assert!(!is_auth_domain("cdn.auth0.com"));
+        assert!(!is_auth_domain("static.login.example.com"));
         for key in [
             "gemini.google.com",
             "robinfrontend-pa.googleapis.com",
@@ -2049,6 +2152,31 @@ mod tests {
         assert_eq!(zombiez.udp, "186.243.168.31");
         let magic = c.providers.iter().find(|p| p.id == "magicdns").unwrap();
         assert_eq!(magic.doh, "https://dns.magicdns.ru/dns-query");
+    }
+
+    #[test]
+    fn older_cached_catalog_does_not_hide_new_builtin_providers() {
+        let mut settings = Settings {
+            // v1/v3 caches from the old remote repository must not hide the
+            // bundled v2/v4 catalogues.
+            ai_catalog_services: r#"{"version":1,"services":[{"id":"old_only","domains":["old.example"]}]}"#.into(),
+            ai_catalog_providers: r#"{"version":3,"providers":[{"id":"old_only","doh":"https://old.example/dns-query"}]}"#.into(),
+            ..Default::default()
+        };
+        let c = catalog_from_settings(&settings);
+        assert!(c.providers.iter().any(|p| p.id == "lunemi"));
+        assert!(c.providers.iter().any(|p| p.id == "magicinfo"));
+        assert!(!c.providers.iter().any(|p| p.id == "old_only"));
+        assert!(c.services.iter().any(|s| s.id == "gemini"));
+        assert!(!c.services.iter().any(|s| s.id == "old_only"));
+        // A cache with an equal/newer schema version still wins so remote
+        // provider updates and retirements continue to work.
+        settings.ai_catalog_providers =
+            r#"{"version":4,"providers":[{"id":"remote_only","doh":"https://new.example/dns-query"}]}"#
+                .into();
+        let c = catalog_from_settings(&settings);
+        assert_eq!(c.providers.len(), 1);
+        assert_eq!(c.providers[0].id, "remote_only");
     }
 
     #[test]
@@ -2224,7 +2352,7 @@ mod tests {
         assert_eq!(rules.len(), 2);
         let magic = rules.iter().find(|r| r.provider_id == "magicdns").unwrap();
         assert_eq!(magic.kind, "doh");
-        assert_eq!(magic.domains.len(), 33);
+        assert_eq!(magic.domains.len(), 63);
         assert!(magic
             .domains
             .contains(&"appsgenaiserver-pa.clients6.google.com".to_string()));
@@ -2262,7 +2390,7 @@ mod tests {
         assert!(rules.iter().any(|r| r
             .domains
             .iter()
-            .all(|d| !d.contains("google.com") || d.contains("gemini"))));
+            .all(|d| d != "accounts.google.com" && d != "myaccount.google.com")));
         // Disabled mode produces no rules.
         settings.ai_enabled = false;
         assert!(build_rules(&settings, &state, &c).is_empty());

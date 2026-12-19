@@ -318,6 +318,6 @@ Admin-only cache written by `zapretgui_import`:
 - `data/user/ai/nrpt-owned.json` — снимок принадлежащих Manka NRPT-правил (GUID, display name, comment, namespaces, name servers) для отката и идемпотентной синхронизации.
 - `data/components/aidns/v0.87.1/dnsproxy.exe`, `LICENSE`, `NOTICE.txt` — извлечённый и проверенный по SHA256 официальный AdGuard dnsproxy из встроенного архива `crates/manka-core/assets/aidns/dnsproxy-windows-amd64-v0.87.1.zip`.
 - `data/logs/ai.log` — события aidns/NRPT/автопроверки без ключей и пользовательских URL; `data/logs/aidns-process.log` — stdout/stderr dnsproxy.
-- Начиная с 0.13.0 отчёт `state.json` и зеркало `settings.ai_state` содержат `checkVersion` (`check_version` в Rust, текущая версия 2). Снимки без этого поля или с другой версией считаются устаревшими: они не используются для выбора провайдера/правил, а `ai_supervise` при включённой автопроверке запускает новую проверку.
+- Начиная с 0.13.0 отчёт `state.json` и зеркало `settings.ai_state` содержат `checkVersion` (`check_version` в Rust, текущая версия 5; встроенные каталоги services v2 / providers v4). Снимки без этого поля или с другой версией считаются устаревшими: они не используются для выбора провайдера/правил, а `ai_supervise` при включённой автопроверке запускает новую проверку. Кэш удалённых каталогов AI применяется только при версии не ниже встроенной (сейчас services v2, providers v4).
 
 Глобальные поля `dns_provider`, `dns_backup`, `dns_local_*`, `ipv6_*`, `warp_split_*` к AI-режиму не относятся и AI-командами не изменяются.
