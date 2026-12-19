@@ -26,6 +26,7 @@ export type { HistoryRun } from "./HistoryRun";
 export type { HostFailure } from "./HostFailure";
 export type { HostlistCheckProgress } from "./HostlistCheckProgress";
 export type { HostlistCheckReport } from "./HostlistCheckReport";
+export type { InstalledApp } from "./InstalledApp";
 export type { IpBlockInfo } from "./IpBlockInfo";
 export type { KitInfo } from "./KitInfo";
 export type { KitOutcome } from "./KitOutcome";

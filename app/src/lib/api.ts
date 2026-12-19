@@ -85,6 +85,7 @@ export const api = {
   ipsetBuild: (kind: string) => invoke<string>("ipset_build", { kind }),
   trafficSnapshot: () => invoke<import("./types").TrafficSnapshot>("traffic_snapshot"),
   runningApps: () => invoke<import("./types").RunningApp[]>("running_apps"),
+  scanInstalledApps: () => invoke<import("./types").InstalledApp[]>("scan_installed_apps"),
   storeRefresh: () => invoke<number>("store_refresh"),
   storeItems: () => invoke<StoreItem[]>("store_items"),
   storeInstall: (storeId: string) => invoke<string>("store_install", { storeId }),

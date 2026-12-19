@@ -5,6 +5,7 @@
 //! autoselection. The Tauri shell only wires commands and events to this crate.
 
 pub mod ai;
+pub mod apps;
 pub mod args;
 pub mod autoselect;
 pub mod builtin;

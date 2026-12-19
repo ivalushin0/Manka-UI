@@ -362,6 +362,7 @@ pub fn run() {
             ipset_build,
             traffic_snapshot,
             running_apps,
+            scan_installed_apps,
             store_refresh,
             store_items,
             store_install,

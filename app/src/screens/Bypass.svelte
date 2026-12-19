@@ -3,6 +3,7 @@
   import Auto from "./Auto.svelte";
   import Strategies from "./Strategies.svelte";
   import Services from "./Services.svelte";
+  import Apps from "./Apps.svelte";
   import { store } from "../lib/store.svelte";
   import { t } from "../lib/i18n.svelte";
 
@@ -27,12 +28,17 @@
     <button class:on={tab === "services"} onclick={() => store.setBypassTab("services")}>
       <Icon name="globe" size={15} /> {t("bypass.tabServices")}
     </button>
+    <button class:on={tab === "apps"} onclick={() => store.setBypassTab("apps")}>
+      <Icon name="gamepad" size={15} /> {t("bypass.tabApps")}
+    </button>
   </div>
 
   {#if tab === "auto"}
     <Auto embedded />
   {:else if tab === "services"}
     <Services embedded />
+  {:else if tab === "apps"}
+    <Apps embedded />
   {:else}
     <Strategies embedded />
   {/if}

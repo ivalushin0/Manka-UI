@@ -12,6 +12,7 @@ import type {
   HostFailure,
   HostlistCheckProgress,
   HostlistCheckReport,
+  InstalledApp,
   ListsStatus,
   ServiceChoice,
   Engine,
@@ -43,7 +44,7 @@ export type Screen =
   | "logs";
 
 export type UiMode = "simple" | "advanced";
-export type BypassTab = "auto" | "strategies" | "services";
+export type BypassTab = "auto" | "strategies" | "services" | "apps";
 
 function savedMode(): UiMode {
   try {
@@ -56,7 +57,7 @@ function savedMode(): UiMode {
 function savedBypassTab(): BypassTab {
   try {
     const value = localStorage.getItem("manka.bypassTab");
-    if (value === "strategies" || value === "services") return value;
+    if (value === "strategies" || value === "services" || value === "apps") return value;
     return "auto";
   } catch {
     return "auto";
@@ -92,6 +93,14 @@ class Store {
   progress = $state<Record<string, Progress>>({});
   auto = $state<AutoState | null>(null);
   autoBusy = $state(false);
+
+  /** Installed-program inventory; kept in the store so switching sub-tabs does
+   *  not rescan or lose probe results. */
+  installedApps = $state<InstalledApp[]>([]);
+  appsScanned = $state(false);
+  appsScanBusy = $state(false);
+  appChecking = $state<Record<string, boolean>>({});
+  appResults = $state<Record<string, SiteResult[]>>({});
 
   storeItems = $state<StoreItem[]>([]);
   storeLoading = $state(false);
@@ -945,6 +954,76 @@ class Store {
     }
   }
 
+  /**
+   * Scan installed desktop programs, then probe only the apps whose network
+   * fingerprints are known. Probing is read-only (it does not launch apps or
+   * replace the active strategy) and runs with at most three app checks at a
+   * time so the user's connection is not saturated.
+   */
+  async scanApps() {
+    if (this.appsScanBusy) return;
+    this.appsScanBusy = true;
+    this.appResults = {};
+    this.appChecking = {};
+    try {
+      this.installedApps = await api.scanInstalledApps();
+      this.appsScanned = true;
+      const s = this.settings;
+      const queue = this.installedApps.filter((a) => a.targets.length > 0);
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < queue.length) {
+          const app = queue[cursor++];
+          this.appChecking = { ...this.appChecking, [app.id]: true };
+          try {
+            const results = await api.probeTargets(
+              app.targets,
+              s?.autoselect_requests ?? 2,
+              s?.autoselect_timeout ?? 8,
+            );
+            this.appResults = { ...this.appResults, [app.id]: results };
+          } catch {
+            // One unavailable app check must not discard the inventory or the
+            // results of other apps. The row stays "Not checked" and can be
+            // retried individually.
+          } finally {
+            const next = { ...this.appChecking };
+            delete next[app.id];
+            this.appChecking = next;
+          }
+        }
+      };
+      await Promise.all(
+        Array.from({ length: Math.min(3, queue.length) }, () => worker()),
+      );
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      this.appsScanBusy = false;
+    }
+  }
+
+  /** Re-probe one installed app against the current bypass state. */
+  async checkApp(app: InstalledApp) {
+    if (!app.targets.length || this.appChecking[app.id]) return;
+    const s = this.settings;
+    this.appChecking = { ...this.appChecking, [app.id]: true };
+    try {
+      const results = await api.probeTargets(
+        app.targets,
+        s?.autoselect_requests ?? 2,
+        s?.autoselect_timeout ?? 8,
+      );
+      this.appResults = { ...this.appResults, [app.id]: results };
+    } catch (e) {
+      this.fail(e);
+    } finally {
+      const next = { ...this.appChecking };
+      delete next[app.id];
+      this.appChecking = next;
+    }
+  }
+
   async startAuto(scope?: AutoScope) {
     const s = this.settings;
     if (!s) return;
@@ -1069,7 +1148,7 @@ class Store {
       });
       await this.refresh();
       this.notify(t("store.compositeApplied", { name: saved.name }));
-      this.bypassTab = "services";
+      this.bypassTab = scope.returnTab ?? "services";
       this.screen = "bypass";
     });
   }

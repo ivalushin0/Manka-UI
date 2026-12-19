@@ -25,3 +25,10 @@ pub fn running_apps() -> Vec<RunningApp> {
     list.sort_by_key(|a| a.name.to_lowercase());
     list
 }
+
+/// Inventory installed desktop programs and attach known network profiles.
+/// Runs in the daemon/GUI without showing a console and never launches apps.
+#[tauri::command]
+pub async fn scan_installed_apps() -> Result<Vec<manka_core::apps::InstalledApp>, String> {
+    manka_core::apps::scan_installed().await
+}

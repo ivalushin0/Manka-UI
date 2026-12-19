@@ -445,6 +445,9 @@ fn scoped_primary_url(settings: &Settings, request: &AutoRequest) -> Option<Stri
         let url = service.url.trim();
         return (!url.is_empty()).then(|| url.to_string());
     }
+    if let Some(url) = crate::apps::primary_url_for_profile_key(id) {
+        return Some(url);
+    }
     crate::TARGET_GROUPS
         .iter()
         .find(|(group_id, _, _)| *group_id == id)
@@ -1191,6 +1194,14 @@ mod tests {
         assert_eq!(
             scoped_primary_url(&settings, &group).as_deref(),
             Some("https://www.youtube.com/")
+        );
+        let app = AutoRequest {
+            service_id: Some("app:steam".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            scoped_primary_url(&settings, &app).as_deref(),
+            Some("https://store.steampowered.com/")
         );
         let global = AutoRequest::default();
         assert!(scoped_primary_url(&settings, &global).is_none());
