@@ -675,6 +675,9 @@ const ru = {
   "settings.metaPac": "Локальный PAC для WhatsApp/Instagram",
   "settings.metaPacDesc":
     "Включает системный PAC-прокси Manka для обхода IP-блокировок Meta. Если выключить, Manka не трогает настройки прокси Windows; локальный сервер остаётся в режиме ожидания.",
+  "settings.metaHorizonDns": "Локальный DNS для Meta Horizon Link",
+  "settings.metaHorizonDnsDesc":
+    "Направляет домены Oculus, Meta и Facebook через локальный DoH-резолвер Manka в обход DNS-фильтрации провайдера. Нужен для входа и загрузки Meta Horizon Link; DNS сетевого адаптера и файл hosts не меняются.",
   "settings.gameFilter": "Игровой фильтр (TCP/UDP)",
   "settings.gameFilterDesc":
     "Расширяет захват WinDivert на игровые порты и добавляет отдельный профиль обхода. Не включает игры «магически»: помогает только там, где провайдер режет игровой трафик.",
@@ -1617,6 +1620,9 @@ const en: Record<Key, string> = {
   "settings.metaPac": "Local PAC for WhatsApp/Instagram",
   "settings.metaPacDesc":
     "Publishes Manka's PAC proxy in Windows to work around Meta IP blocks. When off, Manka leaves Windows proxy settings alone; the local server stays in standby.",
+  "settings.metaHorizonDns": "Local DNS for Meta Horizon Link",
+  "settings.metaHorizonDnsDesc":
+    "Resolves Oculus, Meta and Facebook domains through Manka's local DoH resolver to bypass provider DNS filtering. Required for Meta Horizon Link sign-in and content; adapter DNS and the hosts file are not changed.",
   "settings.gameFilter": "Game filter (TCP/UDP)",
   "settings.gameFilterDesc":
     "Widens WinDivert capture to game ports and adds a separate bypass profile. It does not magically fix games: it only helps where the provider throttles game traffic.",
@@ -2556,6 +2562,9 @@ const uk: Record<Key, string> = {
   "settings.metaPac": "Локальний PAC для WhatsApp/Instagram",
   "settings.metaPacDesc":
     "Публікує PAC-проксі Manka у Windows для обходу IP-блокувань Meta. Коли вимкнено, Manka не чіпає налаштування проксі Windows; локальний сервер залишається в режимі очікування.",
+  "settings.metaHorizonDns": "Локальний DNS для Meta Horizon Link",
+  "settings.metaHorizonDnsDesc":
+    "Спрямовує домени Oculus, Meta і Facebook через локальний DoH-резолвер Manka в обхід DNS-фільтрації провайдера. Потрібен для входу та завантаження Meta Horizon Link; DNS мережевого адаптера й файл hosts не змінюються.",
   "settings.gameFilter": "Ігровий фільтр (TCP/UDP)",
   "settings.gameFilterDesc":
     "Розширює захоплення WinDivert на ігрові порти й додає окремий профіль обходу. Це не «магія»: допомагає лише там, де провайдер ріже ігровий трафік.",

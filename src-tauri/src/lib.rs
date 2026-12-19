@@ -5,6 +5,8 @@ mod commands;
 mod engine;
 mod hub_client;
 mod hubd;
+mod meta_dns;
+mod meta_nrpt;
 mod network_watch;
 mod state;
 mod tray;
@@ -161,6 +163,11 @@ pub fn run() {
                 // owns the engine. Without the service the engine still needs
                 // administrator rights, so keep the old UAC relaunch there.
                 let service_active = crate::hub_client::is_active().await;
+                // Reset a previous `stop_all` hold on the service-owned Meta DNS. The setting
+                // itself stays in settings.json and is reconciled by the daemon every few seconds.
+                if service_active {
+                    let _ = crate::hub_client::meta_dns_apply().await;
+                }
                 if !manka_core::util::dir_writable(&state.paths.user_dir()) {
                     if !manka_core::util::is_elevated() {
                         app_log(&state, "user data folder is not writable: relaunching with UAC");

@@ -25,6 +25,10 @@ UAC; компоненты, `presets.json`, kits и списки остаются
   "fake_sni": "www.google.com",
   "block_quic": true,
   "discord_voice": true,              // UDP voice/STUN profile for Discord
+  "meta_pac_enabled": true,           // local PAC for WhatsApp/Instagram
+  "meta_pac_whatsapp": true,
+  "meta_pac_instagram": true,
+  "meta_horizon_dns": true,           // clean DoH NRPT path for Meta Horizon Link; added in 0.14.1, missing => true
   "game_filter_mode": "off",          // off | tcp | udp | all
   "game_filter_tcp": "1024-65535",
   "game_filter_udp": "1024-65535",
@@ -321,3 +325,14 @@ Admin-only cache written by `zapretgui_import`:
 - Начиная с 0.13.0 отчёт `state.json` и зеркало `settings.ai_state` содержат `checkVersion` (`check_version` в Rust, текущая версия 5; встроенные каталоги services v2 / providers v4). Снимки без этого поля или с другой версией считаются устаревшими: они не используются для выбора провайдера/правил, а `ai_supervise` при включённой автопроверке запускает новую проверку. Кэш удалённых каталогов AI применяется только при версии не ниже встроенной (сейчас services v2, providers v4).
 
 Глобальные поля `dns_provider`, `dns_backup`, `dns_local_*`, `ipv6_*`, `warp_split_*` к AI-режиму не относятся и AI-командами не изменяются.
+
+## Meta Horizon DNS (0.14.1)
+
+`meta_horizon_dns` (bool, по умолчанию `true`; отсутствие поля в старом `settings.json` означает `true`) включает отдельный чистый DoH-путь для Meta Horizon Link. Провайдер отдаёт для `graph.oculus.com`, `www.facebook.com`, `edge-mqtt.facebook.com` и CDN-имён пустой/CNAME-only ответ, хотя публичные anycast-площадки Meta доступны по TCP/TLS. Нативный Oculus Runtime использует системный `getaddrinfo`, поэтому PAC-прокси его не спасает.
+
+MankaHubd запускает второй экземпляр проверенного AdGuard `dnsproxy.exe` только на `127.61.0.2:53` (отдельно от Aidns `127.61.0.1`) с публичными DoH `1.1.1.1`/`8.8.8.8` и добавляет одно собственное NRPT-правило для корней `oculus.com`, `oculuscdn.com`, `meta.com`, `facebook.com`, `facebook.net`, `fbcdn.net`, `fbsbx.com`. Глобальный DNS адаптера, hosts и чужие NRPT-правила не изменяются. При отключении `meta_horizon_dns`, остановке службы, обновлении/удалении снимаются только правила с `DisplayName` «Manka Meta DNS» или comment-префиксом «Manka Meta DNS;» и снимком GUID.
+
+- `data/user/meta/nrpt-owned.json` — снимок единственного принадлежащего Manka Meta DNS NRPT-правила (GUID, метки, namespaces, name servers).
+- `data/logs/meta-dns.log` — запуск/остановка/ошибки metadns без пользовательских данных; `data/logs/meta-dns-process.log` — stdout/stderr второго dnsproxy.
+- `dnsproxy.exe` использует тот же SHA256-проверенный компонент `data/components/aidns/v0.87.1/`, что и AI Smart DNS; отдельная копия не нужна.
+- Пересекающийся чужой NRPT namespace пропускается с предупреждением в логе; если заняты все корни, процесс останавливается и правило Manka не создаётся. Настройка не зависит от `enabled`, `ai_enabled` и `meta_pac_enabled`.

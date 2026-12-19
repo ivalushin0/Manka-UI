@@ -397,3 +397,17 @@ pub async fn ai_apply() -> Option<Result<manka_core::ai::AiRuntimeStatus, String
     let value = call("ai_apply").await?;
     Some(value.and_then(ai_status_from))
 }
+
+/// Reset the service's stop hold and reconcile Meta Horizon DNS immediately.
+/// `None` means MankaHubd is absent; Meta DNS, like Smart DNS, is daemon-owned.
+pub async fn meta_dns_apply() -> Option<Result<(), String>> {
+    let value = call("meta_dns_apply").await?;
+    Some(match value {
+        Ok(v) if v["ok"].as_bool() == Some(true) => Ok(()),
+        Ok(v) => Err(v["error"]
+            .as_str()
+            .unwrap_or("hubd Meta DNS apply failed")
+            .into()),
+        Err(e) => Err(e),
+    })
+}

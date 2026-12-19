@@ -428,8 +428,14 @@ pub async fn full_uninstall(
     // 2. autostart: scheduled task + Run key (apply_autostart removes both)
     let _ = apply_autostart(&state, false);
 
-    // 3. system proxy (WhatsApp PAC) — only if it is ours
+    // 3. system proxy (WhatsApp PAC) and service-owned Meta DNS rule — only if ours
     crate::whatsapp_media::revert_system_pac(&state);
+    if let Err(e) = crate::meta_nrpt::clear_owned(&state.paths).await {
+        app_log(
+            &state,
+            &format!("Meta DNS NRPT cleanup on uninstall failed: {e}"),
+        );
+    }
 
     // 3b. DNS / DoH: restore the previous resolver and the IPv6 preference
     // before deleting settings, otherwise the system stays on Manka's DNS.

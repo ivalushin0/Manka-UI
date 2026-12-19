@@ -180,6 +180,14 @@ pub struct Settings {
     pub meta_pac_whatsapp: bool,
     #[serde(default = "default_true")]
     pub meta_pac_instagram: bool,
+    /// Clean DoH resolution for Meta Horizon Link's native runtime and UI
+    /// (`oculus.com`, `meta.com`, `facebook.com` and their CDN names). The
+    /// provider returns NXDOMAIN/CNAME-only answers for these subdomains even
+    /// when public Meta edges are reachable. This is independent of the PAC
+    /// switch: it redirects only Manka-owned NRPT namespaces to a private
+    /// loopback resolver and never edits adapter DNS or the hosts file.
+    #[serde(default = "default_true")]
+    pub meta_horizon_dns: bool,
     /// off | tcp | udp | all. Widens WinDivert capture to the high game
     /// ports and adds the matching desync profile. Off by default: a wide
     /// UDP filter can interfere with games that do not need help.
@@ -399,6 +407,7 @@ impl Default for Settings {
             meta_pac_enabled: true,
             meta_pac_whatsapp: true,
             meta_pac_instagram: true,
+            meta_horizon_dns: true,
             game_filter_mode: "off".into(),
             game_filter_tcp: default_game_ports(),
             game_filter_udp: default_game_ports(),
@@ -975,6 +984,18 @@ mod tests {
         s.migrate();
         assert_eq!(s.targets, vec!["youtube", "tiktok"]);
         assert_eq!(s.autoselect_targets, s.targets);
+    }
+
+    #[test]
+    fn meta_horizon_dns_defaults_on_for_existing_settings() {
+        let mut value = serde_json::to_value(Settings::default()).unwrap();
+        value.as_object_mut().unwrap().remove("meta_horizon_dns");
+        let old: Settings = serde_json::from_value(value).unwrap();
+        assert!(old.meta_horizon_dns);
+        let mut off = serde_json::to_value(Settings::default()).unwrap();
+        off["meta_horizon_dns"] = serde_json::json!(false);
+        let explicit: Settings = serde_json::from_value(off).unwrap();
+        assert!(!explicit.meta_horizon_dns);
     }
 
     #[test]

@@ -360,6 +360,18 @@
           </label>
         </div>
       {/if}
+      <label class="check" style="margin-top:6px">
+        <input
+          type="checkbox"
+          checked={settings?.meta_horizon_dns ?? true}
+          onchange={(e) =>
+            store.saveSettings({ meta_horizon_dns: (e.target as HTMLInputElement).checked })}
+        />
+        {t("settings.metaHorizonDns")}
+      </label>
+      <div class="small dim" style="line-height:1.5;margin:-2px 0 2px 26px">
+        {t("settings.metaHorizonDnsDesc")}
+      </div>
     </div>
   </div>
 

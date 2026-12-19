@@ -39,6 +39,15 @@ meta_pac_enabled: boolean,
  */
 meta_pac_whatsapp: boolean, meta_pac_instagram: boolean, 
 /**
+ * Clean DoH resolution for Meta Horizon Link's native runtime and UI
+ * (`oculus.com`, `meta.com`, `facebook.com` and their CDN names). The
+ * provider returns NXDOMAIN/CNAME-only answers for these subdomains even
+ * when public Meta edges are reachable. This is independent of the PAC
+ * switch: it redirects only Manka-owned NRPT namespaces to a private
+ * loopback resolver and never edits adapter DNS or the hosts file.
+ */
+meta_horizon_dns: boolean, 
+/**
  * off | tcp | udp | all. Widens WinDivert capture to the high game
  * ports and adds the matching desync profile. Off by default: a wide
  * UDP filter can interfere with games that do not need help.

@@ -24,6 +24,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::ai_host::AiHost;
 use crate::engine;
+use crate::meta_dns::MetaDnsHost;
 use crate::state::CoreState;
 
 pub const SERVICE_NAME: &str = "MankaHubd";
@@ -45,6 +46,8 @@ struct Hub {
     /// AI Smart DNS (separate loopback Aidns + Manka-owned NRPT rules).
     ai: Arc<AiHost>,
     ai_check_running: Arc<AtomicBool>,
+    /// Meta Horizon clean DNS on a second loopback dnsproxy + its own NRPT rule.
+    meta_dns: Arc<MetaDnsHost>,
 }
 
 impl Hub {
@@ -74,6 +77,7 @@ impl Hub {
             dns_status: Arc::new(Mutex::new(ResolverStatus::default())),
             ai: Arc::new(AiHost::new()),
             ai_check_running: Arc::new(AtomicBool::new(false)),
+            meta_dns: Arc::new(MetaDnsHost::new()),
         }
     }
 
@@ -95,6 +99,9 @@ impl Hub {
         self.ai.hold.store(true, Ordering::SeqCst);
         if let Some(e) = self.ai.stop(&self.core.paths, false, None).await {
             self.log(&format!("ai shutdown cleanup error: {e}"));
+        }
+        if let Some(e) = self.meta_dns.stop(&self.core.paths).await {
+            self.log(&format!("Meta DNS shutdown cleanup error: {e}"));
         }
         if let Some((stop, task)) = self.dns_task.lock().await.take() {
             drop(stop);
@@ -631,6 +638,7 @@ async fn run_server(hub: Arc<Hub>, service_mode: bool) -> Result<(), String> {
     hub.log(&format!("pipe ready ({PIPE_NAME})"));
     let supervisor = tokio::spawn(supervise(hub.clone()));
     let ai_supervisor = tokio::spawn(ai_supervise(hub.clone()));
+    let meta_dns_supervisor = tokio::spawn(meta_dns_supervise(hub.clone()));
 
     let mut result = Ok(());
     loop {
@@ -667,6 +675,7 @@ async fn run_server(hub: Arc<Hub>, service_mode: bool) -> Result<(), String> {
     STOP.store(true, Ordering::SeqCst);
     supervisor.abort();
     ai_supervisor.abort();
+    meta_dns_supervisor.abort();
     result
 }
 
@@ -776,6 +785,10 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
             hub.ai.hold.store(true, Ordering::SeqCst);
             let _ = hub.ai.stop(&hub.core.paths, false, None).await;
             hub.ai_check_running.store(false, Ordering::SeqCst);
+            let meta_cleanup = hub.meta_dns.stop(&hub.core.paths).await;
+            if let Some(e) = meta_cleanup {
+                hub.log(&format!("Meta DNS stop cleanup error: {e}"));
+            }
             engine::stop_all_processes(&hub.core).await;
             json!({"ok": true})
         }
@@ -801,6 +814,16 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
             let cleanup = hub.ai.stop(&hub.core.paths, false, None).await;
             let status = hub.ai.status().await;
             json!({"ok": cleanup.is_none(), "status": status, "error": cleanup})
+        }
+        "meta_dns_apply" => {
+            hub.reload_settings();
+            let settings = crate::state::settings_of(&hub.core);
+            hub.meta_dns.apply(&hub.core.paths, &settings).await;
+            hub.log(&format!(
+                "meta_dns_apply pid={from_pid}: enabled={}",
+                settings.meta_horizon_dns
+            ));
+            json!({"ok": true})
         }
         "dns_local_status" => {
             json!({"ok": true, "status": hub.dns_status_snapshot()})
@@ -947,6 +970,30 @@ async fn supervise(hub: Arc<Hub>) {
         }
 
         tokio::time::sleep(Duration::from_secs(20)).await;
+    }
+}
+
+/// Meta Horizon clean-DNS lifecycle. Independent from AI Smart DNS so turning
+/// off the bypass or AI must not break the native Oculus runtime's resolver.
+async fn meta_dns_supervise(hub: Arc<Hub>) {
+    let mut last_net = manka_core::network::current_key();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    loop {
+        if STOP.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        if STOP.load(Ordering::SeqCst) {
+            break;
+        }
+        hub.reload_settings();
+        let settings = crate::state::settings_of(&hub.core);
+        let net = manka_core::network::current_key();
+        let changed = !net.is_empty() && !last_net.is_empty() && net != last_net;
+        if !net.is_empty() {
+            last_net = net;
+        }
+        hub.meta_dns.tick(&hub.core.paths, &settings, changed).await;
     }
 }
 
