@@ -37,11 +37,11 @@ Manka is the desktop sibling of [Manka for Android](https://github.com/ivalushin
 The app implements no network trickery itself: it orchestrates the official engines
 (`winws2.exe`, `winws.exe`, `ciadpi.exe`) and the `tg-ws-proxy-rs` proxy.
 
-0.16.0 focuses on reliability and everyday use: safer settings recovery, a shared
-loopback resolver for AI Smart DNS and Meta Horizon DNS, a leaner service and a
-practical tray with quick strategy switching and a real site check. Auto-selection
-still builds a common strategy plus dedicated service profiles, and the
-**Pick & fix → Apps** tab can target installed apps with known network profiles.
+0.17.0 is a cohesive UI redesign based on an audit by three multimodal models:
+consistent Aurora/Clay tokens and AA-contrast secondary text, a calmer Simple Home
+without duplicate metrics, compact strategies and tabbed services, auto-select
+presets, collapsible technical details, a 780×520 layout and a compact 372×396 tray.
+Bypass logic, components, profiles and the data format are unchanged.
 
 ## Features
 
@@ -61,6 +61,14 @@ still builds a common strategy plus dedicated service profiles, and the
 | 🖥 **Apps and profiles** | Local scan of installed programs, known network profiles (Discord, Steam, Chrome, Meta Horizon Link, Telegram) and targeted selection for an app. App-triggered bypass automation now lives in the same tab. |
 | 🎛 **Compact tray** | Power, quick strategy selection, a real site availability check, Telegram and WARP switches, monitor/settings shortcuts and Quit — no copy of the main window. |
 | 🌍 **Three UI languages** | Русский, English, українська. |
+
+## What's new in 0.17.0
+
+- **One Aurora/Clay design system.** Actions use the theme accent while success uses a separate mint/emerald family. Clay secondary text now passes WCAG AA (4.93–5.56:1); radii and buttons were aligned, and status colors in Diagnostics and Components were fixed.
+- **Simple Home and 780×520.** Duplicate strategy/score blocks were removed from the Zapret card, active state uses mint, and the metric is labeled “Bypass health”. At 780×520 component actions and the theme switch stay available, the dock gets a safe area, and Settings tabs scroll horizontally.
+- **Selection, strategies and services.** Auto-select gained Fast / Balanced / Full presets. Strategies are compact rows with human-readable catalog names, a green active row and delete behind “⋯” with confirmation. Services became a full-width list with Common / Separate profiles tabs.
+- **Less technical noise.** Telegram's “New” secret action is explicit and expert fields collapse; three AI banners merged into one checklist; long WARP notes collapse; Diagnostics prioritizes “Check again” and turns counters into filters; Monitor gained axes, units, grid and process search.
+- **Tray, wizard and logs.** The tray is compact (372×396) with full strategy names and the shared accent; the wizard antivirus warning collapses into Details with path copy; log lines can be copied individually and component updates show the last check time.
 
 ## What's new in 0.16.0
 
@@ -94,19 +102,27 @@ still builds a common strategy plus dedicated service profiles, and the
 
 ## Screenshots
 
-Captured at 1180×800.
+Captured from the live 0.17.0 app at 1180×800.
 
 | Simple · Aurora | Simple · Clay |
 |:---:|:---:|
 | ![Simple Aurora](docs/screenshots/home.png) | ![Simple Clay](docs/screenshots/home-light.png) |
 
-| Auto-select with the service split | Services: common and dedicated |
+| Advanced · Home | Auto-select presets |
 |:---:|:---:|
-| ![Auto-select](docs/screenshots/advanced.png) | ![Services](docs/screenshots/services.png) |
+| ![Advanced Home](docs/screenshots/advanced.png) | ![Auto-select](docs/screenshots/auto.png) |
 
-| Settings |
-|:---:|
-| ![Settings](docs/screenshots/settings.png) |
+| Strategies: compact rows | Services: common / separate profiles |
+|:---:|:---:|
+| ![Strategies](docs/screenshots/strategies.png) | ![Services](docs/screenshots/services.png) |
+
+| Telegram proxy | Settings · Clay |
+|:---:|:---:|
+| ![Telegram](docs/screenshots/telegram.png) | ![Settings](docs/screenshots/settings.png) |
+
+| Diagnostics | Components |
+|:---:|:---:|
+| ![Diagnostics](docs/screenshots/doctor.png) | ![Components](docs/screenshots/components.png) |
 
 ## Quick start
 
