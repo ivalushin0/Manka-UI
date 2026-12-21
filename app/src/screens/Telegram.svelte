@@ -116,7 +116,8 @@
           <Icon name="copy" size={14} />
         </button>
         <button
-          class="btn small danger"
+          class="btn small"
+          title={t("telegram.newSecretHint")}
           onclick={() => (confirmAction = "regen")}
         >
           {t("telegram.newSecret")}
@@ -128,6 +129,8 @@
         <button class="btn small ghost" onclick={() => copy(link, t("common.linkCopied"))}><Icon name="copy" size={14} /></button>
       </span>
     </div>
+
+    <div class="small dim" style="margin-top:10px;line-height:1.5">{t("telegram.newSecretHint")}</div>
 
     {#if store.tgwsCheck}
       <div class="banner" class:bad={!store.tgwsCheck.ok} style="margin-top:14px;display:block">
@@ -141,8 +144,13 @@
     {/if}
   </div>
 
-  <div class="card">
-    <div class="card-title"><Icon name="sliders" size={17} /> {t("telegram.settings")}</div>
+  <details class="card tg-extra">
+    <summary class="tg-extra-summary">
+      <span class="card-title" style="margin:0"><Icon name="sliders" size={17} /> {t("telegram.settings")}</span>
+      <span class="small dim grow">:{settings?.tgws_port ?? 1443} &middot; {t("telegram.poolSize")} {settings?.tgws_pool_size ?? 4} &middot; Cloudflare {settings?.tgws_cloudflare ? "on" : "off"}</span>
+      <span class="tg-chev"><Icon name="chevron" size={15} /></span>
+    </summary>
+    <div class="tg-extra-body">
     <div class="grid-2">
       <label class="field">
         {t("telegram.listenPort")}
@@ -198,7 +206,8 @@
     <div class="small dim" style="margin-top:12px;line-height:1.55">
       {t("telegram.note")}
     </div>
-  </div>
+    </div>
+  </details>
 </div>
 
 {#if confirmAction === "take"}
@@ -240,3 +249,28 @@
     </div>
   </Modal>
 {/if}
+
+<style>
+  .tg-extra { padding: 0; }
+  .tg-extra-summary {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 13px 16px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .tg-extra-summary::-webkit-details-marker { display: none; }
+  .tg-extra-summary .card-title { margin: 0; white-space: nowrap; }
+  .tg-extra-summary .tg-chev { display: inline-flex; transition: transform .16s ease; color: var(--muted); }
+  .tg-extra[open] .tg-extra-summary .tg-chev { transform: rotate(90deg); }
+  .tg-extra-body {
+    padding: 0 16px 16px;
+    border-top: 1px solid var(--line-soft);
+    padding-top: 14px;
+  }
+  @media (max-width: 900px) {
+    .tg-extra-summary .small { display: none; }
+  }
+</style>

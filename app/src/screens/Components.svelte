@@ -5,7 +5,7 @@
   import Markdown from "../lib/Markdown.svelte";
   import { store } from "../lib/store.svelte";
   import { api } from "../lib/api";
-  import { cleanMarkdown, fmtBytes, fmtTime } from "../lib/utils";
+  import { cleanMarkdown, copyText, fmtBytes, fmtTime } from "../lib/utils";
   import { plural, t } from "../lib/i18n.svelte";
   import type { ComponentStatus, StoreItem } from "../lib/types";
 
@@ -144,7 +144,7 @@
           {c.installed ? version(c.version) : t("components.notInstalled")}
         </span>
         {#if c.installed}
-          <span class="badge" class:ok={!c.update_available} class:warn={c.update_available}>{checkLabel(c)}</span>
+          <span class="badge" class:ok={store.componentsCheckedAt > 0 && !c.update_available} class:warn={store.componentsCheckedAt > 0 && c.update_available} class:muted={!store.componentsCheckedAt}>{checkLabel(c)}</span>
         {/if}
       </div>
       <div class="small dim" style="margin-top:3px;line-height:1.45">{note(c)}</div>
@@ -352,7 +352,12 @@
       {/if}
       {#if comp.path}
         <span class="k">{t("components.path")}</span>
-        <span class="mono wrap small">{comp.path}</span>
+        <span class="row" style="gap:8px;min-width:0">
+          <span class="mono wrap small grow">{comp.path}</span>
+          <button class="btn small ghost" onclick={async () => { if (comp.path && await copyText(comp.path)) store.notify(t("wizard.copyPathDone")); }} title={t("wizard.copyPath")}>
+            <Icon name="copy" size={13} />
+          </button>
+        </span>
       {/if}
     </div>
     <div class="row" style="justify-content:flex-end">

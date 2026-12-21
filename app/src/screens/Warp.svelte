@@ -133,10 +133,10 @@
         </label>
       </div>
 
-      <div class="warp-note">
-        <Icon name="info" size={16} />
-        <span class="small">{t("warp.note")}</span>
-      </div>
+      <details class="warp-note">
+        <summary><Icon name="info" size={16} /><span class="small">{t("wizard.details")}</span></summary>
+        <div class="small" style="margin-top:6px">{t("warp.note")}</div>
+      </details>
     {:else}
       <div class="warp-note">
         <Icon name="info" size={16} />
@@ -168,7 +168,10 @@
       {#if !includeMode}
         <div class="warp-note warn">
           <Icon name="info" size={16} />
-          <span class="small">{t("warp.splitNoMode")}<br />{t("warp.splitModeHint")}</span>
+          <div class="small grow">
+            <div>{t("warp.splitNoMode")}</div>
+            <details style="margin-top:4px"><summary style="cursor:pointer">{t("wizard.details")}</summary><div style="margin-top:4px;line-height:1.5">{t("warp.splitModeHint")}</div></details>
+          </div>
         </div>
         <div class="row" style="margin-top:12px">
           <button class="btn" onclick={() => store.openWarpApp()}>

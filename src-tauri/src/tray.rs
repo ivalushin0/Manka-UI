@@ -228,7 +228,7 @@ fn spawn_outside_click_watcher(app: &tauri::App) {
 pub(crate) fn create_tray_panel(app: &tauri::App) -> tauri::Result<()> {
     let panel = WebviewWindowBuilder::new(app, "tray", WebviewUrl::App("index.html".into()))
         .title("Manka")
-        .inner_size(372.0, 540.0)
+        .inner_size(372.0, 396.0)
         .resizable(false)
         .decorations(false)
         .transparent(true)

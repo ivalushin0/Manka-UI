@@ -49,7 +49,10 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
     padding: 4px;
     border: 1px solid var(--line-soft);
     border-radius: 999px;
@@ -57,6 +60,10 @@
     width: fit-content;
     max-width: 100%;
   }
+
+  .settings-tabs::-webkit-scrollbar { display: none; }
+
+  .settings-tabs button { flex: none; }
 
   .settings-tabs button {
     display: inline-flex;

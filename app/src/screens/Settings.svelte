@@ -220,7 +220,6 @@
         {#if settings?.theme === "light"}<Icon name="check" size={16} />{/if}
       </button>
     </div>
-    <div class="small muted" style="margin-top:10px">{t("settings.themeDesc")}</div>
   </div>
   {/if}
 
@@ -685,6 +684,9 @@
         </button>
       </div>
     </div>
+    <div class="small dim" style="margin-top:8px">
+      {store.componentsCheckedAt ? t("components.checkedAt", { time: fmtTime(store.componentsCheckedAt) }) : t("components.notChecked")}
+    </div>
   </div>
 
   <div class="card">
@@ -730,15 +732,6 @@
 
     <div class="grid-2">
       <label class="field">
-        {t("settings.repo")}
-        <input
-          type="text"
-          placeholder={t("settings.repoPh")}
-          value={repo}
-          onchange={(e) => store.saveSettings({ update_repo: (e.target as HTMLInputElement).value.trim() })}
-        />
-      </label>
-      <label class="field">
         {t("settings.appInterval")}
         <input
           type="number"
@@ -748,6 +741,18 @@
           onchange={(e) => store.saveSettings({ app_update_interval_hours: Number((e.target as HTMLInputElement).value) })}
         />
       </label>
+      <details class="repo-details">
+        <summary class="small muted">{t("settings.repo")}</summary>
+        <label class="field" style="margin-top:8px">
+          {t("settings.repo")}
+          <input
+            type="text"
+            placeholder={t("settings.repoPh")}
+            value={repo}
+            onchange={(e) => store.saveSettings({ update_repo: (e.target as HTMLInputElement).value.trim() })}
+          />
+        </label>
+      </details>
     </div>
 
     <label class="check" style="margin-top:14px">
@@ -910,7 +915,10 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
     padding: 4px;
     border: 1px solid var(--line-soft);
     border-radius: 999px;
@@ -918,6 +926,10 @@
     width: fit-content;
     max-width: 100%;
   }
+
+  .settings-tabs::-webkit-scrollbar { display: none; }
+
+  .settings-tabs button { flex: none; }
 
   .settings-tabs button {
     display: inline-flex;
@@ -944,6 +956,15 @@
     background: var(--accent-soft-2);
     box-shadow: inset 0 0 0 1px var(--accent-line);
   }
+
+  .repo-details summary {
+    cursor: pointer;
+    padding: 8px 0 2px;
+    list-style: none;
+  }
+  .repo-details summary::-webkit-details-marker { display: none; }
+  .repo-details summary::after { content: " ?"; }
+  .repo-details[open] summary::after { content: " ?"; }
 
   .theme-grid {
     display: grid;

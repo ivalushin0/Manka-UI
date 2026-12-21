@@ -200,6 +200,12 @@
     if (await copyText(text)) store.notify(t("logs.copied"));
     else store.fail(t("logs.copyFailed"));
   }
+
+  async function copyEntry(e: Entry) {
+    const text = e.ts ? `${e.ts} ${e.text}` : e.text;
+    if (await copyText(text)) store.notify(t("logs.copied"));
+    else store.fail(t("logs.copyFailed"));
+  }
 </script>
 
 <div class={embedded ? "embedded" : "page"}>
@@ -304,6 +310,9 @@
                 {/if}
               {/if}
             </span>
+            <button class="more log-copy" title={t("common.copy")} aria-label={t("common.copy")} onclick={() => copyEntry(e)}>
+              <Icon name="copy" size={12} />
+            </button>
           </div>
         {/each}
       {/if}
@@ -469,5 +478,22 @@
     gap: 12px;
     margin-top: 10px;
     flex-wrap: wrap;
+  }
+
+  .log-copy {
+    margin-left: auto;
+    flex: none;
+    opacity: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+  }
+
+  .logline:hover .log-copy,
+  .log-copy:focus-visible {
+    opacity: 1;
   }
 </style>

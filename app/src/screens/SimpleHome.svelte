@@ -179,7 +179,10 @@
       </div>
 
       <div class="score-row">
-        <div class="score">{score ?? "—"}<small>%</small></div>
+        <div class="score-main">
+          <div class="score-label">{t("simple.health")}</div>
+          <div class="score">{score ?? "—"}<small>%</small></div>
+        </div>
         <div class="split">
           <button onclick={() => store.openAdvanced("strategies")}>{t("simple.change")}</button>
           <button
@@ -230,26 +233,11 @@
           {#if running && store.data?.engine.uptime_sec}
             <span class="dim">· {fmtUptime(store.data.engine.uptime_sec)}</span>
           {/if}
-          {#if score != null}
-            <span class="badge" class:ok={score >= 90} class:warn={score < 90}>
-              {score}%
-            </span>
-          {/if}
-        </div>
-
-        <div class="strategy-box">
-          <span class="k">{t("simple.strategy")}</span>
-          <span class="v" title={active?.name ?? ""}>
-            {active?.name || t("simple.noStrategy")}
-          </span>
         </div>
 
         <div class="comp-actions">
           <button class="mini" onclick={() => store.openAdvanced("strategies")}>
             <Icon name="layers" size={14} /> {t("simple.configure")}
-          </button>
-          <button class="mini" onclick={() => store.openAdvanced("auto")}>
-            <Icon name="wand" size={14} /> {t("simple.pick")}
           </button>
           <button class="mini" onclick={() => store.runDiagnostics()} disabled={store.diagnosticsBusy}>
             <Icon name="stethoscope" size={14} />
@@ -377,7 +365,7 @@
     margin: 0 auto;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 12px;
   }
 
   .hero {
@@ -389,11 +377,11 @@
   .hero-main {
     position: relative;
     overflow: hidden;
-    min-height: 206px;
-    padding: 23px 26px;
+    min-height: 196px;
+    padding: 20px 24px;
     display: flex;
     align-items: center;
-    gap: 22px;
+    gap: 20px;
     border: 1px solid var(--accent-line);
     border-radius: var(--radius-xl);
     background:
@@ -416,8 +404,8 @@
   }
 
   .orb {
-    width: 104px;
-    height: 104px;
+    width: 88px;
+    height: 88px;
     flex: none;
     display: grid;
     place-items: center;
@@ -438,6 +426,34 @@
     animation: spin 20s linear infinite;
   }
 
+  /* Active state uses the success family (mint) while actions stay lavender.
+     This makes "bypass is running" readable at a glance, not only by text. */
+  .hero-main.on {
+    border-color: color-mix(in srgb, var(--good) 42%, transparent);
+    background:
+      radial-gradient(520px 300px at 14% 18%, color-mix(in srgb, var(--good) 16%, transparent), transparent 62%),
+      var(--hero-grad);
+  }
+
+  .hero-main.on::after {
+    background: conic-gradient(from 10deg, var(--good), var(--accent-2), var(--good));
+    opacity: 0.09;
+  }
+
+  .hero-main.on .orb {
+    color: var(--on-good);
+    background: radial-gradient(circle at 34% 28%, #effff8, var(--good) 52%, #2a9c72);
+    box-shadow: 0 0 48px color-mix(in srgb, var(--good) 28%, transparent), inset 0 0 18px rgba(255, 255, 255, 0.24);
+  }
+
+  .hero-main.on .orb::before {
+    border-color: color-mix(in srgb, var(--good) 46%, transparent);
+  }
+
+  .hero-main.on .kicker {
+    color: var(--good);
+  }
+
   .hero-copy {
     position: relative;
     z-index: 1;
@@ -453,7 +469,7 @@
   }
 
   .hero-copy h1 {
-    font-size: clamp(28px, 3.1vw, 40px);
+    font-size: clamp(26px, 2.9vw, 34px);
     line-height: 1.03;
     letter-spacing: -0.04em;
     font-weight: 800;
@@ -486,8 +502,8 @@
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 10px;
-    padding: 18px;
+    gap: 8px;
+    padding: 16px;
     border: 1px solid var(--line-soft);
     border-radius: var(--radius-lg);
     background: var(--card-grad);
@@ -549,8 +565,21 @@
     gap: 10px;
   }
 
+  .score-main {
+    min-width: 0;
+  }
+
+  .score-label {
+    margin-bottom: 3px;
+    color: var(--muted);
+    font-size: 9px;
+    font-weight: 750;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+
   .score {
-    font-size: 36px;
+    font-size: 32px;
     font-weight: 820;
     letter-spacing: -0.05em;
     line-height: 1;
@@ -635,8 +664,8 @@
   .comp-card {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding: 18px;
+    gap: 10px;
+    padding: 16px;
     border-radius: var(--radius-lg);
     text-align: left;
   }
@@ -710,10 +739,6 @@
     min-width: 0;
     color: var(--muted);
     font-size: 12px;
-  }
-
-  .comp-state .badge {
-    margin-left: auto;
   }
 
   .strategy-box {
@@ -963,14 +988,49 @@
       display: none;
     }
 
+    /* 780x520: keep every action reachable. Earlier the media query hid the
+       component actions entirely, which removed "Configure/Check" on small laptops. */
     .comp-card {
-      padding: 12px 14px;
+      padding: 10px 12px;
+      gap: 7px;
     }
 
-    .comp-card .comp-sub,
-    .comp-card .strategy-box,
-    .comp-card .comp-actions {
+    .comp-card .comp-sub {
+      display: block;
+      margin-top: 1px;
+      font-size: 10.5px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .comp-card .comp-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+    }
+
+    .comp-card .comp-title {
+      font-size: 13px;
+    }
+
+    .comp-card .strategy-box {
       display: none;
+    }
+
+    .comp-card .comp-actions {
+      display: flex;
+      gap: 5px;
+      margin-top: 0;
+    }
+
+    .comp-card .mini {
+      padding: 4px 8px;
+      font-size: 10.5px;
+    }
+
+    .comp-card .comp-state {
+      font-size: 10.5px;
     }
 
     .section-head p {

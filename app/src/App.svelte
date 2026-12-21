@@ -405,6 +405,9 @@
               <button onclick={() => store.openAdvanced("doctor")}>
                 <Icon name="stethoscope" size={18} /> {t("nav.doctor")}
               </button>
+              <button onclick={() => store.openSettings()}>
+                <Icon name="sliders" size={18} /> {t("nav.settings")}
+              </button>
             </nav>
             <button
               class="dock-fab"
@@ -562,12 +565,20 @@
 
   @media (max-width: 900px) {
     .theme-toggle {
-      display: none;
+      width: 30px;
+      height: 30px;
+      border-color: transparent;
+      background: transparent;
     }
 
     .simple-dock nav button {
-      padding: 8px 11px;
+      padding: 8px 9px;
       font-size: 11px;
+    }
+
+    .simple-dock {
+      gap: 6px;
+      max-width: calc(100vw - 20px);
     }
 
     .dock-fab {

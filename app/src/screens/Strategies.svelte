@@ -17,6 +17,30 @@
   let shown = $state<Strategy[]>([]);
   let catalogLoading = $state(false);
   let pendingDelete = $state<Strategy | null>(null);
+  let menuFor = $state<string | null>(null);
+
+  /** Catalog/store strategies sometimes arrive with a raw winws flag line as their
+   *  name. Show a readable alias in the list and keep the raw command in Parameters. */
+  function displayName(s: Strategy): string {
+    const raw = s.name.trim();
+    if (!raw.startsWith("--")) return raw;
+    const eng = s.engine === "zapret2" ? "Zapret 2" : s.engine === "zapret" ? "Zapret 1" : "ByeDPI";
+    const known: [RegExp, string][] = [
+      [/badsum/i, "Fake TLS + badsum"],
+      [/hostfakesplit/i, "Fake TLS + hostfakesplit"],
+      [/padencap/i, "Fake TLS + padencap"],
+      [/autottl/i, "Fake TLS + autottl"],
+      [/tcp_ack/i, "Fake TLS + seqovl"],
+      [/multisplit/i, "Multisplit"],
+      [/multidisorder/i, "Multidisorder"],
+    ];
+    for (const [re, label] of known) if (re.test(raw)) return `${eng} ? ${label}`;
+    return `${eng} ? ${t("strategies.catalogFallback")}`;
+  }
+
+  function canDelete(s: Strategy): boolean {
+    return s.source === "auto" || s.source === "user";
+  }
 
   const activeId = $derived(store.settings?.active[engine]);
   const currentEngine = $derived(store.settings?.engine);
@@ -166,33 +190,33 @@
     </div>
   {/if}
 
-  <div class="list">
+  <div class="list strategy-list">
     {#each filtered as s (s.id)}
-      <div class="list-item" class:active={isSelected(s)} style="align-items:flex-start">
-        <span class="dot" class:ok={isRunning(s)} style="margin-top:6px"></span>
-        <div class="grow">
-          <div class="row">
-            <span class="name">{s.name}</span>
+      <div class="list-item strategy-row" class:active={isSelected(s)}>
+        <span class="dot" class:ok={isSelected(s)} title={isSelected(s) ? t("strategies.activeForEngine") : ""}></span>
+        <div class="grow" style="min-width:0">
+          <div class="row" style="gap:7px;flex-wrap:wrap">
+            <span class="name" title={s.name}>{displayName(s)}</span>
             <span class="badge {badgeClass(s)}">{sourceTitle(s.source)}</span>
             {#if s.game_filter}<span class="badge warn">game</span>{/if}
-            {#if s.score != null}<span class="badge ok">{s.score}%</span>{/if}
+            {#if s.score != null}<span class="badge info">{t("strategies.scoreMatch")} ? {s.score}%</span>{/if}
             {#if isRunning(s)}
               <span class="badge ok">{t("common.running")}</span>
             {:else if isSelected(s)}
               <span class="badge muted">{t("strategies.activeForEngine")}</span>
             {/if}
           </div>
-          {#if s.description}
-            <div class="sub">{s.description}</div>
-          {/if}
           {#if s.tags.length}
-            <div class="row small dim" style="margin-top:6px">
-              {#each s.tags as t (t)}<span>#{t}</span>{/each}
+            <div class="strategy-tags small dim">
+              {#each s.tags as tag (tag)}<span>#{tag}</span>{/each}
             </div>
           {/if}
 
           {#if expanded === s.id}
-            <div style="margin-top:14px" class="list">
+            <div class="strategy-more list">
+              {#if s.description}
+                <div class="sub">{s.description}</div>
+              {/if}
               {#if s.options.length}
                 {#each s.options as o (o.variable)}
                   <label class="field">
@@ -203,7 +227,7 @@
                     >
                       <option value={-1}>{t("strategies.defaultOption", { value: o.default_value })}</option>
                       {#each o.values as v, i (i)}
-                        <option value={i}>{v.length > 110 ? v.slice(0, 110) + "…" : v}</option>
+                        <option value={i}>{v.length > 110 ? v.slice(0, 110) + "?" : v}</option>
                       {/each}
                     </select>
                   </label>
@@ -229,12 +253,13 @@
           {/if}
         </div>
 
-        <div class="row" style="flex:none">
-          <button class="btn small" onclick={() => (expanded = expanded === s.id ? null : s.id)}>
+        <div class="strategy-actions">
+          <button class="btn small ghost" onclick={() => { expanded = expanded === s.id ? null : s.id; menuFor = null; }}>
+            <Icon name="sliders" size={13} />
             {expanded === s.id ? t("strategies.collapse") : t("strategies.params")}
           </button>
           <button
-            class="btn small"
+            class="btn small tonal"
             onclick={() => apply(s)}
             disabled={store.busy || (isSelected(s) && currentEngine === s.engine)}
           >
@@ -246,14 +271,23 @@
                   : t("strategies.switchEngine")
                 : t("common.apply")}
           </button>
-          {#if s.source === "auto" || s.source === "user"}
-            <button
-              class="btn small danger"
-              title={t("common.delete")}
-              onclick={() => (pendingDelete = s)}
-            >
-              <Icon name="trash" size={14} />
-            </button>
+          {#if canDelete(s)}
+            <div class="more-wrap">
+              <button
+                class="btn small ghost more-btn"
+                aria-label={t("strategies.actionsMore")}
+                aria-expanded={menuFor === s.id}
+                title={t("strategies.actionsMore")}
+                onclick={() => (menuFor === s.id ? (menuFor = null) : (menuFor = s.id))}
+              >?</button>
+              {#if menuFor === s.id}
+                <div class="more-menu">
+                  <button class="btn small danger" onclick={() => { pendingDelete = s; menuFor = null; }}>
+                    <Icon name="trash" size={14} /> {t("common.delete")}
+                  </button>
+                </div>
+              {/if}
+            </div>
           {/if}
         </div>
       </div>
@@ -266,6 +300,84 @@
     display: flex;
     flex-direction: column;
     gap: 16px;
+  }
+
+  .strategy-list {
+    gap: 7px;
+  }
+
+  /* Variant A: compact rows. Active/selected is green, actions are secondary;
+     destructive delete lives behind the "?" menu and still asks for confirmation. */
+  .strategy-row {
+    align-items: center;
+    gap: 11px;
+    padding: 11px 14px;
+    border-radius: var(--r-md);
+  }
+
+  .strategy-row.active {
+    border-color: color-mix(in srgb, var(--good) 44%, transparent);
+    background: color-mix(in srgb, var(--good) 7%, var(--panel-bg));
+  }
+
+  .strategy-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 4px;
+    font-size: 11px;
+  }
+
+  .strategy-more {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line-soft);
+  }
+
+  .strategy-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+
+  .more-wrap {
+    position: relative;
+  }
+
+  .more-btn {
+    width: 30px;
+    padding: 0;
+    font-size: 18px;
+    line-height: 1;
+  }
+
+  .more-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 5px);
+    z-index: 30;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--card);
+    box-shadow: var(--shadow);
+    white-space: nowrap;
+  }
+
+  @media (max-width: 900px) {
+    .strategy-row {
+      flex-wrap: wrap;
+      align-items: flex-start;
+    }
+
+    .strategy-actions {
+      width: 100%;
+      justify-content: flex-end;
+    }
   }
 </style>
 

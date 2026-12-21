@@ -20,6 +20,9 @@
   let probeBusy = $state<string | null>(null);
   let probeResults = $state<Record<string, SiteResult[]>>({});
   let pendingRemove = $state<CustomService | null>(null);
+  // One full-width list with sub-tabs avoids the old unbalanced two-column layout:
+  // an almost empty "separate profiles" column used to squeeze the common list.
+  let view = $state<"common" | "own">("common");
 
   type Row = {
     id: string;
@@ -254,11 +257,11 @@
       <button class="btn small ghost" onclick={() => toggleTargets(row)}>
         <Icon name="search" size={14} /> {t("services.targets")}
       </button>
-      <button class="btn small" onclick={() => probe(row)} disabled={probeBusy === row.id || !row.targets.length}>
+      <button class="btn small ghost" onclick={() => probe(row)} disabled={probeBusy === row.id || !row.targets.length}>
         <Icon name="activity" size={14} />
         {probeBusy === row.id ? t("common.checking") : t("services.check")}
       </button>
-      <button class="btn small primary" onclick={() => start(row)} disabled={!row.targets.length}>
+      <button class="btn small tonal" onclick={() => start(row)} disabled={!row.targets.length}>
         <Icon name="wand" size={14} /> {t("services.pick")}
       </button>
       {#if row.custom}
@@ -302,20 +305,34 @@
 {/snippet}
 
 <div class={embedded ? "embedded" : "page"}>
-  <div class="services-grid">
-    <section class="card">
-      <div class="card-title">
-        <Icon name="shield" size={17} /> {t("services.commonTitle")}
-        <span class="badge muted">{commonRows.length}</span>
-        <button class="btn small ghost" style="margin-left:auto" onclick={() => store.openSettings("bypass")}>
-          <Icon name="activity" size={14} /> {t("lists.checkAll")}
+  <section class="card services-board">
+    <div class="row services-toolbar" style="flex-wrap:wrap;gap:10px">
+      <div class="services-seg" role="tablist">
+        <button class:on={view === "common"} onclick={() => (view = "common")} role="tab" aria-selected={view === "common"}>
+          <Icon name="shield" size={15} /> {t("services.commonTitle")}
+          <span class="badge muted" style="padding:1px 7px">{commonRows.length}</span>
+        </button>
+        <button class:on={view === "own"} onclick={() => (view = "own")} role="tab" aria-selected={view === "own"}>
+          <Icon name="globe" size={15} /> {t("services.myTitle")}
+          <span class="badge muted" style="padding:1px 7px">{myRows.length}</span>
         </button>
       </div>
-      <div class="small muted" style="line-height:1.55;margin-bottom:12px">
-        {t("services.commonSubtitle")}
-      </div>
+      <div class="grow"></div>
+      {#if view === "common"}
+        <button class="btn small ghost" onclick={() => store.openSettings("bypass")}>
+          <Icon name="activity" size={14} /> {t("lists.checkAll")}
+        </button>
+      {/if}
+      <button class="btn small primary" onclick={() => { showAdd = !showAdd; if (showAdd) view = "own"; }}>
+        <Icon name="plus" size={14} /> {t("services.add")}
+      </button>
+    </div>
+    <div class="small muted services-lead">
+      {view === "common" ? t("services.commonSubtitle") : t("services.mySubtitle")}
+    </div>
+    {#if view === "common"}
       {#if commonRows.length}
-        <div class="list">
+        <div class="list services-list">
           {#each commonRows as row (row.id)}
             {@render serviceRow(row, false)}
           {/each}
@@ -323,21 +340,9 @@
       {:else}
         <div class="empty">{t("services.emptyCommon")}</div>
       {/if}
-    </section>
-
-    <section class="card">
-      <div class="card-title">
-        <Icon name="globe" size={17} /> {t("services.myTitle")}
-        <span class="badge muted">{myRows.length}</span>
-        <button class="btn small primary" style="margin-left:auto" onclick={() => (showAdd = !showAdd)}>
-          <Icon name="plus" size={14} /> {t("services.add")}
-        </button>
-      </div>
-      <div class="small muted" style="line-height:1.55;margin-bottom:12px">
-        {t("services.mySubtitle")}
-      </div>
+    {:else}
       {#if myRows.length}
-        <div class="list">
+        <div class="list services-list">
           {#each myRows as row (row.id)}
             {@render serviceRow(row, true)}
           {/each}
@@ -345,8 +350,8 @@
       {:else}
         <div class="empty">{t("services.emptyMine")}</div>
       {/if}
-    </section>
-  </div>
+    {/if}
+  </section>
 
   {#if showAdd}
     <div class="card discover-box">
@@ -453,23 +458,90 @@
     gap: 16px;
   }
 
-  .services-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 16px;
-    align-items: start;
+  .services-board {
+    padding: 16px 18px;
   }
 
-  @media (max-width: 980px) {
-    .services-grid {
-      grid-template-columns: 1fr;
-    }
+  .services-toolbar {
+    margin-bottom: 8px;
+  }
+
+  .services-seg {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--panel-bg-2);
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  .services-seg button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 13px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 650;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .services-seg button.on {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
+  .services-seg button.on .badge {
+    background: color-mix(in srgb, var(--on-accent) 14%, transparent);
+    border-color: transparent;
+    color: inherit;
+  }
+
+  .services-lead {
+    line-height: 1.55;
+    margin-bottom: 12px;
+  }
+
+  .services-list {
+    gap: 8px;
   }
 
   .service-row {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 8px;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px;
+  }
+
+  .service-head {
+    flex: 1;
+    align-items: center;
+  }
+
+  .service-actions {
+    flex: none;
+    flex-wrap: nowrap;
+    margin-left: auto;
+  }
+
+  @media (max-width: 860px) {
+    .service-row {
+      flex-direction: column;
+      align-items: stretch;
+    }
+
+    .service-actions {
+      margin-left: 0;
+      flex-wrap: wrap;
+    }
   }
 
   .service-head {

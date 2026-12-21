@@ -334,14 +334,25 @@
           <span class="small muted mono" title={t("ai.runtimeTitle")}>cfg {ai.runtime.configVersion}</span>
         {/if}
       </div>
-      {#if !bypass}
-        <div class="banner" style="margin-top:12px"><Icon name="info" size={18} /><span>{t("ai.bypassOff")}</span></div>
-      {/if}
-      {#if !ai.service_available}
-        <div class="banner bad" style="margin-top:12px"><Icon name="info" size={18} /><span>{t("ai.needService")}</span></div>
-      {/if}
-      {#if errorBanner}
-        <div class="banner bad" style="margin-top:12px"><Icon name="info" size={18} /><span>{errorBanner}</span></div>
+      {#if !bypass || !ai.service_available || errorBanner}
+        <div class="banner warn" style="margin-top:12px;display:block">
+          <div class="row" style="gap:8px"><Icon name="info" size={18} /><b>{t("ai.prereqTitle")}</b></div>
+          <div class="col" style="margin-top:9px;padding-left:26px;gap:7px">
+            {#if !bypass}
+              <div class="row" style="gap:8px;flex-wrap:wrap">
+                <span class="badge warn">1</span>
+                <span>{t("ai.stepBypass")}</span>
+                <button class="btn small" style="padding:4px 10px;font-size:11px" onclick={() => store.openAdvanced("home")}>{t("ai.goHome")}</button>
+              </div>
+            {/if}
+            {#if !ai.service_available}
+              <div class="row" style="gap:8px"><span class="badge warn">2</span><span>{t("ai.stepService")}</span></div>
+            {/if}
+            {#if errorBanner && ai.service_available}
+              <div class="small">{errorBanner}</div>
+            {/if}
+          </div>
+        </div>
       {:else if noWorking}
         <div class="banner bad" style="margin-top:12px"><Icon name="info" size={18} /><span>{t("ai.noWorking")}</span></div>
       {/if}

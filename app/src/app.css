@@ -20,12 +20,15 @@
   --accent-line: rgba(208, 188, 255, 0.35);
   --accent-2-soft: rgba(139, 216, 255, 0.1);
   --accent-2-line: rgba(139, 216, 255, 0.24);
-  --ok: #8bd8ff;
+  /* Aurora: lavender is the action/navigation accent. Success is mint,
+     info is cyan ? the roles must stay distinct. */
+  --primary-grad: linear-gradient(135deg, #eadcff, #b8a2ff);
+  --ok: #6fe0ac;
   --warn: #ffc66d;
-  --bad: #ffb4ab;
-  --good: #66d9a3;
+  --bad: #ff958d;
+  --good: #6fe0ac;
   --on-good: #06281a;
-  --ok-ink: #d4f3ff;
+  --ok-ink: #c9f7df;
   --warn-ink: #ffe0bd;
   --bad-ink: #ffd2cc;
   --good-ink: #c9f7db;
@@ -40,9 +43,14 @@
   --tray-grad:
     radial-gradient(420px 220px at 100% 0%, rgba(208, 188, 255, 0.16), transparent 65%),
     linear-gradient(180deg, #172134, #0d1422);
-  --radius: 18px;
-  --radius-lg: 26px;
-  --radius-xl: 32px;
+  --r-xs: 8px;
+  --r-sm: 10px;
+  --r-md: 12px;
+  --r-card: 16px;
+  --r-hero: 22px;
+  --radius: 16px;
+  --radius-lg: 22px;
+  --radius-xl: 22px;
   --shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
   --inset-bg: rgba(8, 11, 18, 0.45);
   --panel-bg: rgba(20, 25, 37, 0.72);
@@ -77,7 +85,8 @@ html[data-theme="light"] {
   --line-soft: #e1d8ca;
   --text: #221f1a;
   --muted: #6d6559;
-  --dim: #8a8174;
+  /* WCAG AA: #6f6659 gives 5.56:1 on cards and 4.93:1 on the page background. */
+  --dim: #6f6659;
   --accent: #00696b;
   --accent-2: #0e7490;
   --accent-3: #9a4600;
@@ -88,7 +97,9 @@ html[data-theme="light"] {
   --accent-line: rgba(0, 105, 107, 0.28);
   --accent-2-soft: rgba(14, 116, 144, 0.08);
   --accent-2-line: rgba(14, 116, 144, 0.2);
-  --ok: #00696b;
+  --primary-grad: linear-gradient(135deg, #007b7d, #005f65);
+  /* Success is emerald and deliberately differs from the teal action accent. */
+  --ok: #0f7b4f;
   --warn: #9a5b00;
   --bad: #b3261e;
   --good: #0f7b4f;
@@ -108,9 +119,14 @@ html[data-theme="light"] {
   --tray-grad:
     radial-gradient(420px 220px at 100% 0%, rgba(0, 105, 107, 0.12), transparent 65%),
     linear-gradient(180deg, #fffdf9, #f1ece3);
-  --radius: 18px;
-  --radius-lg: 26px;
-  --radius-xl: 32px;
+  --r-xs: 8px;
+  --r-sm: 10px;
+  --r-md: 12px;
+  --r-card: 16px;
+  --r-hero: 22px;
+  --radius: 16px;
+  --radius-lg: 22px;
+  --radius-xl: 22px;
   --shadow: 0 14px 34px rgba(73, 58, 40, 0.12);
   --inset-bg: rgba(239, 232, 221, 0.75);
   --panel-bg: rgba(255, 253, 249, 0.8);
@@ -427,23 +443,26 @@ p {
 }
 
 .sidebar.collapsed .sidebar-status {
-  width: 44px;
-  height: 42px;
+  width: 38px;
+  height: 33px;
   padding: 0;
-  flex-direction: column;
+  flex-direction: row;
   justify-content: center;
-  gap: 3px;
-  border-radius: 11px;
+  gap: 0;
+  border-radius: 10px;
   background: var(--panel-bg);
 }
 
-.sidebar.collapsed .sidebar-status .mini {
-  display: block;
-  font-size: 8.5px;
-  line-height: 1;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-  color: var(--muted);
+/* In the icon rail the two status pills become compact dot indicators.
+   Their full meaning stays in the native title tooltip. */
+.sidebar.collapsed .sidebar-status .mini,
+.sidebar.collapsed .sidebar-version {
+  display: none;
+}
+
+.sidebar.collapsed .sidebar-status .dot {
+  width: 8px;
+  height: 8px;
 }
 
 .brand {
@@ -792,7 +811,7 @@ textarea:focus-visible {
 
 .btn.primary {
   border-color: transparent;
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  background: var(--primary-grad);
   color: var(--on-accent);
   box-shadow: 0 8px 22px var(--accent-soft-2);
 }
@@ -805,6 +824,12 @@ textarea:focus-visible {
   border-color: transparent;
   background: var(--good);
   color: var(--on-good);
+}
+
+.btn.tonal {
+  border-color: var(--accent-line);
+  background: var(--accent-soft-2);
+  color: var(--accent-ink);
 }
 
 .btn.danger {
@@ -856,10 +881,11 @@ textarea:focus-visible {
   white-space: nowrap;
 }
 
-.badge.store {
+.badge.store,
+.badge.info {
   background: var(--accent-2-soft);
   border-color: var(--accent-2-line);
-  color: var(--ok-ink);
+  color: var(--accent-2);
 }
 .badge.auto,
 .badge.ok {
@@ -872,12 +898,14 @@ textarea:focus-visible {
   border-color: color-mix(in srgb, var(--warn) 32%, transparent);
   color: var(--warn-ink);
 }
-.badge.bad {
+.badge.bad,
+.badge.err {
   background: color-mix(in srgb, var(--bad) 13%, transparent);
   border-color: color-mix(in srgb, var(--bad) 32%, transparent);
   color: var(--bad-ink);
 }
-.badge.muted {
+.badge.muted,
+.badge.neutral {
   background: var(--hover);
   border-color: var(--line-soft);
   color: var(--muted);

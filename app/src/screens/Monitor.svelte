@@ -11,6 +11,7 @@
   let running = $state(true);
   let busy = $state(false);
   let history = $state<{ d: number; u: number }[]>([]);
+  let procQuery = $state("");
 
   async function tick() {
     if (busy) return;
@@ -28,6 +29,12 @@
 
   const maxRate = $derived(
     Math.max(1, ...history.map((p) => Math.max(p.d, p.u))),
+  );
+  const visibleProcs = $derived(
+    (snap?.processes ?? []).filter((p) => {
+      const q = procQuery.trim().toLowerCase();
+      return !q || p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q);
+    }),
   );
 
   const downPoints = $derived(
@@ -79,10 +86,23 @@
 
   <div class="card">
     <div class="card-title"><Icon name="activity" size={17} /> {t("monitor.subtitle")}</div>
-    <svg class="chart" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-      <polyline points={downPoints} class="line down" />
-      <polyline points={upPoints} class="line up" />
-    </svg>
+    {#if history.length < 2}
+      <div class="chart-empty small dim">{t("app.loading")}</div>
+    {:else}
+      <div class="chart-shell">
+        <div class="y-axis tiny dim"><span>{fmtBytes(maxRate)}/?</span><span>0</span></div>
+        <div class="chart-body">
+          <svg class="chart" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <line x1="0" y1="25" x2="100" y2="25" class="gridline" />
+            <line x1="0" y1="50" x2="100" y2="50" class="gridline" />
+            <line x1="0" y1="75" x2="100" y2="75" class="gridline" />
+            <polyline points={downPoints} class="line down" />
+            <polyline points={upPoints} class="line up" />
+          </svg>
+          <div class="x-axis tiny dim"><span>?60 ?</span><span>?30 ?</span><span>??????</span></div>
+        </div>
+      </div>
+    {/if}
     <div class="legend small dim">
       <span><span class="dot-chart down"></span>{t("monitor.download")}</span>
       <span><span class="dot-chart up"></span>{t("monitor.upload")}</span>
@@ -90,10 +110,15 @@
   </div>
 
   <div class="card">
-    <div class="card-title"><Icon name="layers" size={17} /> {t("monitor.processes")}</div>
-    {#if snap?.processes.length}
+    <div class="row-between" style="gap:12px;margin-bottom:10px">
+      <div class="card-title" style="margin:0"><Icon name="layers" size={17} /> {t("monitor.processes")}</div>
+      {#if (snap?.processes.length ?? 0) > 3}
+        <input type="text" bind:value={procQuery} placeholder={t("components.searchPh")} style="max-width:240px;padding:7px 11px" aria-label={t("components.searchPh")} />
+      {/if}
+    </div>
+    {#if visibleProcs.length}
       <div class="proc-list">
-        {#each snap.processes as p (p.pid)}
+        {#each visibleProcs as p (p.pid)}
           <div class="proc">
             <div class="grow" style="min-width:0">
               <div class="name">{p.name}</div>
@@ -107,7 +132,7 @@
         {/each}
       </div>
     {:else}
-      <div class="empty">{t("monitor.empty")}</div>
+      <div class="empty">{snap?.processes.length ? t("logs.noMatch") : t("monitor.empty")}</div>
     {/if}
     <div class="small dim note">{t("monitor.note")}</div>
   </div>
@@ -135,12 +160,54 @@
     color: var(--chart-up);
   }
 
+  .chart-shell {
+    display: flex;
+    gap: 8px;
+    align-items: stretch;
+  }
+
+  .y-axis {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 2px 0 20px;
+    min-width: 48px;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .chart-body {
+    flex: 1;
+    min-width: 0;
+  }
+
   .chart {
     width: 100%;
     height: 150px;
     display: block;
-    border-radius: 14px;
+    border-radius: 10px;
     background: var(--chart-bg);
+  }
+
+  .chart-empty {
+    height: 150px;
+    display: grid;
+    place-items: center;
+    border-radius: 10px;
+    background: var(--chart-bg);
+  }
+
+  .x-axis {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 5px;
+  }
+
+  .gridline {
+    stroke: var(--line-soft);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+    opacity: 0.8;
   }
 
   .line {

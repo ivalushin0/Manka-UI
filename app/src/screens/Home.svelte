@@ -288,7 +288,10 @@
         <Icon name="stop" size={15} /> {t("home.emergencyStop")}
       </button>
     </div>
-    <div class="small dim action-note">{t("home.actionsHint")}</div>
+    <details class="action-note">
+      <summary class="small dim" style="cursor:pointer">{t("wizard.details")}</summary>
+      <div class="small dim" style="margin-top:5px;line-height:1.55">{t("home.actionsHint")}</div>
+    </details>
     {#if settings?.last_check}
       <div class="small dim" style="margin-top:8px">
         {t("home.lastDiagnostics", { time: fmtTime(settings.last_check) })}

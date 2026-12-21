@@ -3,6 +3,7 @@
   import { store } from "../lib/store.svelte";
   import { api } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
+  import { copyText } from "../lib/utils";
   import type { ConflictItem, ScanResult, SetupFetchReport } from "../lib/types";
 
   const TOTAL = 5;
@@ -166,13 +167,19 @@
           <div class="small dim" style="padding:14px 0">{t("wizard.scanning")}</div>
         {:else if scan}
           {#if scan.antivirus}
-            <div class="banner bad" style="margin-bottom:10px">
+            <div class="banner warn wizard-av" style="margin-bottom:10px">
               <Icon name="shield" size={18} />
-              <span class="grow small">
+              <div class="grow small">
                 <b>{t("wizard.avTitle", { name: scan.antivirus })}</b>
-                <div style="margin-top:4px;line-height:1.5">{t("wizard.avText")}</div>
-                <div class="mono small" style="margin-top:6px;opacity:0.85">{t("wizard.avPaths", { path: installDir })}</div>
-              </span>
+                <details class="wizard-details">
+                  <summary>{t("wizard.details")}</summary>
+                  <div style="margin-top:5px;line-height:1.5">{t("wizard.avText")}</div>
+                  <div class="mono tiny wrap" style="margin-top:7px;opacity:0.9">{t("wizard.avPaths", { path: installDir })}</div>
+                  <button class="btn small ghost" style="margin-top:7px" onclick={async () => { if (await copyText(installDir)) store.notify(t("wizard.copyPathDone")); }}>
+                    <Icon name="copy" size={13} /> {t("wizard.copyPath")}
+                  </button>
+                </details>
+              </div>
               <button class="btn small" onclick={() => api.openAntivirus().catch((e) => store.fail(e))}>
                 {t("wizard.avOpen")}
               </button>
@@ -402,6 +409,7 @@
 
   .wizard {
     width: min(620px, calc(100vw - 48px));
+    min-height: 420px;
     max-height: calc(100vh - 60px);
     display: flex;
     flex-direction: column;
@@ -444,7 +452,21 @@
   .wizard-body {
     padding: 20px;
     overflow: auto;
+    flex: 1;
   }
+
+  .wizard-details summary {
+    list-style: none;
+    cursor: pointer;
+    color: var(--warn);
+    font-weight: 600;
+    margin-top: 3px;
+  }
+
+  .wizard-details summary::-webkit-details-marker { display: none; }
+  .wizard-details summary::after { content: " ?"; }
+  .wizard-details[open] summary::after { content: " ?"; }
+  .wizard-av .wrap { word-break: break-all; }
 
   .wizard-title {
     font-weight: 650;

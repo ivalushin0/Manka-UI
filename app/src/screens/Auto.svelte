@@ -20,6 +20,18 @@
   let expandedSites = $state<Set<string>>(new Set());
   let showAllHistory = $state(false);
   let historyQuery = $state("");
+  let preset = $state<"fast" | "balanced" | "full">("fast");
+
+  function applyPreset(next: "fast" | "balanced" | "full") {
+    preset = next;
+    const patch =
+      next === "fast"
+        ? { autoselect_full: false, autoselect_include_store: false, autoselect_requests: 1, autoselect_timeout: 5, autoselect_stop_after_perfect: 2 }
+        : next === "balanced"
+          ? { autoselect_full: false, autoselect_include_store: true, autoselect_requests: 2, autoselect_timeout: 8, autoselect_stop_after_perfect: 2 }
+          : { autoselect_full: true, autoselect_include_store: true, autoselect_requests: 2, autoselect_timeout: 10, autoselect_stop_after_perfect: 1 };
+    void store.saveSettings(patch);
+  }
 
   const groups = $derived(store.data?.target_groups ?? []);
   const selectedTitles = $derived(
@@ -196,61 +208,78 @@
 
   <div class="card">
     <div class="card-title"><Icon name="sliders" size={17} /> {t("auto.params")}</div>
-    <div class="grid-2">
-      <div class="list">
-        <label class="check">
-          <input
-            type="checkbox"
-            checked={settings?.autoselect_full ?? false}
-            onchange={(e) => store.saveSettings({ autoselect_full: (e.target as HTMLInputElement).checked })}
-          />
-          {t("auto.fullScan")}
-        </label>
-        <label class="check">
-          <input
-            type="checkbox"
-            checked={settings?.autoselect_include_store ?? true}
-            onchange={(e) => store.saveSettings({ autoselect_include_store: (e.target as HTMLInputElement).checked })}
-          />
-          {t("auto.includeStore")}
-        </label>
-        <div class="small dim" style="line-height:1.5">
-          {t("auto.modeNote")}
+    <div class="auto-presets" role="group" aria-label={t("auto.params")}>
+      <button class="auto-preset" class:on={preset === "fast"} onclick={() => applyPreset("fast")} aria-pressed={preset === "fast"}>
+        <span class="preset-head"><b>{t("auto.presetFast")}</b>{#if preset === "fast"}<span class="badge accent"><Icon name="check" size={12} /> {t("auto.presetChosen")}</span>{/if}</span>
+        <span class="small muted">{t("auto.presetFastDesc")}</span>
+      </button>
+      <button class="auto-preset" class:on={preset === "balanced"} onclick={() => applyPreset("balanced")} aria-pressed={preset === "balanced"}>
+        <span class="preset-head"><b>{t("auto.presetBalanced")}</b>{#if preset === "balanced"}<span class="badge accent"><Icon name="check" size={12} /> {t("auto.presetChosen")}</span>{/if}</span>
+        <span class="small muted">{t("auto.presetBalancedDesc")}</span>
+      </button>
+      <button class="auto-preset" class:on={preset === "full"} onclick={() => applyPreset("full")} aria-pressed={preset === "full"}>
+        <span class="preset-head"><b>{t("auto.presetFull")}</b>{#if preset === "full"}<span class="badge accent"><Icon name="check" size={12} /> {t("auto.presetChosen")}</span>{/if}</span>
+        <span class="small muted">{t("auto.presetFullDesc")}</span>
+      </button>
+    </div>
+    <details class="auto-advanced">
+      <summary><Icon name="sliders" size={15} /> {t("auto.advanced")} <span class="small dim">? {t("auto.advancedHint")}</span></summary>
+      <div class="grid-2" style="margin-top:12px">
+        <div class="list">
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={settings?.autoselect_full ?? false}
+              onchange={(e) => store.saveSettings({ autoselect_full: (e.target as HTMLInputElement).checked })}
+            />
+            {t("auto.fullScan")}
+          </label>
+          <label class="check">
+            <input
+              type="checkbox"
+              checked={settings?.autoselect_include_store ?? true}
+              onchange={(e) => store.saveSettings({ autoselect_include_store: (e.target as HTMLInputElement).checked })}
+            />
+            {t("auto.includeStore")}
+          </label>
+          <div class="small dim" style="line-height:1.5">
+            {t("auto.modeNote")}
+          </div>
+        </div>
+        <div class="list">
+          <label class="field">
+            {t("auto.requests")}
+            <input
+              type="number"
+              min="1"
+              max="5"
+              value={settings?.autoselect_requests ?? 2}
+              onchange={(e) => store.saveSettings({ autoselect_requests: Number((e.target as HTMLInputElement).value) })}
+            />
+          </label>
+          <label class="field">
+            {t("auto.timeout")}
+            <input
+              type="number"
+              min="3"
+              max="30"
+              value={settings?.autoselect_timeout ?? 8}
+              onchange={(e) => store.saveSettings({ autoselect_timeout: Number((e.target as HTMLInputElement).value) })}
+            />
+          </label>
+          <label class="field">
+            {t("auto.stopAfter")}
+            <input
+              type="number"
+              min="0"
+              max="20"
+              value={settings?.autoselect_stop_after_perfect ?? 2}
+              onchange={(e) => store.saveSettings({ autoselect_stop_after_perfect: Number((e.target as HTMLInputElement).value) })}
+            />
+          </label>
         </div>
       </div>
-      <div class="list">
-        <label class="field">
-          {t("auto.requests")}
-          <input
-            type="number"
-            min="1"
-            max="5"
-            value={settings?.autoselect_requests ?? 2}
-            onchange={(e) => store.saveSettings({ autoselect_requests: Number((e.target as HTMLInputElement).value) })}
-          />
-        </label>
-        <label class="field">
-          {t("auto.timeout")}
-          <input
-            type="number"
-            min="3"
-            max="30"
-            value={settings?.autoselect_timeout ?? 8}
-            onchange={(e) => store.saveSettings({ autoselect_timeout: Number((e.target as HTMLInputElement).value) })}
-          />
-        </label>
-        <label class="field">
-          {t("auto.stopAfter")}
-          <input
-            type="number"
-            min="0"
-            max="20"
-            value={settings?.autoselect_stop_after_perfect ?? 2}
-            onchange={(e) => store.saveSettings({ autoselect_stop_after_perfect: Number((e.target as HTMLInputElement).value) })}
-          />
-        </label>
-      </div>
-    </div>
+    </details>
 
     <div class="row" style="margin-top:16px">
       {#if running}
@@ -761,6 +790,79 @@
     from {
       opacity: 0;
       transform: translateY(-3px);
+    }
+  }
+
+  .auto-presets {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 9px;
+  }
+
+  .auto-preset {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 11px 12px;
+    text-align: left;
+    border: 1px solid var(--line-soft);
+    border-radius: var(--r-md);
+    background: var(--panel-bg);
+    color: var(--text);
+    cursor: pointer;
+    transition: 0.15s ease;
+  }
+
+  .auto-preset:hover {
+    border-color: var(--accent-line);
+  }
+
+  .auto-preset.on {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, var(--panel-bg));
+  }
+
+  .preset-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 13px;
+  }
+
+  .auto-advanced {
+    margin-top: 11px;
+    border: 1px solid var(--line-soft);
+    border-radius: var(--r-md);
+    background: var(--panel-bg);
+  }
+
+  .auto-advanced summary {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 10px 12px;
+    cursor: pointer;
+    list-style: none;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .auto-advanced summary::-webkit-details-marker { display: none; }
+
+  .auto-advanced[open] summary {
+    border-bottom: 1px solid var(--line-soft);
+    color: var(--text);
+  }
+
+  .auto-advanced .grid-2 {
+    padding: 0 12px 12px;
+  }
+
+  @media (max-width: 760px) {
+    .auto-presets {
+      grid-template-columns: 1fr;
     }
   }
 </style>

@@ -5,7 +5,7 @@
   import Icon from "../lib/Icon.svelte";
   import { api } from "../lib/api";
   import { store } from "../lib/store.svelte";
-  import { engineTitle, strategyLabel } from "../lib/utils";
+  import { engineTitle } from "../lib/utils";
   import { applyTheme } from "../lib/theme";
   import { t } from "../lib/i18n.svelte";
 
@@ -33,7 +33,7 @@
       ? settings.last_check_rate
       : active?.score ?? null,
   );
-  const activeLabel = $derived(active ? strategyLabel(active, 2) : t("tray.noStrategy"));
+  const activeLabel = $derived(active ? active.name : t("tray.noStrategy"));
   const engineStrategies = $derived(
     store.strategies.filter((s) => s.engine === settings?.engine),
   );
@@ -134,7 +134,7 @@
           <option value="">{t("tray.noStrategy")}</option>
         {/if}
         {#each engineStrategies as item (item.id)}
-          <option value={item.id}>{strategyLabel(item, 2)}</option>
+          <option value={item.id}>{item.name}</option>
         {/each}
       </select>
     </label>
@@ -225,16 +225,20 @@
        artifacts; only the four rounded corners are transparent now. */
     height: 100%;
     margin: 0;
-    padding: 14px;
+    padding: 13px;
     display: flex;
     flex-direction: column;
-    gap: 11px;
+    gap: 10px;
     border-radius: 20px;
     border: 1px solid var(--window-border);
     background: var(--tray-grad);
     box-shadow: 0 18px 50px rgba(0, 0, 0, 0.32);
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
+    scrollbar-width: none;
   }
+
+  .tray::-webkit-scrollbar { display: none; }
 
   .head {
     display: flex;

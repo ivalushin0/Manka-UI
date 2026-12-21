@@ -10,6 +10,13 @@
   });
 
   const report = $derived(store.doctorReport);
+  let filter = $state<"all" | "ok" | "warn" | "fail">("all");
+  const visibleChecks = $derived(
+    report ? report.checks.filter((c) => filter === "all" || c.status === filter) : [],
+  );
+  function toggleFilter(next: "ok" | "warn" | "fail") {
+    filter = filter === next ? "all" : next;
+  }
 
   async function exportAndOpen() {
     const path = await store.exportDoctor();
@@ -30,10 +37,10 @@
       </div>
     </div>
     <div class="row">
-      <button class="btn" onclick={() => store.runDoctor()} disabled={store.doctorBusy}>
+      <button class="btn primary" onclick={() => store.runDoctor()} disabled={store.doctorBusy}>
         <Icon name="refresh" size={15} /> {store.doctorBusy ? t("common.checking") : t("doctor.recheck")}
       </button>
-      <button class="btn primary" onclick={exportAndOpen} disabled={store.doctorExporting}>
+      <button class="btn ghost" onclick={exportAndOpen} disabled={store.doctorExporting}>
         <Icon name="download" size={15} />
         {store.doctorExporting ? t("doctor.exporting") : t("doctor.export")}
       </button>
@@ -62,16 +69,18 @@
 
   {#if report}
     <div class="row" style="margin-bottom:12px;gap:8px">
-      <span class="badge ok">{report.ok} {t("doctor.okWord")}</span>
-      {#if report.warn}<span class="badge warn">{plural(report.warn, "doctor.warnForms")}</span>{/if}
-      {#if report.fail}<span class="badge err">{plural(report.fail, "doctor.failForms")}</span>{/if}
+      <button class="badge ok filter" class:on={filter === "all" || filter === "ok"} onclick={() => (filter = "all")} aria-pressed={filter === "all"}>
+        {report.ok} {t("doctor.okWord")}
+      </button>
+      {#if report.warn}<button class="badge warn filter" class:on={filter === "warn"} onclick={() => toggleFilter("warn")} aria-pressed={filter === "warn"}>{plural(report.warn, "doctor.warnForms")}</button>{/if}
+      {#if report.fail}<button class="badge bad filter" class:on={filter === "fail"} onclick={() => toggleFilter("fail")} aria-pressed={filter === "fail"}>{plural(report.fail, "doctor.failForms")}</button>{/if}
       <span class="dim small" style="margin-left:auto">
         {new Date(report.generated_at).toLocaleString(locale())}
       </span>
     </div>
 
     <div class="list">
-      {#each report.checks as check (check.id)}
+      {#each visibleChecks as check (check.id)}
         <div class="check-item {check.status}">
           <span class="check-icon {check.status}">
             <Icon name={statusIcon(check.status)} size={16} />
@@ -145,5 +154,16 @@
 
   .wrap {
     word-break: break-word;
+  }
+
+  .badge.filter {
+    cursor: pointer;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .badge.filter.on {
+    box-shadow: 0 0 0 1.5px currentColor;
   }
 </style>
