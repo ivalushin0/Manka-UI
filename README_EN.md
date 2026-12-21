@@ -37,7 +37,7 @@ Manka is the desktop sibling of [Manka for Android](https://github.com/ivalushin
 The app implements no network trickery itself: it orchestrates the official engines
 (`winws2.exe`, `winws.exe`, `ciadpi.exe`) and the `tg-ws-proxy-rs` proxy.
 
-0.17.0 is a cohesive UI redesign based on an audit by three multimodal models:
+0.17.1 is a cohesive UI redesign based on an audit by three multimodal models:
 consistent Aurora/Clay tokens and AA-contrast secondary text, a calmer Simple Home
 without duplicate metrics, compact strategies and tabbed services, auto-select
 presets, collapsible technical details, a 780×520 layout and a compact 372×396 tray.
@@ -62,7 +62,7 @@ Bypass logic, components, profiles and the data format are unchanged.
 | 🎛 **Compact tray** | Power, quick strategy selection, a real site availability check, Telegram and WARP switches, monitor/settings shortcuts and Quit — no copy of the main window. |
 | 🌍 **Three UI languages** | Русский, English, українська. |
 
-## What's new in 0.17.0
+## What's new in 0.17.1
 
 - **One Aurora/Clay design system.** Actions use the theme accent while success uses a separate mint/emerald family. Clay secondary text now passes WCAG AA (4.93–5.56:1); radii and buttons were aligned, and status colors in Diagnostics and Components were fixed.
 - **Simple Home and 780×520.** Duplicate strategy/score blocks were removed from the Zapret card, active state uses mint, and the metric is labeled “Bypass health”. At 780×520 component actions and the theme switch stay available, the dock gets a safe area, and Settings tabs scroll horizontally.
@@ -102,7 +102,7 @@ Bypass logic, components, profiles and the data format are unchanged.
 
 ## Screenshots
 
-Captured from the live 0.17.0 app at 1180×800.
+Captured from the live 0.17.1 app at 1180×800.
 
 | Simple · Aurora | Simple · Clay |
 |:---:|:---:|

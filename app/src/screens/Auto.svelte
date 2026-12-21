@@ -138,6 +138,11 @@
     });
   }
 
+  function toggleTarget(id: string) {
+    const next = selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id];
+    void store.saveSettings({ targets: next });
+  }
+
   function percentClass(p: number): string {
     return p === 100 ? "ok" : p > 0 ? "warn" : "bad";
   }
@@ -171,43 +176,45 @@
     {/if}
   </div>
 
-  <div class="banner">
-    <Icon name="info" size={20} />
-    <span class="grow">
-      {t("auto.banner")}
-    </span>
+  <div class="banner auto-info">
+    <Icon name="info" size={18} />
+    <span class="grow">{t("auto.banner")}</span>
   </div>
 
-  <div class="card">
-    <div class="card-title">
-      <Icon name="bolt" size={17} /> {t("auto.targets")}
-      <button class="btn small ghost" style="margin-left:auto" onclick={() => store.setBypassTab("services")}>
+  <section class="card auto-card">
+    <div class="row" style="gap:10px">
+      <div class="grow">
+        <div class="auto-card-title">{t("auto.targets")}</div>
+        <div class="small muted" style="margin-top:2px">{t("auto.globalTargets", { groups: selectedTitles })}</div>
+      </div>
+      <button class="btn small ghost" onclick={() => store.setBypassTab("services")}>
         <Icon name="globe" size={14} /> {t("bypass.tabServices")}
       </button>
     </div>
-    <div class="scope-summary">
-      <span class="small dim grow">
-        {t("auto.globalTargets", { groups: selectedTitles })}
-      </span>
+    <div class="row auto-chips" style="flex-wrap:wrap;gap:7px;margin-top:11px">
+      {#each groups as g (g.id)}
+        <button class="chip" class:on={selected.includes(g.id)} onclick={() => toggleTarget(g.id)} aria-pressed={selected.includes(g.id)}>
+          {#if selected.includes(g.id)}<Icon name="check" size={12} />{/if} {g.title}
+        </button>
+      {/each}
       <button class="btn small ghost" onclick={() => store.openSettings("bypass")}>
-        <Icon name="sliders" size={14} /> {t("auto.editTargets")}
+        <Icon name="sliders" size={13} /> {t("auto.editTargets")}
       </button>
     </div>
-    <div class="small dim" style="margin-top:8px;line-height:1.5">
-      {t("auto.servicesMoved")}
-    </div>
-    <label class="field" style="margin-top:12px">
-      {t("auto.customTargets")}
-      <textarea
-        placeholder="example.com / https://site.ru/page"
-        value={settings?.custom_targets ?? ""}
-        onchange={(e) => store.saveSettings({ custom_targets: (e.target as HTMLTextAreaElement).value })}
-      ></textarea>
-    </label>
-  </div>
+    <details class="auto-advanced" style="margin-top:11px">
+      <summary><Icon name="sliders" size={14} /> {t("auto.customTargets")}</summary>
+      <div style="padding:0 12px 12px">
+        <textarea
+          placeholder="example.com / https://site.ru/page"
+          value={settings?.custom_targets ?? ""}
+          onchange={(e) => store.saveSettings({ custom_targets: (e.target as HTMLTextAreaElement).value })}
+        ></textarea>
+      </div>
+    </details>
+  </section>
 
-  <div class="card">
-    <div class="card-title"><Icon name="sliders" size={17} /> {t("auto.params")}</div>
+  <section class="card auto-card">
+    <div class="auto-card-title">{t("auto.params")}</div>
     <div class="auto-presets" role="group" aria-label={t("auto.params")}>
       <button class="auto-preset" class:on={preset === "fast"} onclick={() => applyPreset("fast")} aria-pressed={preset === "fast"}>
         <span class="preset-head"><b>{t("auto.presetFast")}</b>{#if preset === "fast"}<span class="badge accent"><Icon name="check" size={12} /> {t("auto.presetChosen")}</span>{/if}</span>
@@ -224,76 +231,36 @@
     </div>
     <details class="auto-advanced">
       <summary><Icon name="sliders" size={15} /> {t("auto.advanced")} <span class="small dim">? {t("auto.advancedHint")}</span></summary>
-      <div class="grid-2" style="margin-top:12px">
+      <div class="grid-2" style="margin-top:12px;padding:0 12px 12px">
         <div class="list">
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={settings?.autoselect_full ?? false}
-              onchange={(e) => store.saveSettings({ autoselect_full: (e.target as HTMLInputElement).checked })}
-            />
-            {t("auto.fullScan")}
-          </label>
-          <label class="check">
-            <input
-              type="checkbox"
-              checked={settings?.autoselect_include_store ?? true}
-              onchange={(e) => store.saveSettings({ autoselect_include_store: (e.target as HTMLInputElement).checked })}
-            />
-            {t("auto.includeStore")}
-          </label>
-          <div class="small dim" style="line-height:1.5">
-            {t("auto.modeNote")}
-          </div>
+          <label class="check"><input type="checkbox" checked={settings?.autoselect_full ?? false} onchange={(e) => store.saveSettings({ autoselect_full: (e.target as HTMLInputElement).checked })} />{t("auto.fullScan")}</label>
+          <label class="check"><input type="checkbox" checked={settings?.autoselect_include_store ?? true} onchange={(e) => store.saveSettings({ autoselect_include_store: (e.target as HTMLInputElement).checked })} />{t("auto.includeStore")}</label>
+          <div class="small dim" style="line-height:1.5">{t("auto.modeNote")}</div>
         </div>
         <div class="list">
-          <label class="field">
-            {t("auto.requests")}
-            <input
-              type="number"
-              min="1"
-              max="5"
-              value={settings?.autoselect_requests ?? 2}
-              onchange={(e) => store.saveSettings({ autoselect_requests: Number((e.target as HTMLInputElement).value) })}
-            />
-          </label>
-          <label class="field">
-            {t("auto.timeout")}
-            <input
-              type="number"
-              min="3"
-              max="30"
-              value={settings?.autoselect_timeout ?? 8}
-              onchange={(e) => store.saveSettings({ autoselect_timeout: Number((e.target as HTMLInputElement).value) })}
-            />
-          </label>
-          <label class="field">
-            {t("auto.stopAfter")}
-            <input
-              type="number"
-              min="0"
-              max="20"
-              value={settings?.autoselect_stop_after_perfect ?? 2}
-              onchange={(e) => store.saveSettings({ autoselect_stop_after_perfect: Number((e.target as HTMLInputElement).value) })}
-            />
-          </label>
+          <label class="field">{t("auto.requests")}<input type="number" min="1" max="5" value={settings?.autoselect_requests ?? 2} onchange={(e) => store.saveSettings({ autoselect_requests: Number((e.target as HTMLInputElement).value) })} /></label>
+          <label class="field">{t("auto.timeout")}<input type="number" min="3" max="30" value={settings?.autoselect_timeout ?? 8} onchange={(e) => store.saveSettings({ autoselect_timeout: Number((e.target as HTMLInputElement).value) })} /></label>
+          <label class="field">{t("auto.stopAfter")}<input type="number" min="0" max="20" value={settings?.autoselect_stop_after_perfect ?? 2} onchange={(e) => store.saveSettings({ autoselect_stop_after_perfect: Number((e.target as HTMLInputElement).value) })} /></label>
         </div>
       </div>
     </details>
+  </section>
 
-    <div class="row" style="margin-top:16px">
-      {#if running}
-        <button class="btn danger" onclick={() => store.cancelAuto()}>{t("auto.stop")}</button>
-      {:else}
-        <button class="btn primary" onclick={() => store.startAuto()} disabled={store.busy || !store.elevated}>
-          <Icon name="play" size={15} /> {t("auto.startAll")}
-        </button>
-      {/if}
-      {#if !store.elevated}
-        <span class="small dim">{t("auto.needAdmin")}</span>
-      {/if}
+  <div class="card auto-runbar">
+    <span class="auto-run-icon"><Icon name="power" size={17} /></span>
+    <div class="grow" style="min-width:0">
+      <div class="small" style="font-weight:700">{t("auto.targets")}</div>
+      <div class="tiny muted truncate" title={selectedTitles}>{t("auto.globalTargets", { groups: selectedTitles })}</div>
     </div>
+    {#if running}
+      <button class="btn danger" onclick={() => store.cancelAuto()}><Icon name="stop" size={15} /> {t("auto.stop")}</button>
+    {:else}
+      <button class="btn primary" style="height:38px;padding:0 18px" onclick={() => store.startAuto()} disabled={store.busy || !store.elevated}>
+        <Icon name="play" size={15} /> {t("auto.startAll")}
+      </button>
+    {/if}
   </div>
+  {#if !store.elevated}<div class="small dim" style="padding:0 2px">{t("auto.needAdmin")}</div>{/if}
 
   {#if auto}
     <div class="card">
@@ -865,4 +832,12 @@
       grid-template-columns: 1fr;
     }
   }
+
+  .auto-info { padding: 10px 13px; align-items: flex-start; }
+  .auto-card { padding: 15px 16px; }
+  .auto-card-title { font-size: 14px; font-weight: 750; letter-spacing: -.01em; }
+  .auto-chips .chip { padding: 5px 10px; font-size: 11px; background: var(--panel-bg); }
+  .auto-runbar { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-color: var(--warn-line, color-mix(in srgb, var(--warn) 32%, transparent)); background: linear-gradient(90deg, color-mix(in srgb, var(--warn) 8%, transparent), var(--card) 42%); }
+  .auto-run-icon { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex: none; color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent); }
+  .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

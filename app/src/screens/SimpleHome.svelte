@@ -123,7 +123,6 @@
       <span class="grow small">{t("simple.needAdmin")}</span>
     </div>
   {/if}
-
   {#if settings?.enabled && !running && store.data?.engine_error}
     <div class="banner bad">
       <Icon name="bolt" size={18} />
@@ -131,16 +130,18 @@
     </div>
   {/if}
 
-  <section class="hero">
-    <div class="hero-main" class:on={running}>
-      <div class="orb"><Icon name="shield" size={38} /></div>
+  <section class="hero-card" class:on={running}>
+    <div class="hero-main">
+      <div class="orb" class:on={running}><Icon name="shield" size={36} /></div>
       <div class="hero-copy">
         <div class="kicker">{t("simple.kicker")}</div>
         <h1>{title}</h1>
-        <p>{subtitle}</p>
+        <div class="strategy-line" title={active?.name ?? ""}>
+          {active?.name || t("simple.noStrategy")}
+        </div>
         <div class="hero-actions">
           <button
-            class="btn primary"
+            class="btn primary hero-main-btn"
             onclick={() => store.togglePower()}
             disabled={store.busy || (!store.canControl && !running) || !zapretInstalled}
           >
@@ -154,46 +155,24 @@
       </div>
     </div>
 
-    <aside class="hero-aside">
-      <div class="aside-top">
-        <div class="eyebrow">{t("simple.currentStrategy")}</div>
-        <div class="strategy-name" title={active?.name ?? ""}>
-          {active?.name || t("simple.noStrategy")}
-        </div>
-        <div class="muted small">{lastCheck}</div>
-      </div>
-
-      <div class="aside-metrics">
+    <div class="hero-side">
+      <div class="side-head">
         <div>
-          <span>{t("simple.latency")}</span>
-          <b>{latency != null ? `${latency} ${t("common.ms")}` : "—"}</b>
+          <div class="side-label">{t("simple.health")}</div>
+          <div class="health-value">{score ?? "—"}<small>%</small></div>
         </div>
-        <div>
-          <span>{t("simple.network")}</span>
-          <b title={networkFull}>{network}</b>
-        </div>
-        <div>
-          <span>{t("simple.monitor")}</span>
-          <b>{traffic ? `${fmtBytes(traffic.download_bps)}/s` : "—"}</b>
+        <div class="side-check">
+          <div class="side-label" style="letter-spacing:.04em">{t("simple.lastCheckLabel")}</div>
+          <div class="side-date">{lastCheck}</div>
         </div>
       </div>
-
-      <div class="score-row">
-        <div class="score-main">
-          <div class="score-label">{t("simple.health")}</div>
-          <div class="score">{score ?? "—"}<small>%</small></div>
-        </div>
-        <div class="split">
-          <button onclick={() => store.openAdvanced("strategies")}>{t("simple.change")}</button>
-          <button
-            aria-label={t("nav.strategies")}
-            onclick={() => store.openAdvanced("strategies")}
-          >
-            <Icon name="chevron" size={14} />
-          </button>
-        </div>
+      <div class="health-bar"><span style="width:{Math.max(0, Math.min(100, score ?? 0))}%"></span></div>
+      <div class="side-metrics">
+        <div><span>{t("simple.latency")}</span><b>{latency != null ? `${latency} ${t("common.ms")}` : "—"}</b></div>
+        <div><span>{t("simple.network")}</span><b title={networkFull}>{network}</b></div>
+        <div><span>{t("simple.monitor")}</span><b>{traffic ? `${fmtBytes(traffic.download_bps)}/s` : "—"}</b></div>
       </div>
-    </aside>
+    </div>
   </section>
 
   <div class="section-head">
@@ -206,51 +185,37 @@
     </button>
   </div>
 
-  <section class="component-grid" class:single={!warpInstalled}>
-    <section class="card comp-card zapret" class:on={running}>
+  <section class="component-stack">
+    <section class="card comp-card" class:on={running}>
       <div class="comp-head">
-        <span class="comp-icon zapret"><Icon name="shield" size={20} /></span>
-        <div class="grow">
-          <div class="comp-title">{engineName}</div>
+        <span class="comp-icon"><Icon name="shield" size={20} /></span>
+        <div class="grow" style="min-width:0">
+          <div class="comp-title-row">
+            <span class="comp-title">{engineName}</span>
+            {#if zapretInstalled}
+              <span class="badge" class:ok={running} class:neutral={!running && !settings?.enabled} class:warn={!running && settings?.enabled}>
+                <span class="dot" class:ok={running}></span>{zapretState}
+              </span>
+            {/if}
+          </div>
           <div class="comp-sub">{t("simple.zapretDesc")}</div>
         </div>
         {#if zapretInstalled}
-          <button
-            class="switch"
-            class:on={running}
-            aria-pressed={running}
-            aria-label={running ? t("simple.off") : t("simple.on")}
-            disabled={store.busy || (!store.canControl && !running)}
-            onclick={() => store.togglePower()}
-          ></button>
+          <button class="switch" class:on={running} aria-pressed={running} aria-label={running ? t("simple.off") : t("simple.on")} disabled={store.busy || (!store.canControl && !running)} onclick={() => store.togglePower()}></button>
         {/if}
       </div>
-
       {#if zapretInstalled}
-        <div class="comp-state">
-          <span class="dot" class:ok={running} class:warn={!running && settings?.enabled}></span>
-          <span>{zapretState}</span>
-          {#if running && store.data?.engine.uptime_sec}
-            <span class="dim">· {fmtUptime(store.data.engine.uptime_sec)}</span>
-          {/if}
-        </div>
-
-        <div class="comp-actions">
-          <button class="mini" onclick={() => store.openAdvanced("strategies")}>
-            <Icon name="layers" size={14} /> {t("simple.configure")}
-          </button>
-          <button class="mini" onclick={() => store.runDiagnostics()} disabled={store.diagnosticsBusy}>
-            <Icon name="stethoscope" size={14} />
-            {store.diagnosticsBusy ? t("simple.checking") : t("simple.check")}
-          </button>
+        <div class="comp-foot">
+          <span class="engine-tag">{engineName}</span>
+          <button class="mini" onclick={() => store.openAdvanced("strategies")}><Icon name="layers" size={14} /> {t("simple.configure")}</button>
+          <button class="mini" onclick={() => store.runDiagnostics()} disabled={store.diagnosticsBusy}><Icon name="stethoscope" size={14} /> {store.diagnosticsBusy ? t("simple.checking") : t("simple.check")}</button>
+          {#if running && store.data?.engine.uptime_sec}<span class="dim small">· {fmtUptime(store.data.engine.uptime_sec)}</span>{/if}
+          <span class="grow"></span>
+          {#if score != null}<span class="comp-score"><Icon name="check" size={13} /> {score}%</span>{/if}
         </div>
       {:else}
         <div class="comp-actions">
-          <button
-            class="btn primary"
-            onclick={() => store.installComponent(engineComponentId(settings?.engine))}
-            disabled={store.busy}
-          >
+          <button class="btn primary" onclick={() => store.installComponent(engineComponentId(settings?.engine))} disabled={store.busy}>
             <Icon name="download" size={15} /> {t("simple.install")}
           </button>
         </div>
@@ -258,791 +223,175 @@
     </section>
 
     {#if warpInstalled}
-      <section class="card comp-card warp" class:on={store.warp?.connected ?? false}>
+      <section class="card comp-card" class:on={store.warp?.connected ?? false}>
         <div class="comp-head">
           <span class="comp-icon warp"><Icon name="cloud" size={20} /></span>
-          <div class="grow">
-            <div class="comp-title">Cloudflare WARP</div>
+          <div class="grow" style="min-width:0">
+            <div class="comp-title-row">
+              <span class="comp-title">Cloudflare WARP</span>
+              <span class="badge" class:ok={store.warp?.connected}>
+                <span class="dot" class:ok={store.warp?.connected}></span>{warpState}
+              </span>
+            </div>
             <div class="comp-sub">{t("simple.warpDesc")}</div>
           </div>
-          <button
-            class="switch"
-            class:on={store.warp?.connected ?? false}
-            aria-pressed={store.warp?.connected ?? false}
-            aria-label={store.warp?.connected ? t("warp.disconnect") : t("warp.connect")}
-            disabled={store.warpBusy}
-            onclick={() => store.toggleWarp()}
-          ></button>
+          <button class="switch" class:on={store.warp?.connected ?? false} aria-pressed={store.warp?.connected ?? false} aria-label={store.warp?.connected ? t("warp.disconnect") : t("warp.connect")} disabled={store.warpBusy} onclick={() => store.toggleWarp()}></button>
         </div>
-
-        <div class="comp-state">
-          <span class="dot" class:ok={store.warp?.connected}></span>
-          <span>{warpState}</span>
-          {#if store.warp?.mode === "proxy" && store.warp.proxy_port}
-            <span class="dim">· {t("warp.proxyPort", { port: store.warp.proxy_port })}</span>
-          {/if}
-        </div>
-
-        <div class="strategy-box">
-          <span class="k">{t("warp.mode")}</span>
-          <span class="v">{warpRoute}</span>
-        </div>
-
-        <div class="comp-actions">
-          <button class="mini" onclick={() => store.openAdvanced("warp")}>
-            <Icon name="sliders" size={14} /> {t("simple.configure")}
-          </button>
+        <div class="comp-foot">
+          <span class="engine-tag">{t("warp.mode")}: {warpRoute}</span>
+          <button class="mini" onclick={() => store.openAdvanced("warp")}><Icon name="sliders" size={14} /> {t("simple.configure")}</button>
         </div>
       </section>
     {/if}
   </section>
 
-  <div class="strip ai-strip">
+  <div class="strip-card">
     <button class="strip-open" onclick={() => store.openAdvanced("ai")}>
-      <span class="comp-icon ai"><Icon name="sparkles" size={20} /></span>
+      <span class="comp-icon small"><Icon name="sparkles" size={18} /></span>
       <span class="strip-copy">
         <span class="comp-title">{t("ai.title")}</span>
-        <span class="comp-sub">
-          {aiOn ? t("ai.heroOnTitle") : t("ai.heroOffTitle")} · {t("ai.heroOffSub")}
-        </span>
+        <span class="comp-sub">{t("ai.heroOffSub")}</span>
       </span>
     </button>
-    <span class="badge" class:ok={aiOn} class:muted={!aiOn}>{aiOn ? t("ai.onShort") : t("ai.offShort")}</span>
-    <button class="chev" aria-label={t("ai.title")} onclick={() => store.openAdvanced("ai")}>
-      <Icon name="chevron" size={15} />
-    </button>
+    <span class="badge" class:ok={aiOn} class:neutral={!aiOn}>{aiOn ? t("ai.onShort") : t("ai.offShort")}</span>
+    <button class="chev" aria-label={t("ai.title")} onclick={() => store.openAdvanced("ai")}><Icon name="chevron" size={15} /></button>
   </div>
 
   {#if store.telegramInstalled}
-    <div class="strip telegram-strip">
+    <div class="strip-card">
       <button class="strip-open" onclick={() => store.openAdvanced("telegram")}>
-        <span class="comp-icon tg"><Icon name="send" size={20} /></span>
+        <span class="comp-icon small tg"><Icon name="send" size={18} /></span>
         <span class="strip-copy">
           <span class="comp-title">Telegram</span>
-          <span class="comp-sub">
-            {proxyOn ? t("simple.proxyOn") : t("simple.proxyOff")}
-          </span>
+          <span class="comp-sub">{proxyOn ? t("simple.proxyOn") : t("simple.proxyOff")}{#if tgwsInstalled} · <span class="mono">127.0.0.1:{settings?.tgws_port ?? 1443}</span>{/if}</span>
         </span>
       </button>
-
       {#if tgwsInstalled}
-        <span class="endpoint">127.0.0.1:{settings?.tgws_port ?? 1443}</span>
-        <button class="mini-icon" onclick={copyLink} title={t("simple.copyLink")}>
-          <Icon name="copy" size={15} />
-        </button>
-        <button
-          class="switch"
-          class:on={proxyOn}
-          aria-pressed={proxyOn}
-          aria-label={proxyOn ? t("simple.off") : t("simple.on")}
-          disabled={store.busy}
-          onclick={() => store.toggleProxy()}
-        ></button>
+        <button class="mini-icon" onclick={copyLink} title={t("simple.copyLink")}><Icon name="copy" size={15} /></button>
+        <button class="switch" class:on={proxyOn} aria-pressed={proxyOn} aria-label={proxyOn ? t("simple.off") : t("simple.on")} disabled={store.busy} onclick={() => store.toggleProxy()}></button>
       {:else}
-        <button
-          class="btn small"
-          onclick={() => store.installComponent("tgws")}
-          disabled={store.busy}
-        >
-          <Icon name="download" size={14} /> {t("simple.install")}
-        </button>
+        <button class="btn small" onclick={() => store.installComponent("tgws")} disabled={store.busy}><Icon name="download" size={14} /> {t("simple.install")}</button>
       {/if}
-
-      <button
-        class="chev"
-        aria-label={t("simple.openTelegram")}
-        onclick={() => store.openAdvanced("telegram")}
-      >
-        <Icon name="chevron" size={15} />
-      </button>
+      <button class="chev" aria-label={t("simple.openTelegram")} onclick={() => store.openAdvanced("telegram")}><Icon name="chevron" size={15} /></button>
     </div>
   {/if}
 </div>
 
 <style>
-  .simple-page {
-    max-width: 1020px;
-    margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
+  .simple-page { max-width: 1124px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
 
-  .hero {
+  /* One wide hero: status + action on the left, named health metric on the right. */
+  .hero-card {
     display: grid;
-    grid-template-columns: minmax(0, 1.32fr) minmax(280px, 0.68fr);
-    gap: 14px;
-  }
-
-  .hero-main {
-    position: relative;
+    grid-template-columns: minmax(0, 1fr) 286px;
+    align-items: stretch;
     overflow: hidden;
-    min-height: 196px;
-    padding: 20px 24px;
-    display: flex;
-    align-items: center;
-    gap: 20px;
-    border: 1px solid var(--accent-line);
+    border: 1px solid var(--line-soft);
     border-radius: var(--radius-xl);
     background:
-      radial-gradient(520px 300px at 14% 18%, var(--accent-soft-2), transparent 62%),
-      var(--hero-grad);
+      radial-gradient(560px 260px at 14% 15%, var(--accent-soft), transparent 65%),
+      var(--card-grad);
     box-shadow: var(--shadow);
   }
-
-  .hero-main::after {
-    content: "";
-    position: absolute;
-    right: -100px;
-    bottom: -150px;
-    width: 330px;
-    height: 330px;
-    border-radius: 50%;
-    background: conic-gradient(from 10deg, var(--accent-2), var(--accent), var(--accent-3), var(--accent-2));
-    opacity: 0.1;
-    filter: blur(3px);
-  }
-
-  .orb {
-    width: 88px;
-    height: 88px;
-    flex: none;
-    display: grid;
-    place-items: center;
-    position: relative;
-    border-radius: 50%;
-    color: var(--on-accent);
-    background: radial-gradient(circle at 34% 28%, #fff, var(--accent) 38%, var(--accent-2) 100%);
-    box-shadow: 0 0 56px var(--accent-soft-2), inset 0 0 18px rgba(255, 255, 255, 0.26);
-    animation: float 5.5s ease-in-out infinite;
-  }
-
-  .orb::before {
-    content: "";
-    position: absolute;
-    inset: -13px;
-    border-radius: 50%;
-    border: 1px dashed var(--accent-line);
-    animation: spin 20s linear infinite;
-  }
-
-  /* Active state uses the success family (mint) while actions stay lavender.
-     This makes "bypass is running" readable at a glance, not only by text. */
-  .hero-main.on {
-    border-color: color-mix(in srgb, var(--good) 42%, transparent);
+  .hero-card.on {
+    border-color: color-mix(in srgb, var(--good) 40%, transparent);
     background:
-      radial-gradient(520px 300px at 14% 18%, color-mix(in srgb, var(--good) 16%, transparent), transparent 62%),
-      var(--hero-grad);
+      radial-gradient(560px 260px at 14% 15%, color-mix(in srgb, var(--good) 11%, transparent), transparent 65%),
+      var(--card-grad);
   }
-
-  .hero-main.on::after {
-    background: conic-gradient(from 10deg, var(--good), var(--accent-2), var(--good));
-    opacity: 0.09;
+  .hero-main { display: flex; align-items: center; gap: 22px; padding: 20px 24px; min-width: 0; }
+  .orb {
+    width: 88px; height: 88px; flex: none; display: grid; place-items: center; border-radius: 50%;
+    color: var(--on-accent);
+    background: radial-gradient(circle at 34% 28%, #fff, var(--accent) 40%, var(--accent-2) 100%);
+    box-shadow: 0 0 42px var(--accent-soft-2), inset 0 0 18px rgba(255,255,255,.26);
   }
-
-  .hero-main.on .orb {
+  .orb.on {
     color: var(--on-good);
     background: radial-gradient(circle at 34% 28%, #effff8, var(--good) 52%, #2a9c72);
-    box-shadow: 0 0 48px color-mix(in srgb, var(--good) 28%, transparent), inset 0 0 18px rgba(255, 255, 255, 0.24);
+    box-shadow: 0 0 44px color-mix(in srgb, var(--good) 28%, transparent), inset 0 0 18px rgba(255,255,255,.24);
   }
+  .hero-copy { min-width: 0; }
+  .kicker { font-size: 10px; letter-spacing: .13em; text-transform: uppercase; font-weight: 750; color: var(--accent-2); }
+  .hero-card.on .kicker { color: var(--good); }
+  .hero-copy h1 { margin: 3px 0 3px; font-size: clamp(25px, 2.9vw, 34px); line-height: 1.08; letter-spacing: -.035em; font-weight: 790; }
+  .strategy-line { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 520px; }
+  .hero-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+  .hero-main-btn { height: 36px; padding: 0 16px; }
+  .hero-side { display: flex; flex-direction: column; justify-content: center; gap: 10px; padding: 16px 20px; border-left: 1px solid var(--line-soft); min-width: 0; }
+  .side-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+  .side-label { color: var(--muted); font-size: 9.5px; font-weight: 750; letter-spacing: .09em; text-transform: uppercase; }
+  .health-value { font-size: 31px; font-weight: 790; letter-spacing: -.04em; line-height: 1.05; margin-top: 2px; }
+  .health-value small { font-size: 12px; color: var(--muted); font-weight: 650; letter-spacing: 0; }
+  .side-check { text-align: right; padding-top: 2px; min-width: 0; }
+  .side-date { color: var(--muted); font-size: 11px; line-height: 1.4; margin-top: 4px; }
+  .health-bar { height: 5px; border-radius: 999px; background: var(--line-soft); overflow: hidden; }
+  .health-bar span { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--good), var(--accent-2)); }
+  .side-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  .side-metrics span { display: block; color: var(--muted); font-size: 9px; text-transform: uppercase; letter-spacing: .06em; font-weight: 650; }
+  .side-metrics b { display: block; font-size: 11px; font-weight: 700; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  .hero-main.on .orb::before {
-    border-color: color-mix(in srgb, var(--good) 46%, transparent);
-  }
+  .section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 14px; padding: 2px 1px 0; }
+  .section-head h2 { font-size: 17px; font-weight: 780; letter-spacing: -.02em; }
+  .section-head p { margin-top: 2px; color: var(--muted); font-size: 11.5px; }
+  .text-btn { border: 0; background: transparent; color: var(--accent-2); display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
 
-  .hero-main.on .kicker {
-    color: var(--good);
-  }
+  .component-stack { display: flex; flex-direction: column; gap: 9px; }
+  .comp-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: var(--radius); text-align: left; }
+  .comp-card.on { border-color: color-mix(in srgb, var(--good) 34%, transparent); background: linear-gradient(180deg, color-mix(in srgb, var(--card) 95%, var(--good) 5%), var(--card-grad)); }
+  .comp-head { display: flex; align-items: center; gap: 12px; }
+  .comp-icon { width: 38px; height: 38px; flex: none; display: grid; place-items: center; border-radius: 11px; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent-line); }
+  .comp-card.on .comp-icon { color: var(--good); border-color: color-mix(in srgb, var(--good) 35%, transparent); background: color-mix(in srgb, var(--good) 10%, transparent); }
+  .comp-icon.warp { color: var(--accent-3); background: color-mix(in srgb, var(--accent-3) 10%, transparent); border-color: color-mix(in srgb, var(--accent-3) 24%, transparent); }
+  .comp-icon.small { width: 34px; height: 34px; border-radius: 10px; }
+  .comp-icon.tg { color: var(--info); background: var(--accent-2-soft); border-color: var(--accent-2-line); }
+  .comp-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .comp-title { font-size: 13.5px; font-weight: 750; letter-spacing: -.01em; }
+  .comp-sub { margin-top: 2px; color: var(--muted); font-size: 11px; line-height: 1.4; }
+  .comp-head .switch { margin-left: auto; flex: none; }
+  .comp-foot { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding-top: 9px; border-top: 1px solid var(--line-soft); }
+  .engine-tag { color: var(--muted); font-size: 11px; margin-right: 3px; }
+  .comp-score { color: var(--good); font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; }
+  .mini { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border: 1px solid var(--line-soft); border-radius: 9px; background: var(--panel-bg); color: var(--text); font-size: 11px; font-weight: 600; cursor: pointer; }
+  .mini:hover:not(:disabled) { border-color: var(--accent-line); background: var(--accent-soft); }
+  .comp-actions { display: flex; gap: 7px; }
 
-  .hero-copy {
-    position: relative;
-    z-index: 1;
-    min-width: 0;
-  }
-
-  .kicker {
-    font-size: 10.5px;
-    letter-spacing: 0.15em;
-    text-transform: uppercase;
-    color: var(--accent-2);
-    font-weight: 750;
-  }
-
-  .hero-copy h1 {
-    font-size: clamp(26px, 2.9vw, 34px);
-    line-height: 1.03;
-    letter-spacing: -0.04em;
-    font-weight: 800;
-    margin: 7px 0 8px;
-    max-width: 520px;
-  }
-
-  .hero-copy p {
-    margin: 0;
-    color: var(--muted);
-    font-size: 13px;
-    line-height: 1.5;
-    max-width: 480px;
-  }
-
-  .hero-actions {
-    display: flex;
-    gap: 8px;
-    margin-top: 15px;
-    flex-wrap: wrap;
-  }
-
-  .btn.tonal {
-    color: var(--ok-ink);
-    background: var(--accent-2-soft);
-    border-color: var(--accent-2-line);
-  }
-
-  .hero-aside {
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 16px;
-    border: 1px solid var(--line-soft);
-    border-radius: var(--radius-lg);
-    background: var(--card-grad);
-    box-shadow: var(--shadow);
-  }
-
-  .eyebrow {
-    font-size: 9.5px;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--muted);
-    font-weight: 750;
-  }
-
-  .strategy-name {
-    font-size: 15px;
-    font-weight: 750;
-    line-height: 1.3;
-    margin: 5px 0 3px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .aside-metrics {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 6px;
-    padding: 8px 0;
-    border-top: 1px solid var(--line-soft);
-    border-bottom: 1px solid var(--line-soft);
-  }
-
-  .aside-metrics span {
-    display: block;
-    font-size: 8.5px;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--muted);
-    font-weight: 750;
-    white-space: nowrap;
-  }
-
-  .aside-metrics b {
-    display: block;
-    font-size: 11.5px;
-    font-weight: 740;
-    letter-spacing: -0.02em;
-    margin-top: 3px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .score-row {
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 10px;
-  }
-
-  .score-main {
-    min-width: 0;
-  }
-
-  .score-label {
-    margin-bottom: 3px;
-    color: var(--muted);
-    font-size: 9px;
-    font-weight: 750;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-  }
-
-  .score {
-    font-size: 32px;
-    font-weight: 820;
-    letter-spacing: -0.05em;
-    line-height: 1;
-  }
-
-  .score small {
-    font-size: 12px;
-    font-weight: 650;
-    color: var(--muted);
-    letter-spacing: 0;
-  }
-
-  .split {
-    display: flex;
-    border-radius: 999px;
-    overflow: hidden;
-    border: 1px solid var(--accent-line);
-    background: var(--accent-soft);
-  }
-
-  .split button {
-    border: 0;
-    background: transparent;
-    color: var(--accent-ink);
-    padding: 8px 11px;
-    font-size: 11px;
-    font-weight: 700;
-    cursor: pointer;
-  }
-
-  .split button:first-child {
-    background: var(--accent-soft-2);
-  }
-
-  .split button:last-child {
-    border-left: 1px solid var(--accent-line);
-  }
-
-  .section-head {
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 14px;
-    padding: 2px 1px 0;
-  }
-
-  .section-head h2 {
-    font-size: 19px;
-    font-weight: 790;
-    letter-spacing: -0.025em;
-  }
-
-  .section-head p {
-    margin-top: 3px;
-    color: var(--muted);
-    font-size: 12px;
-  }
-
-  .text-btn {
-    border: 0;
-    background: transparent;
-    color: var(--accent-2);
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    font-size: 11.5px;
-    font-weight: 720;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-
-  .component-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
-  }
-
-  .component-grid.single {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .comp-card {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 16px;
-    border-radius: var(--radius-lg);
-    text-align: left;
-  }
-
-  .comp-card.on {
-    border-color: color-mix(in srgb, var(--good) 32%, transparent);
-  }
-
-  .comp-head {
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-  }
-
-  .comp-icon {
-    width: 44px;
-    height: 44px;
-    flex: none;
-    display: grid;
-    place-items: center;
-    border-radius: 14px;
-    background: var(--hover);
-    border: 1px solid var(--line-soft);
-  }
-
-  .comp-icon.zapret {
-    color: var(--accent);
-    background: var(--accent-soft);
-    border-color: var(--accent-line);
-  }
-
-  .comp-icon.tg {
-    color: var(--accent-2);
-    background: var(--accent-2-soft);
-    border-color: var(--accent-2-line);
-  }
-
-  .comp-icon.warp {
-    color: var(--accent-3);
-    background: color-mix(in srgb, var(--accent-3) 10%, transparent);
-    border-color: color-mix(in srgb, var(--accent-3) 24%, transparent);
-  }
-
-  .comp-icon.ai {
-    color: var(--accent-2);
-    background: color-mix(in srgb, var(--accent-2) 10%, transparent);
-    border-color: color-mix(in srgb, var(--accent-2) 26%, transparent);
-  }
-
-  .comp-title {
-    font-size: 14.5px;
-    font-weight: 750;
-    letter-spacing: -0.01em;
-  }
-
-  .comp-sub {
-    margin-top: 3px;
-    color: var(--muted);
-    font-size: 12px;
-    line-height: 1.45;
-  }
-
-  .comp-head .switch {
-    margin-left: auto;
-  }
-
-  .comp-state {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    min-width: 0;
-    color: var(--muted);
-    font-size: 12px;
-  }
-
-  .strategy-box {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-    padding: 9px 11px;
-    border: 1px solid var(--line-soft);
-    border-radius: 12px;
-    background: var(--inset-bg);
-  }
-
-  .strategy-box .k {
-    color: var(--dim);
-    font-size: 9px;
-    font-weight: 750;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-  }
-
-  .strategy-box .v {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 12px;
-    font-weight: 650;
-  }
-
-  .comp-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 7px;
-    margin-top: auto;
-  }
-
-  .mini {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 6px 10px;
-    border: 1px solid var(--line-soft);
-    border-radius: 999px;
-    background: transparent;
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 650;
-    cursor: pointer;
-    transition: 0.16s ease;
-  }
-
-  .mini:hover:not(:disabled) {
-    color: var(--text);
-    border-color: var(--accent-line);
-    background: var(--accent-soft);
-  }
-
-  .mini:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  .strip {
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    padding: 10px 14px;
-    border: 1px solid var(--line-soft);
-    border-radius: 20px;
-    background: var(--card-grad);
-    box-shadow: var(--shadow);
-  }
-
-  .strip-open {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    text-align: left;
-    cursor: pointer;
-  }
-
-  .strip .comp-icon {
-    width: 38px;
-    height: 38px;
-    border-radius: 12px;
-  }
-
-  .strip-copy {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-
-  .strip .comp-sub {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .endpoint {
-    padding: 5px 9px;
-    border: 1px solid var(--accent-2-line);
-    border-radius: 999px;
-    background: var(--accent-2-soft);
-    color: var(--ok-ink);
-    font-size: 10.5px;
-    font-weight: 650;
-    white-space: nowrap;
-  }
-
-  .mini-icon,
-  .chev {
-    width: 30px;
-    height: 30px;
-    flex: none;
-    display: grid;
-    place-items: center;
-    border: 1px solid var(--line-soft);
-    border-radius: 50%;
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-    transition: 0.16s ease;
-  }
-
-  .mini-icon:hover,
-  .chev:hover {
-    color: var(--text);
-    border-color: var(--accent-line);
-    background: var(--hover);
-  }
-
-  .strip .switch {
-    flex: none;
-  }
-
-  @keyframes float {
-    0%,
-    100% {
-      transform: translateY(0);
-    }
-    50% {
-      transform: translateY(-8px);
-    }
-  }
-
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
+  .strip-card { display: flex; align-items: center; gap: 11px; padding: 10px 14px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--card-grad); box-shadow: var(--shadow); }
+  .strip-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 11px; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+  .strip-copy { display: flex; flex-direction: column; min-width: 0; }
+  .strip-copy .comp-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mini-icon, .chev { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border: 1px solid var(--line-soft); border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; }
+  .mini-icon:hover, .chev:hover { color: var(--text); border-color: var(--accent-line); background: var(--hover); }
 
   @media (max-width: 980px) {
-    .hero {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .hero-main {
-      min-height: 0;
-      padding: 20px;
-      gap: 18px;
-    }
-
-    .orb {
-      width: 82px;
-      height: 82px;
-    }
-
-    .hero-copy h1 {
-      font-size: 29px;
-    }
-
-    .hero-aside {
-      flex-direction: row;
-      align-items: center;
-      justify-content: space-between;
-      padding: 13px 16px;
-    }
-
-    .aside-top {
-      min-width: 0;
-    }
-
-    .aside-metrics {
-      border: 0;
-      padding: 0;
-      gap: 12px;
-    }
-
-    .score-row {
-      align-items: center;
-    }
-
-    .score {
-      font-size: 28px;
-    }
-
-    .component-grid {
-      grid-template-columns: minmax(0, 1fr);
-    }
+    .hero-card { grid-template-columns: minmax(0, 1fr); }
+    .hero-side { border-left: 0; border-top: 1px solid var(--line-soft); padding: 12px 16px; }
+    .hero-main { padding: 16px 18px; }
   }
-
   @media (max-height: 700px) and (max-width: 980px) {
-    .simple-page {
-      gap: 10px;
-    }
-
-    .hero-copy p {
-      display: none;
-    }
-
-    .hero-main {
-      padding: 12px 14px;
-      gap: 13px;
-    }
-
-    .orb {
-      width: 54px;
-      height: 54px;
-    }
-
-    .hero-copy h1 {
-      font-size: 22px;
-      margin: 3px 0 2px;
-    }
-
-    .hero-actions {
-      margin-top: 8px;
-    }
-
-    .hero-actions .btn {
-      padding: 7px 12px;
-      font-size: 10.5px;
-    }
-
-    .hero-aside {
-      padding: 8px 12px;
-    }
-
-    .aside-top .muted {
-      display: none;
-    }
-
-    /* 780x520: keep every action reachable. Earlier the media query hid the
-       component actions entirely, which removed "Configure/Check" on small laptops. */
-    .comp-card {
-      padding: 10px 12px;
-      gap: 7px;
-    }
-
-    .comp-card .comp-sub {
-      display: block;
-      margin-top: 1px;
-      font-size: 10.5px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .comp-card .comp-icon {
-      width: 34px;
-      height: 34px;
-      border-radius: 10px;
-    }
-
-    .comp-card .comp-title {
-      font-size: 13px;
-    }
-
-    .comp-card .strategy-box {
-      display: none;
-    }
-
-    .comp-card .comp-actions {
-      display: flex;
-      gap: 5px;
-      margin-top: 0;
-    }
-
-    .comp-card .mini {
-      padding: 4px 8px;
-      font-size: 10.5px;
-    }
-
-    .comp-card .comp-state {
-      font-size: 10.5px;
-    }
-
-    .section-head p {
-      display: none;
-    }
-
-    .section-head h2 {
-      font-size: 16px;
-    }
-
-    .strip {
-      padding: 8px 12px;
-    }
+    .simple-page { gap: 8px; }
+    .hero-main { padding: 10px 12px; gap: 12px; }
+    .orb { width: 52px; height: 52px; }
+    .hero-copy h1 { font-size: 22px; margin: 1px 0; }
+    .strategy-line { font-size: 10.5px; }
+    .hero-actions { margin-top: 7px; gap: 6px; }
+    .hero-actions .btn { height: 29px; padding: 0 10px; font-size: 10.5px; }
+    .hero-side { padding: 8px 12px; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+    .side-head { flex: 1; min-width: 180px; align-items: center; }
+    .health-value { font-size: 22px; }
+    .side-check .side-label { display: none; }
+    .health-bar { width: 100%; order: 5; }
+    .side-metrics { flex: 1; min-width: 200px; }
+    .section-head p { display: none; }
+    .section-head h2 { font-size: 15px; }
+    .comp-card { padding: 9px 12px; gap: 7px; }
+    .comp-card .comp-icon { width: 32px; height: 32px; border-radius: 9px; }
+    .comp-card .comp-title { font-size: 12.5px; }
+    .comp-card .comp-sub { font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .comp-foot { padding-top: 6px; gap: 5px; }
+    .comp-foot .mini { padding: 3px 7px; font-size: 10px; }
+    .engine-tag, .comp-score { font-size: 10px; }
+    .strip-card { padding: 8px 11px; }
+    .strip-copy .comp-sub { font-size: 10px; }
   }
 </style>

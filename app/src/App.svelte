@@ -393,6 +393,13 @@
         {/if}
 
         {#if store.mode === "simple"}
+          <div class="simple-top-nav" aria-label={t("dock.overview")}>
+            <button class="on" onclick={scrollSimpleTop}><Icon name="shield" size={15} /> {t("dock.overview")}</button>
+            <button onclick={() => store.openAdvanced("monitor")}><Icon name="activity" size={15} /> {t("nav.monitor")}</button>
+            <button onclick={() => store.openAdvanced("doctor")}><Icon name="stethoscope" size={15} /> {t("nav.doctor")}</button>
+            <button onclick={() => store.openSettings()}><Icon name="sliders" size={15} /> {t("nav.settings")}</button>
+            <button onclick={() => store.openAdvanced("auto")}><Icon name="wand" size={15} /> {t("simple.pick")}</button>
+          </div>
           <SimpleHome />
           <div class="simple-dock" aria-label={t("dock.overview")}>
             <nav>
@@ -595,5 +602,45 @@
     .simple-dock nav button {
       padding: 7px 10px;
     }
+  }
+
+  .simple-top-nav { display: none; }
+
+  /* 780x520: instead of overlapping the content with a floating dock, the
+     simple-mode navigation moves into a slim row under the titlebar. */
+  @media (max-width: 980px) and (max-height: 700px) {
+    .simple-top-nav {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      padding: 5px 10px;
+      background: var(--bg-soft);
+      border-bottom: 1px solid var(--line-soft);
+      overflow-x: auto;
+      scrollbar-width: none;
+      flex: none;
+    }
+    .simple-top-nav::-webkit-scrollbar { display: none; }
+    .simple-top-nav button {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      border-radius: 999px;
+      padding: 6px 11px;
+      font-size: 11px;
+      font-weight: 650;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .simple-top-nav button.on {
+      background: var(--accent);
+      color: var(--on-accent);
+    }
+    .simple-dock { display: none; }
+    :global(.main.simple) { padding-bottom: 14px; }
   }
 </style>
