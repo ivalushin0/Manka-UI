@@ -1,3 +1,4 @@
+mod ai_auto;
 mod ai_host;
 mod background;
 mod commands;

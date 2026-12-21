@@ -2,6 +2,7 @@
 //! never modifies OS DNS; applying rules is delegated to MankaHubd, which owns
 //! Aidns and Manka-only NRPT rules.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use manka_core::ai::{self, AiCatalog, AiProvider, AiRuntimeStatus, AiState, AI_CUSTOM_ID};
@@ -37,6 +38,10 @@ struct AiProgressEvent {
     done: u32,
     total: u32,
 }
+
+/// One probe at a time: the background auto-check and a manual "Проверить
+/// снова" click must never double the DNS burst.
+static AI_CHECK_RUNNING: AtomicBool = AtomicBool::new(false);
 
 fn sanitize_ai_settings(settings: &mut Settings) {
     let catalog = ai::catalog_from_settings(settings);
@@ -195,18 +200,39 @@ pub async fn ai_status(state: State<'_, CoreState>) -> Result<AiStatusDto, Strin
     build_dto(&state, settings).await
 }
 
-/// Run the full DNS + HTTPS probe for all selected services/providers. Emits
-/// `ai-progress` {done,total}; never changes OS DNS.
-#[tauri::command]
-pub async fn ai_check(
-    app: tauri::AppHandle,
-    state: State<'_, CoreState>,
+/// One AI-provider audit: refresh the catalog when stale, probe every selected
+/// service against the providers, persist the result and push it to
+/// MankaHubd. Runs in the GUI process only — both from the manual "Проверить
+/// снова" button and from the periodic auto-check (`ai_auto.rs`). It must
+/// never move back into the SYSTEM service: Kaspersky's behavior detection
+/// flagged `manka.exe --hubd` for exactly this probe burst.
+pub(crate) async fn run_ai_check(
+    app: &tauri::AppHandle,
+    state: &CoreState,
+    note: &str,
 ) -> Result<AiStatusDto, String> {
-    let mut settings = settings_of(&state);
+    if AI_CHECK_RUNNING.swap(true, Ordering::SeqCst) {
+        return Err("Проверка уже выполняется".into());
+    }
+    // Releases the flag on every exit path, including early returns.
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            AI_CHECK_RUNNING.store(false, Ordering::SeqCst);
+        }
+    }
+    let _reset = Reset;
+
+    let tag = if note == "auto" {
+        "ai_auto_check"
+    } else {
+        "ai check"
+    };
+    let mut settings = settings_of(state);
     if !settings.enabled {
         return Err("Сначала включите обход".into());
     }
-    if !crate::engine::engine_running(&state).await {
+    if !crate::engine::engine_running(state).await {
         return Err("Сначала включите обход".into());
     }
     let now = manka_core::util::now_ms();
@@ -221,8 +247,8 @@ pub async fn ai_check(
         }
         if got {
             settings.ai_catalog_updated = now;
-            let _ = persist_settings(&state, &settings);
-            app_log(&state, "ai catalog refreshed from upstream");
+            let _ = persist_settings(state, &settings);
+            app_log(state, "ai catalog refreshed from upstream");
         }
     }
     sanitize_ai_settings(&mut settings);
@@ -231,30 +257,51 @@ pub async fn ai_check(
     if selected_before.is_empty() {
         return Err("Выберите хотя бы один сервис".into());
     }
-    app_log(&state, "ai check started");
+    app_log(state, &format!("{tag}: started"));
     let app_progress = app.clone();
     let progress = Arc::new(move |done: u32, total: u32| {
         let _ = app_progress.emit("ai-progress", AiProgressEvent { done, total });
     });
     let new_state = ai::check(&settings, &catalog, Some(progress)).await;
     if let Err(e) = ai::write_state(&state.paths, &new_state) {
-        app_log(&state, &e);
+        app_log(state, &format!("{tag}: state write failed: {e}"));
         return Err(e);
     }
     settings.ai_state = new_state;
     settings.ai_services = selected_before;
     sanitize_ai_settings(&mut settings);
-    persist_settings(&state, &settings)?;
+    let total = settings.ai_state.services.len();
+    let working = settings
+        .ai_state
+        .services
+        .iter()
+        .filter(|s| {
+            ai::chosen_for(&settings, &settings.ai_state, &catalog, &s.service_id).is_some()
+        })
+        .count();
+    persist_settings(state, &settings)?;
     app_log(
-        &state,
-        &format!(
-            "ai check finished: {} service(s), checked_at={}",
-            settings.ai_state.services.len(),
-            settings.ai_state.checked_at
-        ),
+        state,
+        &format!("{tag}: checked {total} service(s), working {working}"),
     );
-    push_apply(&state, "check").await;
-    build_dto(&state, settings_of(&state)).await
+    if working == 0 {
+        app_log(
+            state,
+            &format!("{tag}: no working DNS for selected AI services"),
+        );
+    }
+    push_apply(state, note).await;
+    build_dto(state, settings_of(state)).await
+}
+
+/// Run the full DNS + HTTPS probe for all selected services/providers. Emits
+/// `ai-progress` {done,total}; never changes OS DNS.
+#[tauri::command]
+pub async fn ai_check(
+    app: tauri::AppHandle,
+    state: State<'_, CoreState>,
+) -> Result<AiStatusDto, String> {
+    run_ai_check(&app, &state, "check").await
 }
 
 #[tauri::command]

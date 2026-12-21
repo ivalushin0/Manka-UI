@@ -110,6 +110,9 @@ fn spawn_app_rule_watcher(app: tauri::AppHandle) {
 /// dead engine/proxy) and the conservative self-healing watchdog.
 pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
     crate::network_watch::spawn(app.clone());
+    // Periodic AI Smart DNS re-check: runs in the GUI process, never in the
+    // LocalSystem service (Kaspersky PDM flagged the service for the probe burst).
+    crate::ai_auto::spawn(app.clone());
     spawn_app_rule_watcher(app.clone());
     tauri::async_runtime::spawn(async move {
         let mut last_cf_refresh = manka_core::util::now_ms();

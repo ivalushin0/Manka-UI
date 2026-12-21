@@ -40,7 +40,6 @@ struct Hub {
     /// One shared loopback dnsproxy serving AI Smart DNS and Meta Horizon
     /// DNS; each feature keeps its own Manka-owned NRPT rule.
     dns: Arc<DnsHost>,
-    ai_check_running: Arc<AtomicBool>,
 }
 
 impl Hub {
@@ -67,7 +66,6 @@ impl Hub {
             engine_hold: AtomicBool::new(false),
             proxy_hold: AtomicBool::new(false),
             dns: Arc::new(DnsHost::new()),
-            ai_check_running: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -664,7 +662,6 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
             hub.engine_hold.store(true, Ordering::SeqCst);
             hub.proxy_hold.store(true, Ordering::SeqCst);
             hub.dns.hold_all();
-            hub.ai_check_running.store(false, Ordering::SeqCst);
             if let Some(e) = hub.dns.stop_all(&hub.core.paths).await {
                 hub.log(&format!("DNS stop cleanup error: {e}"));
             }
@@ -850,14 +847,19 @@ async fn supervise(hub: Arc<Hub>) {
     }
 }
 
-/// Shared DNS lifecycle + scheduled AI self-healing. One loop reconciles the
-/// shared dnsproxy for AI Smart DNS and Meta Horizon DNS; turning off the
-/// bypass or AI must not break the native Oculus runtime's resolver. Checks
-/// run in a spawned task and never block engine supervision or DNS recovery.
+/// Shared DNS lifecycle: one loop reconciles the shared dnsproxy for AI Smart
+/// DNS and Meta Horizon DNS; turning off the bypass or AI must not break the
+/// native Oculus runtime's resolver.
+///
+/// The periodic AI-provider re-check is deliberately NOT here. This service
+/// runs as LocalSystem, and the probe's burst of raw DNS/DoH queries to a
+/// dozen public resolvers made Kaspersky's behavior detection (PDM) flag
+/// `manka.exe --hubd` as PDM:Trojan.Win32.Generic and roll back the service,
+/// the logon task and the shortcut. The probe runs in the GUI process instead
+/// (see `ai_auto.rs`); the service only applies what the GUI has chosen via
+/// the `ai_apply` pipe command.
 async fn dns_supervise(hub: Arc<Hub>) {
-    const AUTO_INTERVAL_MS: i64 = 30 * 60 * 1000;
     let mut last_net = manka_core::network::current_key();
-    let mut last_auto = manka_core::util::now_ms();
     // Give the network stack and settings file a moment after boot.
     tokio::time::sleep(Duration::from_secs(3)).await;
     loop {
@@ -871,7 +873,6 @@ async fn dns_supervise(hub: Arc<Hub>) {
         }
         hub.reload_settings();
         let settings = crate::state::settings_of(&hub.core);
-        let now = manka_core::util::now_ms();
         let net = manka_core::network::current_key();
         let mut changed = started.elapsed() > Duration::from_secs(30);
         if !net.is_empty() && !last_net.is_empty() && net != last_net {
@@ -881,62 +882,6 @@ async fn dns_supervise(hub: Arc<Hub>) {
             last_net = net;
         }
         let _ = hub.dns.tick(&hub.core.paths, &settings, changed).await;
-
-        let due = settings.enabled
-            && settings.ai_enabled
-            && settings.ai_auto_check
-            && (now.saturating_sub(last_auto) >= AUTO_INTERVAL_MS
-                // After upgrading from a build whose check only probed the
-                // landing page, stored choices are discarded on purpose. Run a
-                // fresh auth-aware check now instead of waiting 30 minutes.
-                || !manka_core::ai::state_is_current(&manka_core::ai::effective_state(
-                    &hub.core.paths,
-                    &settings,
-                )));
-        if due && !hub.ai_check_running.swap(true, Ordering::SeqCst) {
-            last_auto = now;
-            let hub2 = hub.clone();
-            tokio::spawn(async move {
-                let settings = crate::state::settings_of(&hub2.core);
-                let catalog = manka_core::ai::catalog_from_settings(&settings);
-                hub2.log("ai_auto_check: started");
-                let state = manka_core::ai::check(&settings, &catalog, None).await;
-                match manka_core::ai::write_state(&hub2.core.paths, &state) {
-                    Ok(()) => {
-                        let working = state
-                            .services
-                            .iter()
-                            .filter(|s| {
-                                manka_core::ai::chosen_for(
-                                    &settings,
-                                    &state,
-                                    &catalog,
-                                    &s.service_id,
-                                )
-                                .is_some()
-                            })
-                            .count();
-                        hub2.log(&format!(
-                            "ai_auto_check: checked {} service(s), working {}",
-                            state.services.len(),
-                            working
-                        ));
-                        if working == 0 {
-                            hub2.log("ai_auto_check: no working DNS for selected AI services");
-                        }
-                        // The user may have toggled the mode or selection during
-                        // the long probe: only apply a still-enabled fresh snapshot.
-                        hub2.reload_settings();
-                        let fresh = crate::state::settings_of(&hub2.core);
-                        if !STOP.load(Ordering::SeqCst) {
-                            let _ = hub2.dns.tick(&hub2.core.paths, &fresh, false).await;
-                        }
-                    }
-                    Err(e) => hub2.log(&format!("ai_auto_check: state write failed: {e}")),
-                }
-                hub2.ai_check_running.store(false, Ordering::SeqCst);
-            });
-        }
     }
 }
 
