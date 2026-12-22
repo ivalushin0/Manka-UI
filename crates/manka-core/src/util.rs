@@ -945,7 +945,7 @@ mod win32 {
             if dll.is_null() {
                 return false;
             }
-            let sym = GetProcAddress(dll, b"DnsFlushResolverCache\0".as_ptr());
+            let sym = GetProcAddress(dll, c"DnsFlushResolverCache".as_ptr().cast::<u8>());
             let ok = match sym {
                 Some(addr) => {
                     let func = std::mem::transmute::<
