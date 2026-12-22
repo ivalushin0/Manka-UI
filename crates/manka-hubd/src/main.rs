@@ -60,10 +60,7 @@ impl Hub {
     }
 
     fn settings(&self) -> Settings {
-        self.settings
-            .lock()
-            .map(|s| s.clone())
-            .unwrap_or_default()
+        self.settings.lock().map(|s| s.clone()).unwrap_or_default()
     }
 
     fn reload_settings(&self) {
@@ -227,7 +224,12 @@ impl Hub {
     /// Resolve a candidate strategy for unprivileged autoselection strictly
     /// against known built-in/installed strategies so arbitrary Lua or paths
     /// can never be injected over the named pipe.
-    fn resolve_candidate(&self, engine: Engine, strategy_id: &str, template: &str) -> Option<Strategy> {
+    fn resolve_candidate(
+        &self,
+        engine: Engine,
+        strategy_id: &str,
+        template: &str,
+    ) -> Option<Strategy> {
         let trimmed = template.trim();
         let all = repository::all(&self.paths);
         if let Some(found) = all

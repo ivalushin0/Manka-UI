@@ -117,11 +117,21 @@ fn local_dnsproxy_archive(paths: &Paths) -> Option<std::path::PathBuf> {
     let mut candidates = Vec::new();
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("resources").join("aidns").join(DNSPROXY_ARCHIVE_NAME));
+            candidates.push(
+                dir.join("resources")
+                    .join("aidns")
+                    .join(DNSPROXY_ARCHIVE_NAME),
+            );
             candidates.push(dir.join("aidns").join(DNSPROXY_ARCHIVE_NAME));
         }
     }
-    candidates.push(paths.root().join("resources").join("aidns").join(DNSPROXY_ARCHIVE_NAME));
+    candidates.push(
+        paths
+            .root()
+            .join("resources")
+            .join("aidns")
+            .join(DNSPROXY_ARCHIVE_NAME),
+    );
     candidates.push(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("assets")
@@ -131,7 +141,10 @@ fn local_dnsproxy_archive(paths: &Paths) -> Option<std::path::PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-fn extract_dnsproxy_archive(paths: &Paths, archive_bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+fn extract_dnsproxy_archive(
+    paths: &Paths,
+    archive_bytes: &[u8],
+) -> Result<std::path::PathBuf, String> {
     use sha2::Digest as _;
     let archive_hash = hex::encode(Sha256::digest(archive_bytes));
     if archive_hash != DNSPROXY_ARCHIVE_SHA256 {

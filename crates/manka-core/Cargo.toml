@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "manka-core"
 version = "0.18.0"
 edition = "2021"

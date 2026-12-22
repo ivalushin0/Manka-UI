@@ -716,7 +716,12 @@ impl CandidateRunner for LocalRunner<'_> {
                 return Err("Zapret не установлен — откройте «Компоненты»".into());
             };
             self.0
-                .start_engine(exe, &rendered.args, rendered.working_dir.as_deref(), engine_log)
+                .start_engine(
+                    exe,
+                    &rendered.args,
+                    rendered.working_dir.as_deref(),
+                    engine_log,
+                )
                 .await
         })
     }
@@ -914,13 +919,7 @@ where
 {
     let runner = LocalRunner(processes);
     run_with_runner(
-        paths,
-        settings,
-        strategies,
-        &runner,
-        request,
-        cancel,
-        progress,
+        paths, settings, strategies, &runner, request, cancel, progress,
     )
     .await
 }

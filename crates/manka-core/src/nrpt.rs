@@ -16,7 +16,8 @@ use crate::ai::{self, NrptCreate, NrptOwnedState, NrptRule, AI_DNS_BIND};
 use crate::paths::Paths;
 use crate::util;
 
-const LOCAL_NRPT_KEY: &str = r"SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig";
+const LOCAL_NRPT_KEY: &str =
+    r"SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig";
 const POLICY_NRPT_KEY: &str = r"SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig";
 /// `DNS_POLICY_CONFIG_GENERIC_DNS_SERVER` flag in Windows NRPT `ConfigOptions`.
 const CONFIG_GENERIC_DNS_SERVER: u32 = 8;
@@ -122,10 +123,7 @@ pub async fn list_rules() -> Result<Vec<NrptRule>, String> {
         // Include GPO-managed NRPT rules (read-only) so any corporate/VPN policy
         // namespaces are recognized as foreign conflicts and never overridden.
         for gpo in read_rules_from_key(POLICY_NRPT_KEY) {
-            if !rules
-                .iter()
-                .any(|r| r.name.eq_ignore_ascii_case(&gpo.name))
-            {
+            if !rules.iter().any(|r| r.name.eq_ignore_ascii_case(&gpo.name)) {
                 rules.push(gpo);
             }
         }

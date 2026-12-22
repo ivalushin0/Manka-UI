@@ -675,8 +675,8 @@ pub async fn scan_installed() -> Result<Vec<InstalledApp>, String> {
         for base in HKLM_KEYS {
             for sub in crate::util::reg_enum_subkeys_hklm(base) {
                 let full = format!("{base}\\{sub}");
-                let name = crate::util::reg_get_any_sz_hklm(&full, "DisplayName")
-                    .unwrap_or_default();
+                let name =
+                    crate::util::reg_get_any_sz_hklm(&full, "DisplayName").unwrap_or_default();
                 if name.trim().is_empty() {
                     continue;
                 }
@@ -690,8 +690,7 @@ pub async fn scan_installed() -> Result<Vec<InstalledApp>, String> {
                         .unwrap_or_default(),
                     icon: crate::util::reg_get_any_sz_hklm(&full, "DisplayIcon")
                         .unwrap_or_default(),
-                    system: crate::util::reg_get_dword_hklm(&full, "SystemComponent")
-                        .unwrap_or(0)
+                    system: crate::util::reg_get_dword_hklm(&full, "SystemComponent").unwrap_or(0)
                         != 0,
                     parent: crate::util::reg_get_any_sz_hklm(&full, "ParentKeyName")
                         .unwrap_or_default(),
@@ -702,28 +701,22 @@ pub async fn scan_installed() -> Result<Vec<InstalledApp>, String> {
         }
         for sub in crate::util::reg_enum_subkeys_hkcu(HKCU_KEY) {
             let full = format!("{HKCU_KEY}\\{sub}");
-            let name =
-                crate::util::reg_get_any_sz_hkcu(&full, "DisplayName").unwrap_or_default();
+            let name = crate::util::reg_get_any_sz_hkcu(&full, "DisplayName").unwrap_or_default();
             if name.trim().is_empty() {
                 continue;
             }
             items.push(RawEntry {
                 name,
-                publisher: crate::util::reg_get_any_sz_hkcu(&full, "Publisher")
-                    .unwrap_or_default(),
+                publisher: crate::util::reg_get_any_sz_hkcu(&full, "Publisher").unwrap_or_default(),
                 version: crate::util::reg_get_any_sz_hkcu(&full, "DisplayVersion")
                     .unwrap_or_default(),
                 location: crate::util::reg_get_any_sz_hkcu(&full, "InstallLocation")
                     .unwrap_or_default(),
-                icon: crate::util::reg_get_any_sz_hkcu(&full, "DisplayIcon")
-                    .unwrap_or_default(),
-                system: crate::util::reg_get_dword_hkcu(&full, "SystemComponent")
-                    .unwrap_or(0)
-                    != 0,
+                icon: crate::util::reg_get_any_sz_hkcu(&full, "DisplayIcon").unwrap_or_default(),
+                system: crate::util::reg_get_dword_hkcu(&full, "SystemComponent").unwrap_or(0) != 0,
                 parent: crate::util::reg_get_any_sz_hkcu(&full, "ParentKeyName")
                     .unwrap_or_default(),
-                release: crate::util::reg_get_any_sz_hkcu(&full, "ReleaseType")
-                    .unwrap_or_default(),
+                release: crate::util::reg_get_any_sz_hkcu(&full, "ReleaseType").unwrap_or_default(),
             });
         }
         finalize_entries(items)

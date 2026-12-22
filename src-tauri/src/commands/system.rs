@@ -490,17 +490,14 @@ pub async fn full_uninstall(
     // 3. system proxy (WhatsApp PAC) and all service-owned NRPT rules (Meta + AI)
     // — clean both explicitly so even a crashed service never leaves stale rules.
     crate::whatsapp_media::revert_system_pac(&state);
-    if let Err(e) =
-        manka_core::nrpt::clear_owned(&state.paths, manka_core::nrpt::META_OWNER).await
+    if let Err(e) = manka_core::nrpt::clear_owned(&state.paths, manka_core::nrpt::META_OWNER).await
     {
         app_log(
             &state,
             &format!("Meta DNS NRPT cleanup on uninstall failed: {e}"),
         );
     }
-    if let Err(e) =
-        manka_core::nrpt::clear_owned(&state.paths, manka_core::nrpt::AI_OWNER).await
-    {
+    if let Err(e) = manka_core::nrpt::clear_owned(&state.paths, manka_core::nrpt::AI_OWNER).await {
         app_log(
             &state,
             &format!("AI DNS NRPT cleanup on uninstall failed: {e}"),

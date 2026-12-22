@@ -64,7 +64,9 @@ pub async fn compose_service_strategy(
     request: ComposeRequest,
 ) -> Result<Strategy, String> {
     if !manka_core::util::is_elevated() && !crate::hub_client::is_active().await {
-        return Err("Для применения стратегии нужна служба MankaHubd или права администратора".into());
+        return Err(
+            "Для применения стратегии нужна служба MankaHubd или права администратора".into(),
+        );
     }
     let service_id: String = request
         .service_id

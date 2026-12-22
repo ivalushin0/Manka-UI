@@ -395,7 +395,9 @@ pub async fn auto_apply_composite(
     selection: CompositeSelection,
 ) -> Result<Strategy, String> {
     if !manka_core::util::is_elevated() && !crate::hub_client::is_active().await {
-        return Err("Для применения стратегии нужна служба MankaHubd или права администратора".into());
+        return Err(
+            "Для применения стратегии нужна служба MankaHubd или права администратора".into(),
+        );
     }
     apply_composite_impl(&app, &state, selection).await
 }
