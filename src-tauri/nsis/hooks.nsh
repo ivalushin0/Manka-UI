@@ -44,21 +44,32 @@
 
 !macro MANKA_SERVICE_CREATE
   ; Install the dedicated pure-Rust service executable alongside manka.exe.
-  ; Separating the LocalSystem service from the WebView2 GUI keeps manka.exe
-  ; clean and unprivileged.
+  ; Tauri inlines hooks.nsh into target/<profile>/nsis/x64/installer.nsi, so
+  ; resolve manka-hubd.exe relative to both the compiled .nsi directory and cwd,
+  ; and fail the build if the binary was not staged (never ship silently without it).
   SetOutPath "$INSTDIR"
-  File /nonfatal "${__FILEDIR__}\manka-hubd.exe"
-  ${If} ${FileExists} "$INSTDIR\manka-hubd.exe"
-    nsExec::ExecToLog 'sc.exe create MankaHubd binPath= "\"$INSTDIR\manka-hubd.exe\"" start= auto DisplayName= "Manka Hub"'
-    Pop $0
-    nsExec::ExecToLog 'sc.exe description MankaHubd "Manka bypass engine (winws/winws2) and Telegram proxy"'
-    Pop $0
-    ; A dead service must not leave the network without a bypass until reboot.
-    nsExec::ExecToLog 'sc.exe failure MankaHubd reset= 86400 actions= restart/5000/restart/15000/restart/60000'
-    Pop $0
-    nsExec::ExecToLog 'sc.exe start MankaHubd'
-    Pop $0
-  ${EndIf}
+  !if /FileExists "${__FILEDIR__}\manka-hubd.exe"
+    File "${__FILEDIR__}\manka-hubd.exe"
+  !else if /FileExists "${__FILEDIR__}\..\..\manka-hubd.exe"
+    File "${__FILEDIR__}\..\..\manka-hubd.exe"
+  !else if /FileExists "${__FILEDIR__}\..\..\..\release\manka-hubd.exe"
+    File "${__FILEDIR__}\..\..\..\release\manka-hubd.exe"
+  !else if /FileExists "nsis\manka-hubd.exe"
+    File "nsis\manka-hubd.exe"
+  !else if /FileExists "src-tauri\nsis\manka-hubd.exe"
+    File "src-tauri\nsis\manka-hubd.exe"
+  !else
+    !error "manka-hubd.exe not found for NSIS packaging (checked ${__FILEDIR__} and cwd)"
+  !endif
+  nsExec::ExecToLog 'sc.exe create MankaHubd binPath= "\"$INSTDIR\manka-hubd.exe\"" start= auto DisplayName= "Manka Hub"'
+  Pop $0
+  nsExec::ExecToLog 'sc.exe description MankaHubd "Manka bypass engine (winws/winws2) and Telegram proxy"'
+  Pop $0
+  ; A dead service must not leave the network without a bypass until reboot.
+  nsExec::ExecToLog 'sc.exe failure MankaHubd reset= 86400 actions= restart/5000/restart/15000/restart/60000'
+  Pop $0
+  nsExec::ExecToLog 'sc.exe start MankaHubd'
+  Pop $0
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
