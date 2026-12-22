@@ -54,6 +54,55 @@ pub async fn probe_targets(
     Ok(results)
 }
 
+/// Candidate runner that delegates starting/stopping each strategy to
+/// `MankaHubd` so autoselection and watchdog auto-fix work in an unprivileged
+/// GUI without UAC prompts.
+pub(crate) struct HubCandidateRunner;
+
+impl autoselect::CandidateRunner for HubCandidateRunner {
+    fn start<'a>(
+        &'a self,
+        candidate: &'a Strategy,
+        _rendered: &'a manka_core::args::Rendered,
+        _engine_log: &'a std::path::Path,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async move {
+            match crate::hub_client::start_candidate(
+                candidate.engine,
+                &candidate.id,
+                &candidate.template,
+            )
+            .await
+            {
+                Some(Ok(_)) => Ok(()),
+                Some(Err(e)) => Err(e),
+                None => Err("Служба MankaHubd недоступна".into()),
+            }
+        })
+    }
+
+    fn is_running<'a>(
+        &'a self,
+        _engine_log: &'a std::path::Path,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>> {
+        Box::pin(async move {
+            matches!(
+                crate::hub_client::status().await,
+                Some(Ok((engine, _))) if engine.running
+            )
+        })
+    }
+
+    fn stop<'a>(
+        &'a self,
+        _engine_log: &'a std::path::Path,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            let _ = crate::hub_client::engine_down().await;
+        })
+    }
+}
+
 #[tauri::command]
 pub async fn auto_start(
     app: tauri::AppHandle,
@@ -64,9 +113,10 @@ pub async fn auto_start(
         .auto_lock
         .try_lock()
         .map_err(|_| "Автоподбор уже выполняется".to_string())?;
-    if !manka_core::util::is_elevated() {
+    let service_active = crate::hub_client::is_active().await;
+    if !service_active && !manka_core::util::is_elevated() {
         return Err(
-            "Автоподбор требует прав администратора: перезапустите Manka от имени администратора."
+            "Автоподбор требует службы MankaHubd или прав администратора: перезапустите Manka от имени администратора."
                 .into(),
         );
     }
@@ -102,16 +152,29 @@ pub async fn auto_start(
     let progress = move |s: &AutoState| {
         let _ = app_progress.emit("auto-progress", s);
     };
-    let result = autoselect::run(
-        &state.paths,
-        &settings,
-        &strategies,
-        &state.processes,
-        &request,
-        &state.cancel,
-        progress,
-    )
-    .await;
+    let result = if service_active {
+        autoselect::run_with_runner(
+            &state.paths,
+            &settings,
+            &strategies,
+            &HubCandidateRunner,
+            &request,
+            &state.cancel,
+            progress,
+        )
+        .await
+    } else {
+        autoselect::run(
+            &state.paths,
+            &settings,
+            &strategies,
+            &state.processes,
+            &request,
+            &state.cancel,
+            progress,
+        )
+        .await
+    };
     if settings.enabled {
         let _ = bring_engine_up(&state).await;
     }
@@ -331,8 +394,8 @@ pub async fn auto_apply_composite(
     state: State<'_, CoreState>,
     selection: CompositeSelection,
 ) -> Result<Strategy, String> {
-    if !manka_core::util::is_elevated() {
-        return Err("Для применения стратегии нужны права администратора".into());
+    if !manka_core::util::is_elevated() && !crate::hub_client::is_active().await {
+        return Err("Для применения стратегии нужна служба MankaHubd или права администратора".into());
     }
     apply_composite_impl(&app, &state, selection).await
 }

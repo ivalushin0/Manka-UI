@@ -25,6 +25,7 @@ pub mod manifest;
 pub mod model;
 pub mod monitor;
 pub mod network;
+pub mod nrpt;
 pub mod paths;
 pub mod probe;
 pub mod repository;

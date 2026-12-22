@@ -128,9 +128,12 @@ pub fn show_main(app: AppHandle, screen: Option<String>) -> Result<(), String> {
             "home",
             "bypass",
             "strategies",
+            "services",
+            "apps",
             "auto",
             "components",
             "telegram",
+            "ai",
             "warp",
             "monitor",
             "doctor",
@@ -484,12 +487,23 @@ pub async fn full_uninstall(
     // 2. autostart: scheduled task + Run key (apply_autostart removes both)
     let _ = apply_autostart(&state, false);
 
-    // 3. system proxy (WhatsApp PAC) and service-owned Meta DNS rule — only if ours
+    // 3. system proxy (WhatsApp PAC) and all service-owned NRPT rules (Meta + AI)
+    // — clean both explicitly so even a crashed service never leaves stale rules.
     crate::whatsapp_media::revert_system_pac(&state);
-    if let Err(e) = crate::nrpt::clear_owned(&state.paths, crate::nrpt::META_OWNER).await {
+    if let Err(e) =
+        manka_core::nrpt::clear_owned(&state.paths, manka_core::nrpt::META_OWNER).await
+    {
         app_log(
             &state,
             &format!("Meta DNS NRPT cleanup on uninstall failed: {e}"),
+        );
+    }
+    if let Err(e) =
+        manka_core::nrpt::clear_owned(&state.paths, manka_core::nrpt::AI_OWNER).await
+    {
+        app_log(
+            &state,
+            &format!("AI DNS NRPT cleanup on uninstall failed: {e}"),
         );
     }
 
@@ -595,22 +609,14 @@ pub async fn scan_environment(
     .map_err(|e| e.to_string())
 }
 
-/// Open the detected antivirus UI (avpui.exe for Kaspersky) so the user can
-/// add exclusions *before* the components are installed and deleted again.
+/// Open Windows Security without scanning or launching third-party AV binaries
+/// (`avpui.exe` / `avp.exe`), which triggers Endpoint Security Self-Defense.
 #[tauri::command]
-pub fn open_antivirus(state: State<'_, CoreState>) -> Result<(), String> {
-    let procs = manka_core::util::find_processes(&["avpui.exe", "avp.exe"]);
-    let target = procs
-        .iter()
-        .find(|(_, n, p)| n.eq_ignore_ascii_case("avpui.exe") && !p.is_empty())
-        .or_else(|| procs.iter().find(|(_, _, p)| !p.is_empty()));
-    let Some((_, name, path)) = target else {
-        return Err("Не удалось найти окно антивируса — откройте его вручную".into());
-    };
-    std::process::Command::new(path)
-        .spawn()
-        .map_err(|e| format!("{name}: {e}"))?;
-    app_log(&state, &format!("opened antivirus UI: {name}"));
+pub fn open_antivirus(app: tauri::AppHandle, state: State<'_, CoreState>) -> Result<(), String> {
+    app.opener()
+        .open_url("windowsdefender://", None::<&str>)
+        .map_err(|e| format!("Не удалось открыть центр безопасности Windows: {e}"))?;
+    app_log(&state, "opened Windows Security UI");
     Ok(())
 }
 
@@ -671,7 +677,7 @@ pub async fn lists_update_now(
     if s.enabled
         && s.bypass_scope != "all"
         && crate::engine::engine_running(&state).await
-        && manka_core::util::is_elevated()
+        && (manka_core::util::is_elevated() || crate::hub_client::is_active().await)
     {
         let _ = crate::engine::bring_engine_up(&state).await;
     }

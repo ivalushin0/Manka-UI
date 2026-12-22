@@ -19,7 +19,7 @@ use manka_core::settings::Settings;
 use tokio::process::Child;
 use tokio::sync::Mutex;
 
-use crate::nrpt::{self, AI_OWNER, META_OWNER};
+use manka_core::nrpt::{self, AI_OWNER, META_OWNER};
 
 /// Root namespaces redirected to clean DoH for Meta Horizon Link's native
 /// runtime and UI. Shared by the single loopback resolver through its NRPT
@@ -132,7 +132,7 @@ impl DnsHost {
     }
 
     async fn start_process(paths: &Paths, args: &[String]) -> Result<(Child, u32), String> {
-        let exe = ai::ensure_dnsproxy(paths)?;
+        let exe = ai::ensure_dnsproxy_async(paths).await?;
         let log_file = paths.logs().join("dns-host-process.log");
         let stdout = std::fs::File::create(&log_file).map_err(|e| format!("dnsproxy log: {e}"))?;
         let stderr = stdout
@@ -172,7 +172,7 @@ impl DnsHost {
                 "dnsproxy не ответил на контрольный запрос на {AI_DNS_BIND}:{AI_DNS_PORT}"
             ));
         }
-        Ok((child, pid as u32))
+        Ok((child, pid))
     }
 
     async fn clear_if_active(

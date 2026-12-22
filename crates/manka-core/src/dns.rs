@@ -51,10 +51,9 @@ async fn run_netsh(args: &[String]) -> Result<(), String> {
 }
 
 async fn flush_dns() {
-    let _ = util::hidden_tokio_command("ipconfig")
-        .arg("/flushdns")
-        .output()
-        .await;
+    // Native in-process call to dnsapi.dll!DnsFlushResolverCache avoids
+    // spawning `ipconfig.exe` from the service or GUI.
+    let _ = tokio::task::spawn_blocking(util::flush_dns_resolver_cache).await;
 }
 
 /// Drop Windows' resolver cache after Manka changes which resolver owns a

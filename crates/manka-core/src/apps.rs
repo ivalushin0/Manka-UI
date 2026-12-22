@@ -1,9 +1,9 @@
 //! Installed desktop applications and their known network profiles.
 //!
 //! Windows' uninstall registry is the local inventory of classic desktop
-//! programs. The scanner reads it with a fixed hidden PowerShell script,
-//! removes runtimes/drivers/system components and matches the remaining rows
-//! against a curated catalogue of real network endpoints.
+//! programs. The scanner reads it directly via Win32 Registry APIs (no PowerShell
+//! child process), removes runtimes/drivers/system components and matches the
+//! remaining rows against a curated catalogue of real network endpoints.
 //!
 //! The catalogue is deliberately conservative. Knowing an executable's name
 //! does not reveal which domains it contacts; guessing from strings found in a
@@ -660,62 +660,76 @@ pub fn parse_registry_inventory(json: &str) -> Result<Vec<InstalledApp>, String>
     Ok(finalize_entries(raw.items))
 }
 
-/// Scan classic desktop programs installed for this user and the machine.
-/// The script only reads uninstall metadata; no application is launched and
-/// no network request is made here.
+/// Scan classic desktop programs installed for this user and the machine using
+/// native Win32 Registry APIs — no PowerShell child process, no AV heuristics.
 #[cfg(windows)]
 pub async fn scan_installed() -> Result<Vec<InstalledApp>, String> {
-    const SCRIPT: &str = r#"
-$ErrorActionPreference = 'SilentlyContinue'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$paths = @(
-  'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
-  'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
-  'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
-)
-$items = @()
-foreach ($p in $paths) {
-  if (-not (Test-Path $p)) { continue }
-  foreach ($k in (Get-ChildItem $p)) {
-    $v = Get-ItemProperty -LiteralPath $k.PSPath
-    if ($null -eq $v -or [string]::IsNullOrWhiteSpace([string]$v.DisplayName)) { continue }
-    $items += [pscustomobject]@{
-      name = [string]$v.DisplayName
-      publisher = [string]$v.Publisher
-      version = [string]$v.DisplayVersion
-      location = [string]$v.InstallLocation
-      icon = [string]$v.DisplayIcon
-      system = [bool]$v.SystemComponent
-      parent = [string]$v.ParentKeyName
-      release = [string]$v.ReleaseType
-    }
-  }
-}
-[pscustomobject]@{ items = @($items) } | ConvertTo-Json -Depth 4 -Compress
-"#;
-    let mut cmd = crate::util::hidden_tokio_command("powershell.exe");
-    cmd.args([
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        SCRIPT,
-    ]);
-    let out = tokio::time::timeout(std::time::Duration::from_secs(20), cmd.output())
-        .await
-        .map_err(|_| "inventory scan timed out".to_string())?
-        .map_err(|e| format!("inventory scan: {e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(format!(
-            "inventory scan failed: {}",
-            err.lines().next().unwrap_or("PowerShell error")
-        ));
-    }
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    parse_registry_inventory(&stdout)
+    tokio::task::spawn_blocking(|| {
+        const HKLM_KEYS: &[&str] = &[
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+        ];
+        const HKCU_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+
+        let mut items = Vec::new();
+        for base in HKLM_KEYS {
+            for sub in crate::util::reg_enum_subkeys_hklm(base) {
+                let full = format!("{base}\\{sub}");
+                let name = crate::util::reg_get_any_sz_hklm(&full, "DisplayName")
+                    .unwrap_or_default();
+                if name.trim().is_empty() {
+                    continue;
+                }
+                items.push(RawEntry {
+                    name,
+                    publisher: crate::util::reg_get_any_sz_hklm(&full, "Publisher")
+                        .unwrap_or_default(),
+                    version: crate::util::reg_get_any_sz_hklm(&full, "DisplayVersion")
+                        .unwrap_or_default(),
+                    location: crate::util::reg_get_any_sz_hklm(&full, "InstallLocation")
+                        .unwrap_or_default(),
+                    icon: crate::util::reg_get_any_sz_hklm(&full, "DisplayIcon")
+                        .unwrap_or_default(),
+                    system: crate::util::reg_get_dword_hklm(&full, "SystemComponent")
+                        .unwrap_or(0)
+                        != 0,
+                    parent: crate::util::reg_get_any_sz_hklm(&full, "ParentKeyName")
+                        .unwrap_or_default(),
+                    release: crate::util::reg_get_any_sz_hklm(&full, "ReleaseType")
+                        .unwrap_or_default(),
+                });
+            }
+        }
+        for sub in crate::util::reg_enum_subkeys_hkcu(HKCU_KEY) {
+            let full = format!("{HKCU_KEY}\\{sub}");
+            let name =
+                crate::util::reg_get_any_sz_hkcu(&full, "DisplayName").unwrap_or_default();
+            if name.trim().is_empty() {
+                continue;
+            }
+            items.push(RawEntry {
+                name,
+                publisher: crate::util::reg_get_any_sz_hkcu(&full, "Publisher")
+                    .unwrap_or_default(),
+                version: crate::util::reg_get_any_sz_hkcu(&full, "DisplayVersion")
+                    .unwrap_or_default(),
+                location: crate::util::reg_get_any_sz_hkcu(&full, "InstallLocation")
+                    .unwrap_or_default(),
+                icon: crate::util::reg_get_any_sz_hkcu(&full, "DisplayIcon")
+                    .unwrap_or_default(),
+                system: crate::util::reg_get_dword_hkcu(&full, "SystemComponent")
+                    .unwrap_or(0)
+                    != 0,
+                parent: crate::util::reg_get_any_sz_hkcu(&full, "ParentKeyName")
+                    .unwrap_or_default(),
+                release: crate::util::reg_get_any_sz_hkcu(&full, "ReleaseType")
+                    .unwrap_or_default(),
+            });
+        }
+        finalize_entries(items)
+    })
+    .await
+    .map_err(|e| format!("inventory scan: {e}"))
 }
 
 #[cfg(not(windows))]

@@ -680,11 +680,69 @@ fn voice_profile_key(args: &[String]) -> String {
     key.join("|")
 }
 
+/// Abstraction over how autoselection starts and stops a candidate engine.
+/// Direct elevated runs use [`LocalRunner`] (`ProcessManager`), while an
+/// unprivileged GUI delegates to `MankaHubd` over the named pipe.
+pub trait CandidateRunner: Send + Sync {
+    fn start<'a>(
+        &'a self,
+        candidate: &'a Strategy,
+        rendered: &'a crate::args::Rendered,
+        engine_log: &'a std::path::Path,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>>;
+
+    fn is_running<'a>(
+        &'a self,
+        engine_log: &'a std::path::Path,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>>;
+
+    fn stop<'a>(
+        &'a self,
+        engine_log: &'a std::path::Path,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
+}
+
+pub struct LocalRunner<'a>(pub &'a ProcessManager);
+
+impl CandidateRunner for LocalRunner<'_> {
+    fn start<'a>(
+        &'a self,
+        _candidate: &'a Strategy,
+        rendered: &'a crate::args::Rendered,
+        engine_log: &'a std::path::Path,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(async move {
+            let Some(exe) = rendered.exe.as_ref() else {
+                return Err("Zapret не установлен — откройте «Компоненты»".into());
+            };
+            self.0
+                .start_engine(exe, &rendered.args, rendered.working_dir.as_deref(), engine_log)
+                .await
+        })
+    }
+
+    fn is_running<'a>(
+        &'a self,
+        engine_log: &'a std::path::Path,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>> {
+        Box::pin(async move { self.0.engine_status(engine_log).await.running })
+    }
+
+    fn stop<'a>(
+        &'a self,
+        engine_log: &'a std::path::Path,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            self.0.stop_engine(engine_log).await;
+        })
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn test_candidate(
     paths: &Paths,
     settings: &Settings,
-    processes: &ProcessManager,
+    runner: &dyn CandidateRunner,
     request: &AutoRequest,
     targets: &[String],
     voice_endpoint: Option<&str>,
@@ -709,7 +767,7 @@ async fn test_candidate(
             };
         }
     };
-    let Some(exe) = rendered.exe.clone() else {
+    if rendered.exe.is_none() {
         return CandidateResult {
             strategy_id: candidate.id.clone(),
             name: candidate.name.clone(),
@@ -719,16 +777,9 @@ async fn test_candidate(
             start_error: Some("Zapret не установлен — откройте «Компоненты»".into()),
             ..Default::default()
         };
-    };
+    }
 
-    let start = processes
-        .start_engine(
-            &exe,
-            &rendered.args,
-            rendered.working_dir.as_deref(),
-            engine_log,
-        )
-        .await;
+    let start = runner.start(candidate, &rendered, engine_log).await;
     if let Err(e) = start {
         return CandidateResult {
             strategy_id: candidate.id.clone(),
@@ -754,10 +805,9 @@ async fn test_candidate(
         900
     };
     tokio::time::sleep(Duration::from_millis(settle)).await;
-    let status = processes.engine_status(engine_log).await;
-    if !status.running {
+    if !runner.is_running(engine_log).await {
         let detail = tail(engine_log, 8);
-        processes.stop_engine(engine_log).await;
+        runner.stop(engine_log).await;
         *start_failures.entry(candidate.engine).or_insert(0) += 1;
         return CandidateResult {
             strategy_id: candidate.id.clone(),
@@ -829,7 +879,7 @@ async fn test_candidate(
     let critical_ok = critical_ok(&sites);
     let control_ok = control.iter().any(|s| s.ok > 0);
     probe::set_socks_proxy(None);
-    processes.stop_engine(engine_log).await;
+    runner.stop(engine_log).await;
     if total > 0 && ok == total {
         *perfect.entry(candidate.engine).or_insert(0) += 1;
     }
@@ -855,6 +905,31 @@ pub async fn run<F>(
     settings: &Settings,
     strategies: &[Strategy],
     processes: &ProcessManager,
+    request: &AutoRequest,
+    cancel: &AtomicBool,
+    progress: F,
+) -> AutoState
+where
+    F: Fn(&AutoState) + Send + Sync,
+{
+    let runner = LocalRunner(processes);
+    run_with_runner(
+        paths,
+        settings,
+        strategies,
+        &runner,
+        request,
+        cancel,
+        progress,
+    )
+    .await
+}
+
+pub async fn run_with_runner<F>(
+    paths: &Paths,
+    settings: &Settings,
+    strategies: &[Strategy],
+    runner: &dyn CandidateRunner,
     request: &AutoRequest,
     cancel: &AtomicBool,
     progress: F,
@@ -918,11 +993,13 @@ where
     let mut voice_cache: std::collections::HashMap<String, crate::model::SiteResult> =
         std::collections::HashMap::new();
 
-    let _ = processes.stop_engine(&engine_log).await;
+    runner.stop(&engine_log).await;
     // Only one engine may exist while candidates are tested; leftovers from a
     // crash would attach a second WinDivert filter or squat the SOCKS port and
     // poison every probe.
-    let _ = crate::util::kill_orphan_engines(&paths.components());
+    if crate::util::is_elevated() {
+        let _ = crate::util::kill_orphan_engines(&paths.components());
+    }
     probe::set_socks_proxy(None);
     crate::util::trim_log(&engine_log, 2 * 1024 * 1024);
 
@@ -994,7 +1071,7 @@ where
         let result = test_candidate(
             paths,
             settings,
-            processes,
+            runner,
             request,
             &targets,
             voice_endpoint.as_deref(),
@@ -1042,7 +1119,7 @@ where
             let result = test_candidate(
                 paths,
                 settings,
-                processes,
+                runner,
                 request,
                 &targets,
                 voice_endpoint.as_deref(),

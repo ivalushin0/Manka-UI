@@ -1,92 +1,104 @@
 :root {
-  /* Aurora (dark). The same variables are re-pointed by the Clay light
-     theme below, so components only consume roles, never raw hex values. */
-  --bg: #0d1017;
-  --bg-soft: #141925;
-  --card: #1a2030;
-  --card-2: #232a3d;
-  --line: #4b536a;
-  --line-soft: #293247;
-  --text: #e9edf8;
-  --muted: #aab2c8;
-  --dim: #7f89a3;
-  --accent: #d0bcff;
-  --accent-2: #8bd8ff;
+  /* Aurora (dark) — Material 3 Soft tonal elevation (Surface 0 -> 3).
+     The same variables are re-pointed by the Clay light theme below, so
+     components only consume roles, never raw hex values. */
+  --bg: #0c0f16;
+  --bg-soft: #121722;
+  --surface-0: #0c0f16;
+  --surface-1: #141926;
+  --surface-2: #1b2234;
+  --surface-3: #232c42;
+  --card: #151b29;
+  --card-2: #1e2639;
+  --line: rgba(214, 224, 255, 0.16);
+  --line-soft: rgba(214, 224, 255, 0.085);
+  --card-sheen: rgba(255, 255, 255, 0.055);
+  --text: #eef1fa;
+  --muted: #aab3ca;
+  --dim: #7f8aa5;
+  --accent: #cbb6ff;
+  --accent-2: #7dd3fc;
   --accent-3: #ffb86b;
-  --on-accent: #2b1a5e;
+  --on-accent: #22144d;
   --accent-ink: #eadfff;
-  --accent-soft: rgba(208, 188, 255, 0.1);
-  --accent-soft-2: rgba(208, 188, 255, 0.18);
-  --accent-line: rgba(208, 188, 255, 0.35);
-  --accent-2-soft: rgba(139, 216, 255, 0.1);
-  --accent-2-line: rgba(139, 216, 255, 0.24);
+  --accent-soft: rgba(203, 182, 255, 0.11);
+  --accent-soft-2: rgba(203, 182, 255, 0.19);
+  --accent-line: rgba(203, 182, 255, 0.34);
+  --accent-2-soft: rgba(125, 211, 252, 0.11);
+  --accent-2-line: rgba(125, 211, 252, 0.26);
   /* Aurora: lavender is the action/navigation accent. Success is mint,
-     info is cyan ? the roles must stay distinct. */
-  --primary-grad: linear-gradient(135deg, #eadcff, #b8a2ff);
-  --ok: #6fe0ac;
+     info is sky — the roles stay visually distinct. */
+  --primary-grad: linear-gradient(135deg, #e7d9ff, #b59eff);
+  --ok: #5ee2a5;
   --warn: #ffc66d;
   --bad: #ff958d;
-  --good: #6fe0ac;
-  --on-good: #06281a;
+  --good: #5ee2a5;
+  --on-good: #052617;
   --ok-ink: #c9f7df;
   --warn-ink: #ffe0bd;
   --bad-ink: #ffd2cc;
   --good-ink: #c9f7db;
   --overlay: rgba(4, 7, 14, 0.72);
-  --code-bg: #0b1220;
+  --code-bg: #0b111e;
   --code-text: #c7d5f4;
   --log-text: #aab7cf;
   --log-ts: #5d6b84;
-  --log-line: #35425a;
+  --log-line: #313d55;
   --chart-down: #38bdf8;
   --chart-up: #a78bfa;
   --tray-grad:
-    radial-gradient(420px 220px at 100% 0%, rgba(208, 188, 255, 0.16), transparent 65%),
-    linear-gradient(180deg, #172134, #0d1422);
+    radial-gradient(320px 180px at 92% 0%, rgba(94, 226, 165, 0.13), transparent 65%),
+    radial-gradient(280px 180px at 0% 100%, rgba(203, 182, 255, 0.1), transparent 65%),
+    linear-gradient(180deg, #161d2e, #0f1421);
   --r-xs: 8px;
   --r-sm: 10px;
   --r-md: 12px;
-  --r-card: 16px;
-  --r-hero: 22px;
-  --radius: 16px;
+  --r-card: 18px;
+  --r-hero: 24px;
+  --radius: 18px;
   --radius-lg: 22px;
-  --radius-xl: 22px;
-  --shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
-  --inset-bg: rgba(8, 11, 18, 0.45);
-  --panel-bg: rgba(20, 25, 37, 0.72);
-  --panel-bg-2: rgba(13, 16, 23, 0.8);
+  --radius-xl: 24px;
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  --inset-bg: rgba(9, 12, 20, 0.52);
+  --panel-bg: rgba(21, 27, 41, 0.8);
+  --panel-bg-2: rgba(15, 20, 31, 0.86);
   --log-bg: #080a0f;
   --chart-bg: rgba(8, 11, 18, 0.45);
-  --glass: rgba(20, 25, 37, 0.88);
-  --hero-grad: linear-gradient(135deg, rgba(34, 39, 62, 0.96), rgba(19, 23, 36, 0.96));
-  --card-grad: linear-gradient(180deg, rgba(26, 32, 48, 0.92), rgba(18, 22, 34, 0.92));
-  --appbar-bg: rgba(13, 16, 23, 0.86);
+  --glass: rgba(19, 25, 38, 0.9);
+  --hero-grad: linear-gradient(135deg, rgba(28, 35, 54, 0.96), rgba(18, 23, 36, 0.96));
+  --card-grad: var(--surface-1);
+  --appbar-bg: rgba(12, 15, 22, 0.88);
   --page-grad:
-    radial-gradient(1100px 700px at 85% -10%, rgba(208, 188, 255, 0.16), transparent 55%),
-    radial-gradient(900px 600px at -10% 110%, rgba(139, 216, 255, 0.1), transparent 55%),
+    radial-gradient(1100px 700px at 85% -10%, rgba(203, 182, 255, 0.13), transparent 55%),
+    radial-gradient(900px 600px at -10% 110%, rgba(125, 211, 252, 0.08), transparent 55%),
     var(--bg);
   --main-grad:
-    radial-gradient(900px 600px at 85% -10%, rgba(208, 188, 255, 0.1), transparent 55%),
-    radial-gradient(800px 500px at -10% 110%, rgba(139, 216, 255, 0.06), transparent 55%),
+    radial-gradient(900px 600px at 85% -10%, rgba(203, 182, 255, 0.09), transparent 55%),
+    radial-gradient(800px 500px at -10% 110%, rgba(125, 211, 252, 0.05), transparent 55%),
     var(--bg);
   --hover: rgba(255, 255, 255, 0.06);
-  --window-border: #2a3246;
-  --focus: rgba(139, 216, 255, 0.75);
+  --window-border: rgba(214, 224, 255, 0.12);
+  --focus: rgba(125, 211, 252, 0.75);
   color-scheme: dark;
 }
 
 html[data-theme="light"] {
-  /* Clay (light): warm paper, deep teal and a soft copper accent. */
+  /* Clay (light): warm paper, deep teal accent and emerald success. */
   --bg: #f4efe8;
   --bg-soft: #faf7f2;
+  --surface-0: #f4efe8;
+  --surface-1: #fffdf9;
+  --surface-2: #f1ece3;
+  --surface-3: #e7dfd2;
   --card: #fffdf9;
   --card-2: #f1ece3;
   --line: #cfc5b6;
-  --line-soft: #e1d8ca;
-  --text: #221f1a;
-  --muted: #6d6559;
-  /* WCAG AA: #6f6659 gives 5.56:1 on cards and 4.93:1 on the page background. */
-  --dim: #6f6659;
+  --line-soft: #e5ddd0;
+  --card-sheen: rgba(255, 255, 255, 0.7);
+  --text: #201d18;
+  --muted: #655d51;
+  /* WCAG AA: #665e52 gives >5.5:1 on cards and >5.0:1 on the page background. */
+  --dim: #665e52;
   --accent: #00696b;
   --accent-2: #0e7490;
   --accent-3: #9a4600;
@@ -97,7 +109,7 @@ html[data-theme="light"] {
   --accent-line: rgba(0, 105, 107, 0.28);
   --accent-2-soft: rgba(14, 116, 144, 0.08);
   --accent-2-line: rgba(14, 116, 144, 0.2);
-  --primary-grad: linear-gradient(135deg, #007b7d, #005f65);
+  --primary-grad: linear-gradient(135deg, #007d80, #005b5e);
   /* Success is emerald and deliberately differs from the teal action accent. */
   --ok: #0f7b4f;
   --warn: #9a5b00;
@@ -112,38 +124,38 @@ html[data-theme="light"] {
   --code-bg: #f1ece3;
   --code-text: #3b3328;
   --log-text: #4a4238;
-  --log-ts: #8a8174;
+  --log-ts: #7a7265;
   --log-line: #c4b8a6;
   --chart-down: #0369a1;
   --chart-up: #6d28d9;
   --tray-grad:
-    radial-gradient(420px 220px at 100% 0%, rgba(0, 105, 107, 0.12), transparent 65%),
-    linear-gradient(180deg, #fffdf9, #f1ece3);
+    radial-gradient(320px 180px at 92% 0%, rgba(15, 123, 79, 0.1), transparent 65%),
+    linear-gradient(180deg, #fffdf9, #f3ede4);
   --r-xs: 8px;
   --r-sm: 10px;
   --r-md: 12px;
-  --r-card: 16px;
-  --r-hero: 22px;
-  --radius: 16px;
+  --r-card: 18px;
+  --r-hero: 24px;
+  --radius: 18px;
   --radius-lg: 22px;
-  --radius-xl: 22px;
-  --shadow: 0 14px 34px rgba(73, 58, 40, 0.12);
-  --inset-bg: rgba(239, 232, 221, 0.75);
-  --panel-bg: rgba(255, 253, 249, 0.8);
-  --panel-bg-2: rgba(246, 241, 233, 0.85);
+  --radius-xl: 24px;
+  --shadow: 0 10px 28px rgba(73, 58, 40, 0.085);
+  --inset-bg: rgba(239, 232, 221, 0.72);
+  --panel-bg: rgba(255, 253, 249, 0.86);
+  --panel-bg-2: rgba(246, 241, 233, 0.88);
   --log-bg: #fffdf9;
   --chart-bg: rgba(239, 232, 221, 0.65);
-  --glass: rgba(255, 253, 249, 0.88);
-  --hero-grad: linear-gradient(135deg, #fffdf9, #f1ece3);
-  --card-grad: linear-gradient(180deg, #fffdf9, #f8f3ec);
-  --appbar-bg: rgba(255, 253, 249, 0.9);
+  --glass: rgba(255, 253, 249, 0.92);
+  --hero-grad: linear-gradient(135deg, #fffdf9, #f3ede4);
+  --card-grad: var(--surface-1);
+  --appbar-bg: rgba(255, 253, 249, 0.92);
   --page-grad:
-    radial-gradient(1100px 700px at 85% -10%, rgba(0, 105, 107, 0.1), transparent 55%),
-    radial-gradient(900px 600px at -10% 110%, rgba(154, 70, 0, 0.06), transparent 55%),
+    radial-gradient(1100px 700px at 85% -10%, rgba(0, 105, 107, 0.09), transparent 55%),
+    radial-gradient(900px 600px at -10% 110%, rgba(154, 70, 0, 0.05), transparent 55%),
     var(--bg);
   --main-grad:
-    radial-gradient(900px 600px at 85% -10%, rgba(0, 105, 107, 0.07), transparent 55%),
-    radial-gradient(800px 500px at -10% 110%, rgba(154, 70, 0, 0.04), transparent 55%),
+    radial-gradient(900px 600px at 85% -10%, rgba(0, 105, 107, 0.06), transparent 55%),
+    radial-gradient(800px 500px at -10% 110%, rgba(154, 70, 0, 0.035), transparent 55%),
     var(--bg);
   --hover: rgba(0, 105, 107, 0.07);
   --window-border: #d8cdbd;
@@ -692,7 +704,8 @@ p {
   border: 1px solid var(--line-soft);
   border-radius: var(--radius);
   padding: 18px;
-  box-shadow: var(--shadow);
+  box-shadow: inset 0 1px 0 var(--card-sheen), var(--shadow);
+  transition: border-color 0.18s ease, background-color 0.18s ease;
 }
 
 .card.flat {

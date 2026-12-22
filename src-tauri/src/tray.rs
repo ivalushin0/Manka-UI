@@ -1,22 +1,17 @@
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::time::Duration;
 
 use tauri::image::Image;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
-use windows_sys::Win32::Foundation::{POINT, RECT};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetWindowRect, IsWindowVisible, ShowWindow, SW_HIDE,
-};
+use tauri::{AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
 
 use crate::state::{settings_of, CoreState, TraySnapshot};
 
 /// The click that opens the panel also moves focus away from it on Windows.
-/// Ignore the resulting blur for a moment, otherwise the panel closes and the
-/// same click immediately reopens it.
+/// Ignore the resulting blur briefly so the open/close toggle does not fight
+/// the focus event.
 static LAST_TRAY_CLICK: AtomicI64 = AtomicI64::new(0);
-const TRAY_CLICK_BLUR_GUARD_MS: i64 = 600;
+const TRAY_CLICK_BLUR_GUARD_MS: i64 = 320;
 
 fn mark_tray_click() {
     LAST_TRAY_CLICK.store(manka_core::util::now_ms(), Ordering::Relaxed);
@@ -105,28 +100,11 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
-fn toggle_tray_panel(app: &AppHandle, cursor: PhysicalPosition<f64>) {
-    let Some(panel) = app.get_webview_window("tray") else {
-        show_main_window(app);
-        return;
-    };
-    if panel.is_visible().unwrap_or(false) {
-        let _ = panel.hide();
-        return;
-    }
-
-    // Anchor the panel above the cursor/tray icon. Prefer the live cursor
-    // position over the event payload: on Windows the tray event can arrive
-    // late or report a stale point, and the panel then appeared in the middle
-    // of the screen. Tauri reports physical pixels, so outer_size is used in
-    // the same coordinate space.
-    let cursor = panel.cursor_position().unwrap_or(cursor);
+fn position_panel(panel: &tauri::WebviewWindow, anchor: PhysicalPosition<f64>) {
     if let Ok(size) = panel.outer_size() {
-        let mut x = cursor.x - size.width as f64 / 2.0;
-        let mut y = cursor.y - size.height as f64 - 12.0;
-        if let Ok(Some(monitor)) = panel.monitor_from_point(cursor.x, cursor.y) {
-            // Work area excludes the taskbar. Using the full monitor size let
-            // the panel overlap the taskbar, which then drew over its bottom.
+        let mut x = anchor.x - size.width as f64 / 2.0;
+        let mut y = anchor.y - size.height as f64 - 12.0;
+        if let Ok(Some(monitor)) = panel.monitor_from_point(anchor.x, anchor.y) {
             let work = monitor.work_area();
             let min_x = work.position.x as f64 + 8.0;
             let min_y = work.position.y as f64 + 8.0;
@@ -138,97 +116,67 @@ fn toggle_tray_panel(app: &AppHandle, cursor: PhysicalPosition<f64>) {
         }
         let _ = panel.set_position(PhysicalPosition::new(x as i32, y as i32));
     }
+}
 
+fn toggle_tray_panel(app: &AppHandle, cursor: PhysicalPosition<f64>) {
+    let Some(panel) = app.get_webview_window("tray") else {
+        show_main_window(app);
+        return;
+    };
+    if panel.is_visible().unwrap_or(false) {
+        let _ = panel.hide();
+        return;
+    }
+
+    let anchor = panel.cursor_position().unwrap_or(cursor);
+    position_panel(&panel, anchor);
     let _ = panel.show();
     let _ = panel.set_focus();
+    // Explicitly claim foreground activation so Windows reliably fires
+    // `WindowEvent::Focused(false)` when the user clicks anywhere outside
+    // (desktop, taskbar or another app) — no `GetAsyncKeyState` polling loop.
+    if let Ok(raw) = panel.hwnd() {
+        unsafe {
+            let _ = SetForegroundWindow(raw.0);
+        }
+    }
 }
 
-/// Focus events are unreliable for this always-on-top borderless window on
-/// Windows: clicking the desktop may not move focus to a normal app, so the
-/// panel stayed open. Poll the mouse button and the cursor rectangle while the
-/// panel is visible; a click outside closes it just like a native popup.
-fn cursor_over_tray(app: &AppHandle, point: POINT) -> bool {
-    let Some(tray) = app.tray_by_id("main") else {
-        return false;
+/// Resize the tray panel height dynamically to match the modular tiles actually
+/// rendered (e.g., with or without Telegram / WARP / AI), keeping it anchored
+/// cleanly above the taskbar.
+#[tauri::command]
+pub fn resize_tray_panel(app: AppHandle, height: f64) -> Result<(), String> {
+    let Some(panel) = app.get_webview_window("tray") else {
+        return Ok(());
     };
-    let Ok(Some(rect)) = tray.rect() else {
-        return false;
-    };
-    let scale = app
-        .get_webview_window("tray")
-        .and_then(|w| w.current_monitor().ok().flatten())
-        .map(|m| m.scale_factor())
-        .unwrap_or(1.0);
-    let pos = rect.position.to_physical::<i32>(scale);
-    let size = rect.size.to_physical::<u32>(scale);
-    const PAD: i32 = 6;
-    point.x >= pos.x - PAD
-        && point.y >= pos.y - PAD
-        && point.x < pos.x + size.width as i32 + PAD
-        && point.y < pos.y + size.height as i32 + PAD
-}
-
-fn spawn_outside_click_watcher(app: &tauri::App) {
-    let handle = app.handle().clone();
-    tauri::async_runtime::spawn(async move {
-        let mut was_down = false;
-        loop {
-            tokio::time::sleep(Duration::from_millis(80)).await;
-            let Some(panel) = handle.get_webview_window("tray") else {
-                continue;
-            };
-            let Ok(raw) = panel.hwnd() else {
-                continue;
-            };
-            let hwnd = raw.0;
-            // Use native visibility/rect instead of Tauri's cached state: the
-            // panel can be shown by the tray click before the async state
-            // catches up, and then the watcher would skip every click.
-            if unsafe { IsWindowVisible(hwnd) } == 0 {
-                was_down = false;
-                continue;
-            }
-            let down = unsafe {
-                GetAsyncKeyState(VK_LBUTTON as i32) < 0 || GetAsyncKeyState(VK_RBUTTON as i32) < 0
-            };
-            if down && !was_down && should_hide_on_blur() {
-                let mut point = POINT { x: 0, y: 0 };
-                let mut rect = RECT {
-                    left: 0,
-                    top: 0,
-                    right: 0,
-                    bottom: 0,
-                };
-                if unsafe { GetCursorPos(&mut point) } != 0
-                    && unsafe { GetWindowRect(hwnd, &mut rect) } != 0
-                {
-                    let inside = point.x >= rect.left
-                        && point.y >= rect.top
-                        && point.x < rect.right
-                        && point.y < rect.bottom;
-                    // A click on the tray icon itself must reach the toggle
-                    // handler; hiding here first would turn "close" into
-                    // "hide, then immediately reopen".
-                    if !inside && !cursor_over_tray(&handle, point) {
-                        let _ = panel.hide();
-                        // Tauri state can lag behind; hide the native window
-                        // even if hide() saw a stale value.
-                        unsafe { ShowWindow(hwnd, SW_HIDE) };
-                    }
+    let clamped = height.clamp(220.0, 560.0).ceil();
+    let _ = panel.set_size(LogicalSize::new(344.0, clamped));
+    if panel.is_visible().unwrap_or(false) {
+        if let Ok(pos) = panel.outer_position() {
+            if let Ok(size) = panel.outer_size() {
+                let cx = pos.x as f64 + size.width as f64 / 2.0;
+                let cy = pos.y as f64 + size.height as f64;
+                if let Ok(Some(monitor)) = panel.monitor_from_point(cx, cy) {
+                    let work = monitor.work_area();
+                    let min_y = work.position.y as f64 + 8.0;
+                    let max_y = (work.position.y + work.size.height as i32) as f64
+                        - size.height as f64
+                        - 8.0;
+                    let new_y = (pos.y as f64).clamp(min_y, max_y.max(min_y));
+                    let _ = panel.set_position(PhysicalPosition::new(pos.x, new_y as i32));
                 }
             }
-            was_down = down;
         }
-    });
+    }
+    Ok(())
 }
 
-/// Build the small borderless dashboard that opens from the tray icon. The
-/// native checkmark menu is intentionally gone: it could not show the current
-/// strategy, proxy address or actions in a readable way.
+/// Build the compact Material 3 Quick Tiles popup that opens from the tray icon.
 pub(crate) fn create_tray_panel(app: &tauri::App) -> tauri::Result<()> {
     let panel = WebviewWindowBuilder::new(app, "tray", WebviewUrl::App("index.html".into()))
         .title("Manka")
-        .inner_size(372.0, 396.0)
+        .inner_size(344.0, 380.0)
         .resizable(false)
         .decorations(false)
         .transparent(true)
@@ -238,7 +186,6 @@ pub(crate) fn create_tray_panel(app: &tauri::App) -> tauri::Result<()> {
         .visible(false)
         .build()?;
     let _ = panel.set_always_on_top(true);
-    spawn_outside_click_watcher(app);
     Ok(())
 }
 

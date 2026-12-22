@@ -1,12 +1,9 @@
 mod ai_auto;
-mod ai_host;
 mod background;
 mod commands;
 mod engine;
 mod hub_client;
-mod hubd;
 mod network_watch;
-mod nrpt;
 mod state;
 mod tray;
 mod updater;
@@ -21,14 +18,13 @@ use manka_core::runner::ProcessManager;
 use manka_core::settings::Settings;
 use tauri::{Emitter, Manager};
 
-pub use hubd::run as run_hubd;
 pub use state::CoreState;
 
 use crate::background::spawn_background_tasks;
 use crate::commands::*;
 use crate::engine::{bring_engine_up, start_proxy_impl, stop_everything};
 use crate::state::{app_log, settings_of};
-use crate::tray::{build_tray, create_tray_panel, refresh_tray};
+use crate::tray::{build_tray, create_tray_panel, refresh_tray, resize_tray_panel};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -396,6 +392,7 @@ pub fn run() {
             open_antivirus,
             open_url,
             show_main,
+            resize_tray_panel,
             quit_app,
             app_update_check,
             app_update_install,

@@ -123,6 +123,7 @@ export const api = {
   openAntivirus: () => invoke("open_antivirus"),
   openUrl: (url: string) => invoke("open_url", { url }),
   showMain: (screen?: string) => invoke("show_main", { screen: screen ?? null }),
+  resizeTrayPanel: (height: number) => invoke("resize_tray_panel", { height }),
   quitApp: () => invoke("quit_app"),
   appUpdateCheck: () => invoke<AppUpdateInfo | null>("app_update_check"),
   appUpdateInstall: () => invoke("app_update_install"),

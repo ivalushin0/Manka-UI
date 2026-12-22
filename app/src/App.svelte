@@ -191,11 +191,15 @@
         await listen<{ name: string }>("watchdog-rollback", (e) => store.onWatchdogRolledBack(e.payload)),
         await listen<import("./lib/types").ListsReport>("lists-updated", (e) => store.onListsUpdated(e.payload)),
         await listen<string>("navigate", (e) => {
+          const target = e.payload;
+          if (target === "services" || target === "apps" || target === "auto" || target === "strategies") {
+            store.setMode("advanced");
+            store.openBypass(target);
+            return;
+          }
           const allowed: Screen[] = [
             "home",
             "bypass",
-            "strategies",
-            "auto",
             "components",
             "telegram",
             "warp",
@@ -205,13 +209,15 @@
             "settings",
             "logs",
           ];
-          const screen = e.payload as Screen;
+          const screen = target as Screen;
           if (!allowed.includes(screen)) return;
-          if (screen === "auto" || screen === "strategies") {
-            store.openBypass(screen);
-          } else if (screen === "components" || screen === "logs") {
-            store.openSettings(screen);
+          if (screen === "components" || screen === "logs") {
+            store.setMode("advanced");
+            store.openSettings(screen === "logs" ? "system" : screen);
+          } else if (screen === "home") {
+            store.screen = "home";
           } else {
+            store.setMode("advanced");
             store.screen = screen;
           }
         }),
@@ -330,13 +336,15 @@
                 <span class="mini">TG</span>
               </div>
             {/if}
-            <div class="text sidebar-version">v{store.data?.version} · {store.elevated ? t("app.admin") : t("app.user")}</div>
+            <div class="text sidebar-version">
+              v{store.data?.version} · {store.elevated ? t("app.admin") : store.serviceActive ? t("app.service") : t("app.user")}
+            </div>
           </div>
         </aside>
       {/if}
 
       <main class="main" class:simple={store.mode === "simple"}>
-        {#if !store.elevated}
+        {#if !store.canControl}
           <div class="banner" style="max-width:1000px;margin:0 auto 14px">
             <Icon name="shield" size={20} />
             <span class="grow">{t("app.noAdmin")}</span>

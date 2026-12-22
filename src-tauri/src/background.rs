@@ -44,7 +44,7 @@ fn spawn_app_rule_watcher(app: tauri::AppHandle) {
         let mut auto_enabled = false;
         let mut previous_enabled = false;
         loop {
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
             let state = app.state::<CoreState>();
             let settings = settings_of(&state);
             if !settings.app_rules_enabled || settings.app_rules.is_empty() {
@@ -55,7 +55,7 @@ fn spawn_app_rule_watcher(app: tauri::AppHandle) {
                     next.enabled = previous_enabled;
                     let _ = persist_settings(&state, &next);
                     if previous_enabled {
-                        if manka_core::util::is_elevated() {
+                        if manka_core::util::is_elevated() || crate::hub_client::is_active().await {
                             let _ = bring_engine_up(&state).await;
                         }
                     } else {
@@ -73,7 +73,7 @@ fn spawn_app_rule_watcher(app: tauri::AppHandle) {
                 was_running = true;
                 if !settings.enabled {
                     previous_enabled = settings.enabled;
-                    if manka_core::util::is_elevated() {
+                    if manka_core::util::is_elevated() || crate::hub_client::is_active().await {
                         app_log(&state, "app rules: matched process, enabling bypass");
                         match bring_engine_up(&state).await {
                             Ok(_) => auto_enabled = true,
@@ -92,7 +92,7 @@ fn spawn_app_rule_watcher(app: tauri::AppHandle) {
                     next.enabled = previous_enabled;
                     let _ = persist_settings(&state, &next);
                     if previous_enabled {
-                        if manka_core::util::is_elevated() {
+                        if manka_core::util::is_elevated() || crate::hub_client::is_active().await {
                             let _ = bring_engine_up(&state).await;
                         }
                     } else {
@@ -180,7 +180,10 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                     let _ = persist_settings(&state, &s);
                     let applied = crate::engine::apply_saved_network_profile(&state).is_some();
                     settings = settings_of(&state);
-                    if applied && settings.enabled && manka_core::util::is_elevated() {
+                    if applied
+                        && settings.enabled
+                        && (manka_core::util::is_elevated() || crate::hub_client::is_active().await)
+                    {
                         let _ = bring_engine_up(&state).await;
                     }
                 }
@@ -223,7 +226,7 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                     if s.enabled
                         && s.bypass_scope != "all"
                         && crate::engine::engine_running(&state).await
-                        && manka_core::util::is_elevated()
+                        && (manka_core::util::is_elevated() || crate::hub_client::is_active().await)
                     {
                         let _ = bring_engine_up(&state).await;
                     }
@@ -387,9 +390,10 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             let _ = app.emit("watchdog", &report);
 
             let live_settings = settings_of(&state);
+            let service_active = crate::hub_client::is_active().await;
             if report.healthy
                 || !live_settings.watchdog_auto_fix
-                || !manka_core::util::is_elevated()
+                || (!manka_core::util::is_elevated() && !service_active)
             {
                 continue;
             }
@@ -434,16 +438,29 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             let progress = move |st: &AutoState| {
                 let _ = app_progress.emit("auto-progress", st);
             };
-            let result = autoselect::run(
-                &state.paths,
-                &s,
-                &strategies,
-                &state.processes,
-                &request,
-                &state.cancel,
-                progress,
-            )
-            .await;
+            let result = if service_active {
+                autoselect::run_with_runner(
+                    &state.paths,
+                    &s,
+                    &strategies,
+                    &crate::commands::HubCandidateRunner,
+                    &request,
+                    &state.cancel,
+                    progress,
+                )
+                .await
+            } else {
+                autoselect::run(
+                    &state.paths,
+                    &s,
+                    &strategies,
+                    &state.processes,
+                    &request,
+                    &state.cancel,
+                    progress,
+                )
+                .await
+            };
 
             // Compute timestamps AFTER the long autoselect run so the post-fix
             // verification window is a real 5 minutes, not shortened by run time.

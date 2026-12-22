@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Manka",
-  "version": "0.17.1",
+  "version": "0.18.0",
   "identifier": "app.manka.desktop",
   "build": {
     "beforeDevCommand": "npm --prefix app run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm --prefix app run build",
+    "beforeBuildCommand": "node scripts/build_bundle.mjs",
     "frontendDist": "../app/dist"
   },
   "app": {
@@ -33,6 +33,12 @@
     "active": true,
     "targets": ["nsis"],
     "createUpdaterArtifacts": true,
+    "publisher": "Manka Project",
+    "shortDescription": "Manka DPI Bypass & Network Assistant for Windows",
+    "copyright": "Copyright (c) 2026 Manka Project",
+    "resources": {
+      "../crates/manka-core/assets/aidns/dnsproxy-windows-amd64-v0.87.1.zip": "resources/aidns/dnsproxy-windows-amd64-v0.87.1.zip"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

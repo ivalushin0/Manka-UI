@@ -1,16 +1,26 @@
-//! Manka-owned Windows NRPT rules for both loopback DNS resolvers.
+//! Manka-owned Windows NRPT rules using native Win32 Registry APIs.
 //!
-//! AI Smart DNS and Meta Horizon DNS have separate labels, snapshots and
-//! loopback servers, but identical ownership/reconciliation mechanics. One
-//! implementation keeps validation and rollback identical for both.
-//! All cmdlets run through one fixed hidden PowerShell script; rule ids and
-//! JSON travel through environment variables/files, never command text.
+//! Previously this module spawned hidden `powershell.exe -ExecutionPolicy Bypass`
+//! from the LocalSystem service, which is one of the strongest Endpoint Security
+//! behavioral triggers. Windows stores local NRPT rules directly under
+//! `HKLM\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig\<GUID>`
+//! (and GPO rules read-only under `HKLM\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig`).
+//! Reading/writing those keys natively via `advapi32` and flushing the resolver
+//! cache via `dnsapi.dll!DnsFlushResolverCache` eliminates PowerShell entirely.
 
 use std::path::PathBuf;
 
-use manka_core::ai::{self, NrptCreate, NrptOwnedState, NrptRule, AI_DNS_BIND};
-use manka_core::paths::Paths;
-use serde_json::{json, Value};
+use rand::Rng;
+
+use crate::ai::{self, NrptCreate, NrptOwnedState, NrptRule, AI_DNS_BIND};
+use crate::paths::Paths;
+use crate::util;
+
+const LOCAL_NRPT_KEY: &str = r"SYSTEM\CurrentControlSet\Services\Dnscache\Parameters\DnsPolicyConfig";
+const POLICY_NRPT_KEY: &str = r"SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig";
+/// `DNS_POLICY_CONFIG_GENERIC_DNS_SERVER` flag in Windows NRPT `ConfigOptions`.
+const CONFIG_GENERIC_DNS_SERVER: u32 = 8;
+const NRPT_VERSION: u32 = 2;
 
 #[derive(Clone, Copy)]
 pub struct NrptOwner {
@@ -37,45 +47,6 @@ pub const META_OWNER: NrptOwner = NrptOwner {
     server: AI_DNS_BIND,
 };
 
-const NRPT_SCRIPT: &str = r#"
-$ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-function Read-Rules {
-  $items = @(Get-DnsClientNrptRule -ErrorAction Stop | ForEach-Object {
-    [pscustomobject]@{
-      name = [string]$_.Name
-      displayName = [string]$_.DisplayName
-      comment = [string]$_.Comment
-      namespaces = @($_.Namespace | ForEach-Object { [string]$_ })
-      nameServers = @($_.NameServers | ForEach-Object { [string]$_ })
-    }
-  })
-  [pscustomobject]@{ rules = $items } | ConvertTo-Json -Depth 6 -Compress
-}
-switch ($env:MANKA_NRPT_ACTION) {
-  'list' { Read-Rules }
-  'add' {
-    $in = Get-Content -LiteralPath $env:MANKA_NRPT_INPUT -Raw -Encoding UTF8 | ConvertFrom-Json
-    $r = Add-DnsClientNrptRule -Namespace @($in.namespaces) -NameServers @($in.nameServers) -DisplayName ([string]$in.displayName) -Comment ([string]$in.comment) -PassThru -ErrorAction Stop
-    [pscustomobject]@{
-      name = [string]$r.Name
-      displayName = [string]$in.displayName
-      comment = [string]$in.comment
-      namespaces = @($in.namespaces | ForEach-Object { [string]$_ })
-      nameServers = @($in.nameServers | ForEach-Object { [string]$_ })
-    } | ConvertTo-Json -Depth 6 -Compress
-  }
-  'remove' {
-    $name = [string]$env:MANKA_NRPT_NAME
-    if ($name -notmatch '^\{?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}?$') { throw 'invalid NRPT rule id' }
-    Remove-DnsClientNrptRule -Name $name -Force -ErrorAction Stop
-    '{"ok":true}'
-  }
-  default { throw 'unknown NRPT action' }
-}
-"#;
-
 fn owned_file(paths: &Paths, owner: NrptOwner) -> PathBuf {
     paths.user_dir().join(owner.dir).join("nrpt-owned.json")
 }
@@ -93,7 +64,7 @@ fn write_owned(paths: &Paths, owner: NrptOwner, state: &NrptOwnedState) -> Resul
         std::fs::create_dir_all(parent).map_err(|e| format!("NRPT state dir: {e}"))?;
     }
     let bytes = serde_json::to_vec_pretty(state).map_err(|e| format!("NRPT state json: {e}"))?;
-    manka_core::util::atomic_write(&file, &bytes).map_err(|e| format!("NRPT state: {e}"))
+    util::atomic_write(&file, &bytes).map_err(|e| format!("NRPT state: {e}"))
 }
 
 fn rule_is_owned(rule: &NrptRule, owner: NrptOwner) -> bool {
@@ -101,102 +72,117 @@ fn rule_is_owned(rule: &NrptRule, owner: NrptOwner) -> bool {
         || rule.comment.trim().starts_with(owner.comment_prefix)
 }
 
-async fn run_ps(action: &str, extra_env: &[(&str, String)]) -> Result<String, String> {
-    let mut cmd = manka_core::util::hidden_tokio_command("powershell.exe");
-    cmd.args([
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-Command",
-        NRPT_SCRIPT,
-    ])
-    .env("MANKA_NRPT_ACTION", action);
-    for (k, v) in extra_env {
-        cmd.env(k, v);
-    }
-    let out = cmd
-        .output()
-        .await
-        .map_err(|e| format!("PowerShell NRPT {action}: {e}"))?;
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let msg = stderr
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .collect::<Vec<_>>()
-            .join(" | ");
-        return Err(format!(
-            "NRPT {action}: {}",
-            msg.chars().take(300).collect::<String>()
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
-        .trim_start_matches('\u{feff}')
-        .trim()
-        .to_string())
+fn generate_guid() -> String {
+    let mut bytes = [0u8; 16];
+    rand::rng().fill_bytes(&mut bytes);
+    // RFC 4122 version 4 UUID layout
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    format!(
+        "{{{:02X}{:02X}{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}}}",
+        bytes[0], bytes[1], bytes[2], bytes[3],
+        bytes[4], bytes[5],
+        bytes[6], bytes[7],
+        bytes[8], bytes[9],
+        bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+    )
 }
 
-fn validate_rules_for_write(rules: &[NrptRule]) -> Result<(), String> {
-    for rule in rules {
-        if !ai::valid_nrpt_rule_name(&rule.name) {
-            return Err(format!("invalid NRPT rule id: {}", rule.name));
+fn read_rules_from_key(base_key: &str) -> Vec<NrptRule> {
+    let mut out = Vec::new();
+    for sub in util::reg_enum_subkeys_hklm(base_key) {
+        if !ai::valid_nrpt_rule_name(&sub) {
+            continue;
         }
+        let full = format!("{base_key}\\{sub}");
+        let namespaces = util::reg_get_multi_sz_hklm(&full, "Name").unwrap_or_default();
+        let servers_raw = util::reg_get_hklm(&full, "GenericDNSServers").unwrap_or_default();
+        let name_servers: Vec<String> = servers_raw
+            .split([';', ',', ' '])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        let display_name = util::reg_get_hklm(&full, "DisplayName").unwrap_or_default();
+        let comment = util::reg_get_hklm(&full, "Comment").unwrap_or_default();
+        out.push(NrptRule {
+            name: sub,
+            display_name,
+            comment,
+            namespaces,
+            name_servers,
+        });
     }
-    Ok(())
+    out
 }
 
 pub async fn list_rules() -> Result<Vec<NrptRule>, String> {
-    let text = run_ps("list", &[]).await?;
-    let value: Value = serde_json::from_str(&text).map_err(|e| {
-        format!(
-            "NRPT list json: {e}; output={}",
-            text.chars().take(120).collect::<String>()
-        )
-    })?;
-    let rules: Vec<NrptRule> = serde_json::from_value(value["rules"].clone())
-        .map_err(|e| format!("NRPT list shape: {e}"))?;
-    validate_rules_for_write(&rules)?;
-    Ok(rules)
+    tokio::task::spawn_blocking(|| {
+        let mut rules = read_rules_from_key(LOCAL_NRPT_KEY);
+        // Include GPO-managed NRPT rules (read-only) so any corporate/VPN policy
+        // namespaces are recognized as foreign conflicts and never overridden.
+        for gpo in read_rules_from_key(POLICY_NRPT_KEY) {
+            if !rules
+                .iter()
+                .any(|r| r.name.eq_ignore_ascii_case(&gpo.name))
+            {
+                rules.push(gpo);
+            }
+        }
+        rules
+    })
+    .await
+    .map_err(|e| format!("NRPT list: {e}"))
 }
 
 async fn add_rule(create: &NrptCreate, owner: NrptOwner) -> Result<NrptRule, String> {
     if create.namespaces.is_empty() || !create.name_servers.iter().all(|s| s == owner.server) {
         return Err("invalid NRPT rule parameters".into());
     }
-    let file = std::env::temp_dir().join(format!(
-        "manka-nrpt-{}-{}.json",
-        std::process::id(),
-        manka_core::util::now_ms()
-    ));
-    let body = serde_json::to_vec(&json!({
-        "displayName": create.display_name,
-        "comment": create.comment,
-        "namespaces": create.namespaces,
-        "nameServers": create.name_servers,
-    }))
-    .map_err(|e| e.to_string())?;
-    std::fs::write(&file, body).map_err(|e| format!("NRPT input: {e}"))?;
-    let result = run_ps(
-        "add",
-        &[("MANKA_NRPT_INPUT", file.to_string_lossy().to_string())],
-    )
-    .await;
-    let _ = std::fs::remove_file(&file);
-    let rule: NrptRule =
-        serde_json::from_str(&result?).map_err(|e| format!("NRPT add json: {e}"))?;
-    validate_rules_for_write(std::slice::from_ref(&rule))?;
-    Ok(rule)
+    let create = create.clone();
+    tokio::task::spawn_blocking(move || {
+        let guid = generate_guid();
+        let full = format!("{LOCAL_NRPT_KEY}\\{guid}");
+        util::reg_create_key_hklm(&full)?;
+        let write_result = (|| -> Result<(), String> {
+            util::reg_set_dword_hklm(&full, "Version", NRPT_VERSION)?;
+            util::reg_set_dword_hklm(&full, "ConfigOptions", CONFIG_GENERIC_DNS_SERVER)?;
+            util::reg_set_hklm_multi_sz(&full, "Name", &create.namespaces)?;
+            util::reg_set_hklm_sz(&full, "GenericDNSServers", &create.name_servers.join(";"))?;
+            util::reg_set_hklm_sz(&full, "DisplayName", &create.display_name)?;
+            util::reg_set_hklm_sz(&full, "Comment", &create.comment)?;
+            Ok(())
+        })();
+        if let Err(e) = write_result {
+            let _ = util::reg_delete_tree_hklm(&full);
+            return Err(e);
+        }
+        util::flush_dns_resolver_cache();
+        Ok(NrptRule {
+            name: guid,
+            display_name: create.display_name,
+            comment: create.comment,
+            namespaces: create.namespaces,
+            name_servers: create.name_servers,
+        })
+    })
+    .await
+    .map_err(|e| format!("NRPT add: {e}"))?
 }
 
 async fn remove_rule(name: &str) -> Result<(), String> {
     if !ai::valid_nrpt_rule_name(name) {
         return Err("invalid NRPT rule id".into());
     }
-    run_ps("remove", &[("MANKA_NRPT_NAME", name.to_string())]).await?;
-    Ok(())
+    let name = name.to_string();
+    tokio::task::spawn_blocking(move || {
+        let full = format!("{LOCAL_NRPT_KEY}\\{name}");
+        util::reg_delete_tree_hklm(&full)?;
+        util::flush_dns_resolver_cache();
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("NRPT remove: {e}"))?
 }
 
 fn restore_create(rule: &NrptRule) -> NrptCreate {
@@ -228,7 +214,7 @@ async fn restore_removed(
     }
     let state = NrptOwnedState {
         rules: restored.clone(),
-        updated_at: manka_core::util::now_ms(),
+        updated_at: util::now_ms(),
     };
     let _ = write_owned(paths, owner, &state);
     Ok(restored)
@@ -290,7 +276,7 @@ pub async fn sync_nrpt(
             Ok(rule) => {
                 let state = NrptOwnedState {
                     rules: vec![rule],
-                    updated_at: manka_core::util::now_ms(),
+                    updated_at: util::now_ms(),
                 };
                 write_owned(paths, owner, &state)?;
                 outcome.owned_rules = 1;
@@ -313,14 +299,14 @@ pub async fn sync_nrpt(
     }) {
         let state = NrptOwnedState {
             rules: vec![keep.clone()],
-            updated_at: manka_core::util::now_ms(),
+            updated_at: util::now_ms(),
         };
         write_owned(paths, owner, &state)?;
         outcome.owned_rules = 1;
     } else {
         let state = NrptOwnedState {
             rules: Vec::new(),
-            updated_at: manka_core::util::now_ms(),
+            updated_at: util::now_ms(),
         };
         write_owned(paths, owner, &state)?;
         outcome.owned_rules = 0;
@@ -347,10 +333,12 @@ mod tests {
     }
 
     #[test]
-    fn script_is_fixed_and_has_no_user_interpolation() {
-        assert!(NRPT_SCRIPT.contains("MANKA_NRPT_ACTION"));
-        assert!(!NRPT_SCRIPT.contains("127.61"));
-        assert!(!NRPT_SCRIPT.contains("Manka "));
+    fn generated_guid_passes_nrpt_validation() {
+        let g1 = generate_guid();
+        let g2 = generate_guid();
+        assert!(ai::valid_nrpt_rule_name(&g1));
+        assert!(ai::valid_nrpt_rule_name(&g2));
+        assert_ne!(g1, g2);
     }
 
     #[test]
@@ -422,8 +410,6 @@ mod tests {
             META_OWNER.comment_prefix,
         );
         assert!(plan.conflicts.is_empty());
-        // The Meta owner replaces only its own stale rule; the AI owner's
-        // rule is foreign to this reconciliation and must never be removed.
         assert_eq!(plan.remove_rule_names, vec![own_name]);
         assert!(!plan.remove_rule_names.contains(&ai_name));
         let create = plan.create.expect("new meta rule");

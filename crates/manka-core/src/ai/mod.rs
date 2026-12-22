@@ -47,12 +47,12 @@ pub const AI_PROVIDERS_URL_MIRROR: &str =
     "https://github.com/ivalushin0/manka/raw/main/net/ai-providers.json";
 
 pub const DNSPROXY_VERSION: &str = "0.87.1";
+pub const DNSPROXY_ARCHIVE_NAME: &str = "dnsproxy-windows-amd64-v0.87.1.zip";
+pub const DNSPROXY_DOWNLOAD_URL: &str = "https://github.com/AdguardTeam/dnsproxy/releases/download/v0.87.1/dnsproxy-windows-amd64-v0.87.1.zip";
 pub const DNSPROXY_ARCHIVE_SHA256: &str =
     "6d4e1b18be48e5b7799d73c4f9fab024c2821987b3a56f2663e0dd3a496d8478";
 pub const DNSPROXY_EXE_SHA256: &str =
     "87ef5a96e99784a7e05feaf67e4509808aa70a020ee224571596b4f65a0f9f9b";
-const DNSPROXY_ARCHIVE: &[u8] =
-    include_bytes!("../../assets/aidns/dnsproxy-windows-amd64-v0.87.1.zip");
 
 pub const NRPT_DISPLAY_NAME: &str = "Manka AI Smart DNS";
 pub const NRPT_COMMENT_PREFIX: &str = "Manka AI Smart DNS";
@@ -824,7 +824,11 @@ mod tests {
 
     #[test]
     fn bundled_dnsproxy_verifies_and_extracts() {
-        let archive_hash = hex::encode(Sha256::digest(DNSPROXY_ARCHIVE));
+        let archive_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join("aidns")
+            .join(DNSPROXY_ARCHIVE_NAME);
+        let archive_hash = hex::encode(Sha256::digest(std::fs::read(&archive_path).unwrap()));
         assert_eq!(archive_hash, DNSPROXY_ARCHIVE_SHA256);
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path());

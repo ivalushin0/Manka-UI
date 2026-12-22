@@ -8,11 +8,12 @@
 
 use std::time::Duration;
 
-use manka_core::model::ProcessStatus;
+use manka_core::model::{Engine, ProcessStatus};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use crate::hubd::{PIPE_NAME, SERVICE_NAME};
+pub const SERVICE_NAME: &str = "MankaHubd";
+pub const PIPE_NAME: &str = r"\\.\pipe\manka-hubd";
 
 /// How long to wait for a service that is installed but not serving yet.
 const STARTUP_WAIT: Duration = Duration::from_secs(6);
@@ -81,7 +82,18 @@ unsafe fn service_binary_matches(service: *mut core::ffi::c_void) -> bool {
     let Ok(current) = std::env::current_exe() else {
         return false;
     };
-    current.to_string_lossy().eq_ignore_ascii_case(path)
+    if current.to_string_lossy().eq_ignore_ascii_case(path) {
+        return true;
+    }
+    // Accept the dedicated `manka-hubd.exe` service binary installed in the
+    // exact same directory as `manka.exe`.
+    if let Some(dir) = current.parent() {
+        let sibling = dir.join("manka-hubd.exe");
+        if sibling.to_string_lossy().eq_ignore_ascii_case(path) {
+            return true;
+        }
+    }
+    false
 }
 
 /// Ask the SCM whether the service exists and, when elevated, start it.
@@ -244,6 +256,24 @@ fn status_from(value: Value) -> Result<ProcessStatus, String> {
 
 pub async fn engine_up() -> Option<Result<ProcessStatus, String>> {
     status_command("start_engine").await
+}
+
+pub async fn start_candidate(
+    engine: Engine,
+    strategy_id: &str,
+    template: &str,
+) -> Option<Result<ProcessStatus, String>> {
+    let value = call_with(
+        "start_candidate",
+        Some(json!({
+            "engine": engine.id(),
+            "strategy_id": strategy_id,
+            "template": template,
+        })),
+        RESPONSE_TIMEOUT,
+    )
+    .await?;
+    Some(value.and_then(status_from))
 }
 
 pub async fn engine_down() -> Option<Result<ProcessStatus, String>> {

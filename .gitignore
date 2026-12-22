@@ -6,6 +6,7 @@ app/node_modules/
 target/
 app/dist/
 src-tauri/gen/schemas/
+src-tauri/nsis/manka-hubd.exe
 
 # local data / secrets
 *.log

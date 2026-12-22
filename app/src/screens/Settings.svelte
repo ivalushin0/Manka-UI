@@ -9,8 +9,16 @@
   import { locale, t } from "../lib/i18n.svelte";
   import { fmtTime } from "../lib/utils";
 
-  type Tab = "general" | "bypass" | "network" | "components" | "updates" | "logs" | "system";
-  const tab = $derived((store.settingsTab as Tab) || "general");
+  type Tab = "general" | "bypass" | "components" | "updates" | "system";
+  const tab = $derived.by<Tab>(() => {
+    const raw = store.settingsTab;
+    if (raw === "network") return "bypass";
+    if (raw === "logs") return "system";
+    if (raw === "bypass" || raw === "components" || raw === "updates" || raw === "system") {
+      return raw;
+    }
+    return "general";
+  });
   let confirmUninstall = $state(false);
   let ipsetText = $state("");
   let ipsetBusy = $state(false);
@@ -42,12 +50,10 @@
 
   const tabs = $derived<{ id: Tab; label: string; icon: string }[]>([
     { id: "general", label: t("settings.tabGeneral"), icon: "sliders" },
-    { id: "bypass", label: t("settings.tabBypass"), icon: "shield" },
-    { id: "network", label: t("settings.tabNetwork"), icon: "globe" },
+    { id: "bypass", label: t("settings.tabBypassNetwork"), icon: "shield" },
     { id: "components", label: t("nav.components"), icon: "package" },
     { id: "updates", label: t("settings.tabUpdates"), icon: "download" },
-    { id: "logs", label: t("nav.logs"), icon: "terminal" },
-    { id: "system", label: t("settings.tabSystem"), icon: "info" },
+    { id: "system", label: t("settings.tabLogsSystem"), icon: "terminal" },
   ]);
 
   const settings = $derived(store.settings);
@@ -566,9 +572,6 @@
       ></textarea>
     </label>
   </div>
-  {/if}
-
-  {#if tab === "network"}
   <div class="card">
     <div class="card-title"><Icon name="stethoscope" size={18} /> {t("doctor.watchdog")}</div>
     <div class="small muted" style="margin-bottom:12px">
@@ -787,11 +790,9 @@
     <Components embedded />
   {/if}
 
-  {#if tab === "logs"}
-    <Logs embedded />
-  {/if}
-
   {#if tab === "system"}
+  <Logs embedded />
+
   <div class="card">
     <div class="card-title"><Icon name="file" size={18} /> {t("settings.data")}</div>
     <div class="kv">

@@ -1,27 +1,30 @@
-//! Headless Windows service (`manka.exe --hubd`).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+//! Standalone headless Windows service (`manka-hubd.exe`).
 //!
-//! The regular GUI runs as the logged-in user. This mode is started by the
-//! Service Control Manager as `LocalSystem` and owns winws/winws2 and the
-//! Telegram proxy. The GUI talks to it over a local named pipe and keeps the
-//! old direct child-process path as a fallback when the service is absent.
-//!
-//! The service never writes `settings.json`: the GUI remains the only writer
-//! of user intent, and the service only follows start/stop commands. Otherwise
-//! a service restart could resurrect an engine the user switched off.
+//! Separated from the Tauri/WebView2 GUI executable (`manka.exe`) so:
+//! - `manka.exe` stays a clean unprivileged desktop GUI with zero LocalSystem
+//!   service entry points, zero NRPT/registry policy writes, and zero embedded
+//!   executables.
+//! - `manka-hubd.exe` is a small pure-Rust service owning `winws`/`winws2`/
+//!   `ciadpi`, `tg-ws-proxy`, and the shared loopback `dnsproxy` + native Win32
+//!   NRPT rules (zero PowerShell spawns).
+
+mod ai_host;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use manka_core::model::{Engine, ProcessStatus, Strategy};
 use manka_core::paths::Paths;
 use manka_core::runner::ProcessManager;
 use manka_core::settings::Settings;
+use manka_core::{args, builtin, repository};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 use crate::ai_host::DnsHost;
-use crate::engine;
-use crate::state::CoreState;
 
 pub const SERVICE_NAME: &str = "MankaHubd";
 pub const PIPE_NAME: &str = r"\\.\pipe\manka-hubd";
@@ -30,15 +33,13 @@ const MAX_REQUEST_BYTES: usize = 256 * 1024;
 static SERVICE_STATUS_HANDLE: AtomicUsize = AtomicUsize::new(0);
 static STOP: AtomicBool = AtomicBool::new(false);
 
-/// Service runtime state. `engine_hold` / `proxy_hold` are set by an explicit
-/// stop command so the supervisor does not immediately undo a user "off" or a
-/// temporary stop made for a component reinstall.
 struct Hub {
-    core: CoreState,
+    paths: Paths,
+    settings: Mutex<Settings>,
+    processes: ProcessManager,
+    engine_lock: tokio::sync::Mutex<()>,
     engine_hold: AtomicBool,
     proxy_hold: AtomicBool,
-    /// One shared loopback dnsproxy serving AI Smart DNS and Meta Horizon
-    /// DNS; each feature keeps its own Manka-owned NRPT rule.
     dns: Arc<DnsHost>,
 }
 
@@ -48,63 +49,198 @@ impl Hub {
         let _ = paths.ensure();
         let settings = Settings::load_read_only(&paths);
         Self {
-            core: CoreState {
-                paths,
-                settings: Mutex::new(settings),
-                processes: ProcessManager::default(),
-                cancel: AtomicBool::new(false),
-                auto_lock: tokio::sync::Mutex::new(()),
-                engine_lock: tokio::sync::Mutex::new(()),
-                network_changed: tokio::sync::Notify::new(),
-                list_check_cancel: AtomicBool::new(false),
-                list_check_lock: tokio::sync::Mutex::new(()),
-                monitor: Mutex::new(manka_core::monitor::MonitorState::default()),
-                tray: Mutex::new(None),
-                last_engine_error: Mutex::new(None),
-                settings_recovery: Mutex::new(None),
-            },
+            paths,
+            settings: Mutex::new(settings),
+            processes: ProcessManager::default(),
+            engine_lock: tokio::sync::Mutex::new(()),
             engine_hold: AtomicBool::new(false),
             proxy_hold: AtomicBool::new(false),
             dns: Arc::new(DnsHost::new()),
         }
     }
 
-    /// The GUI is the writer; re-read its file before every command so a
-    /// strategy or port change applies without restarting the service.
+    fn settings(&self) -> Settings {
+        self.settings
+            .lock()
+            .map(|s| s.clone())
+            .unwrap_or_default()
+    }
+
     fn reload_settings(&self) {
-        let settings = Settings::load_read_only(&self.core.paths);
-        if let Ok(mut slot) = self.core.settings.lock() {
+        let settings = Settings::load_read_only(&self.paths);
+        if let Ok(mut slot) = self.settings.lock() {
             *slot = settings;
         }
     }
 
     fn log(&self, line: &str) {
-        manka_core::util::append_log(&self.core.paths.logs().join("hubd.log"), line);
+        manka_core::util::append_log(&self.paths.logs().join("hubd.log"), line);
+    }
+
+    async fn statuses_local(&self) -> (ProcessStatus, ProcessStatus) {
+        let engine = self
+            .processes
+            .engine_status(&self.paths.logs().join("engine.log"))
+            .await;
+        let proxy = self
+            .processes
+            .proxy_status(&self.paths.logs().join("tgws.log"))
+            .await;
+        (engine, proxy)
+    }
+
+    async fn start_engine_process(&self) -> Result<ProcessStatus, String> {
+        let _guard = self.engine_lock.lock().await;
+        self.start_engine_process_locked().await
+    }
+
+    async fn start_engine_process_locked(&self) -> Result<ProcessStatus, String> {
+        let settings = self.settings();
+        let strategy = repository::active(&self.paths, &settings, settings.engine)
+            .ok_or("Нет активной стратегии для этого движка")?;
+        self.start_strategy_locked(&settings, &strategy).await
+    }
+
+    async fn start_strategy_locked(
+        &self,
+        settings: &Settings,
+        strategy: &Strategy,
+    ) -> Result<ProcessStatus, String> {
+        let kit = self.paths.strategy_kit_dir(strategy);
+        let engine_dir = self.paths.engine_dir();
+        let rendered = args::render(
+            strategy,
+            settings,
+            &self.paths,
+            engine_dir.as_deref(),
+            kit.as_deref(),
+        )?;
+        let exe = rendered.exe.ok_or_else(|| {
+            if strategy.engine == Engine::Byedpi {
+                "ByeDPI не установлен. Откройте «Компоненты» и установите ByeDPI.".to_string()
+            } else {
+                "Zapret не установлен. Откройте «Компоненты» и установите Zapret 2.".to_string()
+            }
+        })?;
+        let log = self.paths.logs().join("engine.log");
+        let _ = manka_core::util::kill_orphan_engines(&self.paths.components());
+        self.processes
+            .start_engine(&exe, &rendered.args, rendered.working_dir.as_deref(), &log)
+            .await?;
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        let status = self.processes.engine_status(&log).await;
+        if !status.running {
+            let tail = manka_core::util::tail_lines(&log, 10).join(" | ");
+            return Err(if tail.is_empty() {
+                "Движок завершился сразу после запуска.".into()
+            } else {
+                format!("Движок завершился: {tail}")
+            });
+        }
+        self.log(&format!("engine started: {}", strategy.name));
+        Ok(status)
+    }
+
+    async fn stop_engine_process(&self) -> Result<ProcessStatus, String> {
+        let _guard = self.engine_lock.lock().await;
+        let log = self.paths.logs().join("engine.log");
+        self.processes.stop_engine(&log).await;
+        let _ = manka_core::util::kill_orphan_engines(&self.paths.components());
+        self.log("engine stopped");
+        Ok(ProcessStatus::default())
+    }
+
+    async fn start_proxy_process(&self) -> Result<ProcessStatus, String> {
+        let _guard = self.engine_lock.lock().await;
+        self.start_proxy_process_locked().await
+    }
+
+    async fn start_proxy_process_locked(&self) -> Result<ProcessStatus, String> {
+        let settings = self.settings();
+        let exe = self
+            .paths
+            .tgws_exe()
+            .ok_or_else(|| "TG WS Proxy не установлен".to_string())?;
+        let log = self.paths.logs().join("tgws.log");
+        self.processes.stop_proxy(&log).await;
+        let _ = manka_core::util::kill_orphan_proxies(&self.paths.components());
+        let mut owner = manka_core::util::port_owner(settings.tgws_port);
+        if owner.is_some() {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            owner = manka_core::util::port_owner(settings.tgws_port);
+        }
+        if let Some((pid, name)) = owner {
+            return Err(format!(
+                "Порт {} занят: {name} (PID {pid}). Остановите его на экране Telegram или смените порт.",
+                settings.tgws_port
+            ));
+        }
+        let args = args::tgws_args(&settings);
+        self.processes
+            .start_proxy(&exe, &args, exe.parent(), &log)
+            .await?;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let status = self.processes.proxy_status(&log).await;
+        if !status.running {
+            let tail = manka_core::util::tail_lines(&log, 10).join(" | ");
+            return Err(format!("Прокси завершился: {tail}"));
+        }
+        self.log("tgws started");
+        Ok(status)
+    }
+
+    async fn stop_proxy_process(&self) -> Result<ProcessStatus, String> {
+        let _guard = self.engine_lock.lock().await;
+        let log = self.paths.logs().join("tgws.log");
+        self.processes.stop_proxy(&log).await;
+        let _ = manka_core::util::kill_orphan_proxies(&self.paths.components());
+        self.log("tgws stopped");
+        Ok(ProcessStatus::default())
+    }
+
+    async fn stop_all_processes(&self) {
+        let _guard = self.engine_lock.lock().await;
+        let engine_log = self.paths.logs().join("engine.log");
+        let proxy_log = self.paths.logs().join("tgws.log");
+        self.processes.stop_all(&engine_log, &proxy_log).await;
+        let _ = manka_core::util::kill_orphan_engines(&self.paths.components());
+        let _ = manka_core::util::kill_orphan_proxies(&self.paths.components());
+        self.log("engine and proxy stopped");
     }
 
     async fn shutdown(&self) {
-        // Remove all Manka-owned NRPT rules and stop the shared resolver
-        // before the service exits.
         self.dns.hold_all();
-        if let Some(e) = self.dns.stop_all(&self.core.paths).await {
+        if let Some(e) = self.dns.stop_all(&self.paths).await {
             self.log(&format!("DNS shutdown cleanup error: {e}"));
         }
-        // Wait for an in-flight start to finish (the handler holds the engine
-        // lock), then kill whatever it managed to spawn.
-        engine::stop_all_processes(&self.core).await;
+        self.stop_all_processes().await;
         self.log("service stopped, engine and proxy terminated");
     }
 
     fn component_status(&self, id: &str) -> Result<manka_core::model::ComponentStatus, String> {
-        manka_core::components::status(&self.core.paths)
+        manka_core::components::status(&self.paths)
             .into_iter()
             .find(|c| c.id == id)
             .ok_or_else(|| format!("Компонент {id} не найден"))
     }
 
-    /// Install/update a component as LocalSystem. The GUI stays unprivileged
-    /// and only sends the fixed component id + force flag; manifest URLs,
-    /// asset patterns and SHA256 verification all stay inside the service.
+    /// Resolve a candidate strategy for unprivileged autoselection strictly
+    /// against known built-in/installed strategies so arbitrary Lua or paths
+    /// can never be injected over the named pipe.
+    fn resolve_candidate(&self, engine: Engine, strategy_id: &str, template: &str) -> Option<Strategy> {
+        let trimmed = template.trim();
+        let all = repository::all(&self.paths);
+        if let Some(found) = all
+            .into_iter()
+            .find(|s| s.engine == engine && s.id == strategy_id && s.template.trim() == trimmed)
+        {
+            return Some(found);
+        }
+        builtin::catalog(engine, true)
+            .into_iter()
+            .find(|s| s.template.trim() == trimmed)
+    }
+
     async fn install_component(
         &self,
         id: &str,
@@ -114,35 +250,38 @@ impl Hub {
             return Err(format!("Неизвестный компонент {id}"));
         }
         self.reload_settings();
-        let settings = crate::state::settings_of(&self.core);
+        let settings = self.settings();
         let progress = |_p: manka_core::components::Progress| {};
         if id == "tgws" {
-            let was_running = crate::engine::proxy_running(&self.core).await;
+            let was_running = self
+                .processes
+                .proxy_status(&self.paths.logs().join("tgws.log"))
+                .await
+                .running;
             let old_hold = self.proxy_hold.swap(true, Ordering::SeqCst);
             if was_running {
-                let _ = crate::engine::stop_proxy_process(&self.core).await;
+                let _ = self.stop_proxy_process().await;
             }
-            let _ = manka_core::util::kill_orphan_proxies(&self.core.paths.components());
+            let _ = manka_core::util::kill_orphan_proxies(&self.paths.components());
             let result = async {
                 let release = manka_core::components::latest_tgws_release().await?;
-                manka_core::components::install_tgws(&self.core.paths, &release, &progress, force)
-                    .await
+                manka_core::components::install_tgws(&self.paths, &release, &progress, force).await
             }
             .await;
             if result.is_ok() && was_running {
                 self.proxy_hold.store(false, Ordering::SeqCst);
-                let _ = crate::engine::start_proxy_process(&self.core).await;
+                let _ = self.start_proxy_process().await;
             } else {
                 self.proxy_hold.store(old_hold, Ordering::SeqCst);
             }
             result?;
         } else {
-            let was_running = crate::engine::engine_running(&self.core).await;
+            let was_running = self.processes.engine_running().await;
             let old_hold = self.engine_hold.swap(true, Ordering::SeqCst);
             if was_running {
-                let _ = crate::engine::stop_engine_process(&self.core).await;
+                let _ = self.stop_engine_process().await;
             }
-            let _ = manka_core::util::kill_orphan_engines(&self.core.paths.components());
+            let _ = manka_core::util::kill_orphan_engines(&self.paths.components());
             if id == "zapret" {
                 manka_core::util::stop_windivert_driver();
                 tokio::time::sleep(Duration::from_millis(600)).await;
@@ -150,28 +289,18 @@ impl Hub {
             let result = async {
                 if id == "zapret" {
                     let commit = manka_core::components::latest_zapret_commit().await?;
-                    manka_core::components::install_zapret(
-                        &self.core.paths,
-                        &commit,
-                        &progress,
-                        force,
-                    )
-                    .await
+                    manka_core::components::install_zapret(&self.paths, &commit, &progress, force)
+                        .await
                 } else {
                     let release = manka_core::components::latest_byedpi_release().await?;
-                    manka_core::components::install_byedpi(
-                        &self.core.paths,
-                        &release,
-                        &progress,
-                        force,
-                    )
-                    .await
+                    manka_core::components::install_byedpi(&self.paths, &release, &progress, force)
+                        .await
                 }
             }
             .await;
             if result.is_ok() && was_running && settings.enabled {
                 self.engine_hold.store(false, Ordering::SeqCst);
-                let _ = crate::engine::start_engine_process(&self.core).await;
+                let _ = self.start_engine_process().await;
             } else {
                 self.engine_hold.store(old_hold, Ordering::SeqCst);
             }
@@ -189,24 +318,24 @@ impl Hub {
             return Err(format!("Неизвестный компонент {id}"));
         }
         self.reload_settings();
-        let settings = crate::state::settings_of(&self.core);
+        let settings = self.settings();
         match id {
             "zapret" => {
-                manka_core::components::rollback_zapret(&self.core.paths)?;
+                manka_core::components::rollback_zapret(&self.paths)?;
                 if settings.enabled {
-                    let _ = crate::engine::start_engine_process(&self.core).await;
+                    let _ = self.start_engine_process().await;
                 }
             }
             "byedpi" => {
-                manka_core::components::rollback_byedpi(&self.core.paths)?;
+                manka_core::components::rollback_byedpi(&self.paths)?;
                 if settings.enabled {
-                    let _ = crate::engine::start_engine_process(&self.core).await;
+                    let _ = self.start_engine_process().await;
                 }
             }
             _ => {
-                manka_core::components::rollback_tgws(&self.core.paths)?;
+                manka_core::components::rollback_tgws(&self.paths)?;
                 if settings.tgws_enabled {
-                    let _ = crate::engine::start_proxy_process(&self.core).await;
+                    let _ = self.start_proxy_process().await;
                 }
             }
         }
@@ -220,10 +349,6 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Installer guard: the NSIS hooks create `data\hubd.update` before touching
-/// manka.exe. A service start during the upgrade must not hold the binary, so
-/// it reports STOPPED immediately. A stale marker (crashed installer) expires
-/// after 15 minutes instead of disabling the service forever.
 fn update_marker() -> Option<std::path::PathBuf> {
     let paths = Paths::detect();
     let marker = paths.root().join("hubd.update");
@@ -310,9 +435,6 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     SERVICE_STATUS_HANDLE.store(handle as usize, Ordering::SeqCst);
     set_status(SERVICE_START_PENDING, 0, 1, 15_000);
     if let Some(marker) = update_marker() {
-        // The installer is replacing manka.exe. Starting the engine now would
-        // lock the binary and make the upgrade fail; a GUI that reconnects may
-        // also have just asked the SCM to start us.
         manka_core::util::append_log(
             &Paths::detect().logs().join("hubd.log"),
             &format!(
@@ -349,9 +471,8 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut *mut u16) {
     set_status(SERVICE_STOPPED, 0, 0, 0);
 }
 
-/// Entry point for `manka.exe --hubd`.
 #[cfg(windows)]
-pub fn run() -> Result<(), String> {
+fn run_service() -> Result<(), String> {
     use windows_sys::Win32::Foundation::ERROR_FAILED_SERVICE_CONTROLLER_CONNECT;
     use windows_sys::Win32::System::Services::{StartServiceCtrlDispatcherW, SERVICE_TABLE_ENTRYW};
 
@@ -372,17 +493,14 @@ pub fn run() -> Result<(), String> {
     }
     let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
     if err == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT {
-        // Manual run (`manka.exe --hubd` from a console): same pipe and engine
-        // code without the SCM, which makes the service testable without an
-        // install. Ctrl+C stops the children cleanly.
         return run_manual();
     }
     Err(format!("StartServiceCtrlDispatcher failed: {err}"))
 }
 
 #[cfg(not(windows))]
-pub fn run() -> Result<(), String> {
-    Err("hubd is Windows-only".into())
+fn run_service() -> Result<(), String> {
+    Err("manka-hubd is Windows-only".into())
 }
 
 #[cfg(windows)]
@@ -422,9 +540,6 @@ fn security_attributes() -> Result<
     };
     use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 
-    // SYSTEM and administrators get full control; interactive users (the GUI)
-    // get it too, but a network logon token does not have INTERACTIVE, so the
-    // pipe cannot be reached over SMB. `P` protects the DACL from inheritance.
     let sddl = wide("D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;IU)");
     let mut descriptor: *mut core::ffi::c_void = std::ptr::null_mut();
     let ok = unsafe {
@@ -455,8 +570,6 @@ fn create_pipe(first: bool) -> Result<tokio::net::windows::named_pipe::NamedPipe
     use windows_sys::Win32::Foundation::LocalFree;
 
     let mut last_error = String::new();
-    // A service restart can overlap the previous instance's pipe teardown;
-    // ERROR_PIPE_BUSY on `first_pipe_instance` is transient.
     for attempt in 0..10 {
         let mut options = ServerOptions::new();
         options.first_pipe_instance(first).max_instances(64);
@@ -484,13 +597,10 @@ fn create_pipe(first: bool) -> Result<tokio::net::windows::named_pipe::NamedPipe
     Err(last_error)
 }
 
-/// Accept connections until STOP is set, then terminate the children. The pipe
-/// is recreated before the current instance is served, so a GUI status poll
-/// never waits for a start/stop command to finish.
+#[cfg(windows)]
 async fn run_server(hub: Arc<Hub>, service_mode: bool) -> Result<(), String> {
     let mut server = create_pipe(true)?;
     if service_mode {
-        #[cfg(windows)]
         unsafe {
             use windows_sys::Win32::System::Services::{
                 SERVICE_ACCEPT_SHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_RUNNING,
@@ -503,7 +613,7 @@ async fn run_server(hub: Arc<Hub>, service_mode: bool) -> Result<(), String> {
             );
         }
     }
-    let legacy_settings = crate::state::settings_of(&hub.core);
+    let legacy_settings = hub.settings();
     if manka_core::dns::legacy_active(&legacy_settings) {
         match manka_core::dns::restore_legacy(&legacy_settings).await {
             Ok(()) => hub.log("legacy system DNS state restored on service start"),
@@ -554,6 +664,7 @@ async fn run_server(hub: Arc<Hub>, service_mode: bool) -> Result<(), String> {
     result
 }
 
+#[cfg(windows)]
 async fn serve_client(
     mut client: tokio::net::windows::named_pipe::NamedPipeServer,
     hub: Arc<Hub>,
@@ -567,8 +678,7 @@ async fn serve_client(
             _ => return Ok(()),
         }
     }
-    let request_ok = request_size_ok(line.len());
-    if !request_ok {
+    if !request_size_ok(line.len()) {
         return Err("pipe request exceeds size limit".into());
     }
     let response = handle_request(&hub, line.trim()).await;
@@ -591,7 +701,7 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
         .and_then(|v| v.as_str())
         .unwrap_or_default();
     let from_pid = request.get("pid").and_then(|v| v.as_u64()).unwrap_or(0);
-    let status = |s: manka_core::model::ProcessStatus| json!({"ok": true, "status": s});
+    let status = |s: ProcessStatus| json!({"ok": true, "status": s});
     match command {
         "ping" => json!({
             "ok": true,
@@ -600,22 +710,17 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
             "pid": std::process::id(),
         }),
         "status" => {
-            let (engine, proxy) = engine::statuses_local(&hub.core).await;
+            let (engine, proxy) = hub.statuses_local().await;
             json!({"ok": true, "engine": engine, "proxy": proxy})
         }
         "start_engine" => {
             hub.reload_settings();
-            // An explicit start is the user's intent: drop the hold before the
-            // attempt, so a failed start is still retried by the supervisor.
             hub.engine_hold.store(false, Ordering::SeqCst);
-            // Serialise with shutdown: if the service is stopping while this
-            // command is in flight, STOP is set under the same lock and no
-            // engine is spawned after the final cleanup pass.
-            let _guard = hub.core.engine_lock.lock().await;
+            let _guard = hub.engine_lock.lock().await;
             if STOP.load(Ordering::SeqCst) {
                 return json!({"ok": false, "error": "service is stopping"});
             }
-            match engine::start_engine_process_locked(&hub.core).await {
+            match hub.start_engine_process_locked().await {
                 Ok(s) => status(s),
                 Err(e) => {
                     hub.log(&format!("start_engine (pid {from_pid}) failed: {e}"));
@@ -623,9 +728,41 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
                 }
             }
         }
+        "start_candidate" => {
+            hub.reload_settings();
+            // Keep supervisor paused while autoselection cycles candidates.
+            hub.engine_hold.store(true, Ordering::SeqCst);
+            let engine_id = request
+                .get("engine")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let strategy_id = request
+                .get("strategy_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let template = request
+                .get("template")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let Some(engine) = Engine::from_id(engine_id) else {
+                return json!({"ok": false, "error": "unknown engine"});
+            };
+            let Some(candidate) = hub.resolve_candidate(engine, strategy_id, template) else {
+                return json!({"ok": false, "error": "candidate strategy is not in catalog"});
+            };
+            let _guard = hub.engine_lock.lock().await;
+            if STOP.load(Ordering::SeqCst) {
+                return json!({"ok": false, "error": "service is stopping"});
+            }
+            let settings = hub.settings();
+            match hub.start_strategy_locked(&settings, &candidate).await {
+                Ok(s) => status(s),
+                Err(e) => json!({"ok": false, "error": e}),
+            }
+        }
         "stop_engine" => {
             hub.engine_hold.store(true, Ordering::SeqCst);
-            match engine::stop_engine_process(&hub.core).await {
+            match hub.stop_engine_process().await {
                 Ok(s) => status(s),
                 Err(e) => {
                     hub.log(&format!("stop_engine (pid {from_pid}) failed: {e}"));
@@ -636,11 +773,11 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
         "start_proxy" => {
             hub.reload_settings();
             hub.proxy_hold.store(false, Ordering::SeqCst);
-            let _guard = hub.core.engine_lock.lock().await;
+            let _guard = hub.engine_lock.lock().await;
             if STOP.load(Ordering::SeqCst) {
                 return json!({"ok": false, "error": "service is stopping"});
             }
-            match engine::start_proxy_process_locked(&hub.core).await {
+            match hub.start_proxy_process_locked().await {
                 Ok(s) => status(s),
                 Err(e) => {
                     hub.log(&format!("start_proxy (pid {from_pid}) failed: {e}"));
@@ -650,7 +787,7 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
         }
         "stop_proxy" => {
             hub.proxy_hold.store(true, Ordering::SeqCst);
-            match engine::stop_proxy_process(&hub.core).await {
+            match hub.stop_proxy_process().await {
                 Ok(s) => status(s),
                 Err(e) => {
                     hub.log(&format!("stop_proxy (pid {from_pid}) failed: {e}"));
@@ -662,10 +799,10 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
             hub.engine_hold.store(true, Ordering::SeqCst);
             hub.proxy_hold.store(true, Ordering::SeqCst);
             hub.dns.hold_all();
-            if let Some(e) = hub.dns.stop_all(&hub.core.paths).await {
+            if let Some(e) = hub.dns.stop_all(&hub.paths).await {
                 hub.log(&format!("DNS stop cleanup error: {e}"));
             }
-            engine::stop_all_processes(&hub.core).await;
+            hub.stop_all_processes().await;
             json!({"ok": true})
         }
         "ai_status" => {
@@ -674,8 +811,8 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
         }
         "ai_apply" => {
             hub.reload_settings();
-            let settings = crate::state::settings_of(&hub.core);
-            let status = hub.dns.apply_ai(&hub.core.paths, &settings).await;
+            let settings = hub.settings();
+            let status = hub.dns.apply_ai(&hub.paths, &settings).await;
             hub.log(&format!(
                 "ai_apply pid={from_pid}: enabled={} running={} nrpt={} error={:?}",
                 status.enabled, status.running, status.nrpt_rules, status.error
@@ -684,15 +821,15 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
         }
         "ai_stop" => {
             hub.reload_settings();
-            let settings = crate::state::settings_of(&hub.core);
-            let status = hub.dns.stop_ai(&hub.core.paths, &settings).await;
+            let settings = hub.settings();
+            let status = hub.dns.stop_ai(&hub.paths, &settings).await;
             let cleanup = status.error.clone();
             json!({"ok": cleanup.is_none(), "status": status, "error": cleanup})
         }
         "meta_dns_apply" => {
             hub.reload_settings();
-            let settings = crate::state::settings_of(&hub.core);
-            hub.dns.apply_meta(&hub.core.paths, &settings).await;
+            let settings = hub.settings();
+            hub.dns.apply_meta(&hub.paths, &settings).await;
             hub.log(&format!(
                 "meta_dns_apply pid={from_pid}: enabled={}",
                 settings.meta_horizon_dns
@@ -701,7 +838,7 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
         }
         "restore_legacy_dns" => {
             hub.reload_settings();
-            let settings = crate::state::settings_of(&hub.core);
+            let settings = hub.settings();
             if !manka_core::dns::legacy_active(&settings) {
                 json!({"ok": true, "restored": false})
             } else {
@@ -750,7 +887,7 @@ async fn handle_request(hub: &Hub, text: &str) -> Value {
         "zapretgui_import" => {
             hub.reload_settings();
             let progress = |_p: manka_core::components::Progress| {};
-            match manka_core::zapretgui::fetch_and_import(&hub.core.paths, &progress).await {
+            match manka_core::zapretgui::fetch_and_import(&hub.paths, &progress).await {
                 Ok(report) => json!({"ok": true, "report": report}),
                 Err(e) => json!({"ok": false, "error": e}),
             }
@@ -768,30 +905,26 @@ fn backoff_sec(failures: u32) -> i64 {
     (60i64 * 2i64.pow(exponent)).min(1800)
 }
 
-/// The GUI can be closed while the bypass must stay up, so the service keeps
-/// the engine and proxy alive itself. The GUI supervisor does the same while it
-/// runs; both check the actual child, so they never start a second copy.
 async fn supervise(hub: Arc<Hub>) {
     let mut engine_failures = 0u32;
     let mut engine_retry_at = 0i64;
     let mut proxy_failures = 0u32;
     let mut proxy_retry_at = 0i64;
-    // Give the network stack a moment at boot; the GUI may connect meanwhile.
     tokio::time::sleep(Duration::from_secs(3)).await;
     loop {
         if STOP.load(Ordering::SeqCst) {
             break;
         }
         hub.reload_settings();
-        let settings = crate::state::settings_of(&hub.core);
+        let settings = hub.settings();
         let now = manka_core::util::now_ms();
 
         if settings.enabled
             && !hub.engine_hold.load(Ordering::SeqCst)
             && now >= engine_retry_at
-            && !hub.core.processes.engine_running().await
+            && !hub.processes.engine_running().await
         {
-            match engine::start_engine_process(&hub.core).await {
+            match hub.start_engine_process().await {
                 Ok(_) => {
                     engine_failures = 0;
                     hub.log("supervisor: engine started");
@@ -805,7 +938,7 @@ async fn supervise(hub: Arc<Hub>) {
                     ));
                 }
             }
-        } else if hub.core.processes.engine_running().await {
+        } else if hub.processes.engine_running().await {
             engine_failures = 0;
         }
 
@@ -813,13 +946,12 @@ async fn supervise(hub: Arc<Hub>) {
             && !hub.proxy_hold.load(Ordering::SeqCst)
             && now >= proxy_retry_at
             && !hub
-                .core
                 .processes
-                .proxy_status(&hub.core.paths.logs().join("tgws.log"))
+                .proxy_status(&hub.paths.logs().join("tgws.log"))
                 .await
                 .running
         {
-            match engine::start_proxy_process(&hub.core).await {
+            match hub.start_proxy_process().await {
                 Ok(_) => {
                     proxy_failures = 0;
                     hub.log("supervisor: telegram proxy started");
@@ -834,9 +966,8 @@ async fn supervise(hub: Arc<Hub>) {
                 }
             }
         } else if hub
-            .core
             .processes
-            .proxy_status(&hub.core.paths.logs().join("tgws.log"))
+            .proxy_status(&hub.paths.logs().join("tgws.log"))
             .await
             .running
         {
@@ -847,20 +978,8 @@ async fn supervise(hub: Arc<Hub>) {
     }
 }
 
-/// Shared DNS lifecycle: one loop reconciles the shared dnsproxy for AI Smart
-/// DNS and Meta Horizon DNS; turning off the bypass or AI must not break the
-/// native Oculus runtime's resolver.
-///
-/// The periodic AI-provider re-check is deliberately NOT here. This service
-/// runs as LocalSystem, and the probe's burst of raw DNS/DoH queries to a
-/// dozen public resolvers made Kaspersky's behavior detection (PDM) flag
-/// `manka.exe --hubd` as PDM:Trojan.Win32.Generic and roll back the service,
-/// the logon task and the shortcut. The probe runs in the GUI process instead
-/// (see `ai_auto.rs`); the service only applies what the GUI has chosen via
-/// the `ai_apply` pipe command.
 async fn dns_supervise(hub: Arc<Hub>) {
     let mut last_net = manka_core::network::current_key();
-    // Give the network stack and settings file a moment after boot.
     tokio::time::sleep(Duration::from_secs(3)).await;
     loop {
         if STOP.load(Ordering::SeqCst) {
@@ -872,7 +991,7 @@ async fn dns_supervise(hub: Arc<Hub>) {
             break;
         }
         hub.reload_settings();
-        let settings = crate::state::settings_of(&hub.core);
+        let settings = hub.settings();
         let net = manka_core::network::current_key();
         let mut changed = started.elapsed() > Duration::from_secs(30);
         if !net.is_empty() && !last_net.is_empty() && net != last_net {
@@ -881,7 +1000,16 @@ async fn dns_supervise(hub: Arc<Hub>) {
         if !net.is_empty() {
             last_net = net;
         }
-        let _ = hub.dns.tick(&hub.core.paths, &settings, changed).await;
+        let _ = hub.dns.tick(&hub.paths, &settings, changed).await;
+    }
+}
+
+fn main() {
+    if let Err(e) = run_service() {
+        manka_core::util::append_log(
+            &Paths::detect().logs().join("hubd.log"),
+            &format!("hubd stopped: {e}"),
+        );
     }
 }
 

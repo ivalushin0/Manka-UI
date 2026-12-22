@@ -113,24 +113,36 @@ pub fn rules_summary(rules: &[AiRule]) -> (u32, u32) {
     (rules.len() as u32, domains as u32)
 }
 
-/// Extract and verify the bundled official AdGuard dnsproxy binary.
-pub fn ensure_dnsproxy(paths: &Paths) -> Result<std::path::PathBuf, String> {
+fn local_dnsproxy_archive(paths: &Paths) -> Option<std::path::PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("resources").join("aidns").join(DNSPROXY_ARCHIVE_NAME));
+            candidates.push(dir.join("aidns").join(DNSPROXY_ARCHIVE_NAME));
+        }
+    }
+    candidates.push(paths.root().join("resources").join("aidns").join(DNSPROXY_ARCHIVE_NAME));
+    candidates.push(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join("aidns")
+            .join(DNSPROXY_ARCHIVE_NAME),
+    );
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+fn extract_dnsproxy_archive(paths: &Paths, archive_bytes: &[u8]) -> Result<std::path::PathBuf, String> {
     use sha2::Digest as _;
-    let archive_hash = hex::encode(Sha256::digest(DNSPROXY_ARCHIVE));
+    let archive_hash = hex::encode(Sha256::digest(archive_bytes));
     if archive_hash != DNSPROXY_ARCHIVE_SHA256 {
-        return Err("встроенный архив aidns повреждён (SHA256)".into());
+        return Err("архив aidns не прошёл проверку SHA256".into());
     }
     let dir = paths
         .component("aidns")
         .join(format!("v{DNSPROXY_VERSION}"));
     let exe = dir.join("dnsproxy.exe");
-    if let Ok(bytes) = std::fs::read(&exe) {
-        if hex::encode(Sha256::digest(&bytes)) == DNSPROXY_EXE_SHA256 {
-            return Ok(exe);
-        }
-    }
     std::fs::create_dir_all(&dir).map_err(|e| format!("aidns dir: {e}"))?;
-    let mut zip = zip::ZipArchive::new(Cursor::new(DNSPROXY_ARCHIVE))
+    let mut zip = zip::ZipArchive::new(Cursor::new(archive_bytes))
         .map_err(|e| format!("aidns archive: {e}"))?;
     let mut exe_bytes = Vec::new();
     for i in 0..zip.len() {
@@ -167,4 +179,44 @@ pub fn ensure_dnsproxy(paths: &Paths) -> Result<std::path::PathBuf, String> {
     )
     .map_err(|e| format!("aidns notice write: {e}"))?;
     Ok(exe)
+}
+
+/// Extract and verify the official AdGuard dnsproxy binary from the external
+/// resource archive (never embedded into the main executable).
+pub fn ensure_dnsproxy(paths: &Paths) -> Result<std::path::PathBuf, String> {
+    use sha2::Digest as _;
+    let dir = paths
+        .component("aidns")
+        .join(format!("v{DNSPROXY_VERSION}"));
+    let exe = dir.join("dnsproxy.exe");
+    if let Ok(bytes) = std::fs::read(&exe) {
+        if hex::encode(Sha256::digest(&bytes)) == DNSPROXY_EXE_SHA256 {
+            return Ok(exe);
+        }
+    }
+    let archive_path = local_dnsproxy_archive(paths).ok_or_else(|| {
+        format!(
+            "архив {DNSPROXY_ARCHIVE_NAME} не найден рядом с программой; требуется загрузка компонента"
+        )
+    })?;
+    let archive_bytes =
+        std::fs::read(&archive_path).map_err(|e| format!("aidns archive read: {e}"))?;
+    extract_dnsproxy_archive(paths, &archive_bytes)
+}
+
+/// Async version of [`ensure_dnsproxy`]: uses the already installed binary or
+/// bundled external archive first, and falls back to downloading the official
+/// GitHub release verified against the pinned SHA256 digests.
+pub async fn ensure_dnsproxy_async(paths: &Paths) -> Result<std::path::PathBuf, String> {
+    if let Ok(exe) = ensure_dnsproxy(paths) {
+        return Ok(exe);
+    }
+    let temp_dir = paths.temp();
+    let _ = std::fs::create_dir_all(&temp_dir);
+    let dest = temp_dir.join(DNSPROXY_ARCHIVE_NAME);
+    let noop = |_p: crate::http::Progress| {};
+    crate::http::download(DNSPROXY_DOWNLOAD_URL, &dest, &noop, "aidns", "download").await?;
+    let bytes = std::fs::read(&dest).map_err(|e| format!("aidns downloaded archive: {e}"))?;
+    let _ = std::fs::remove_file(&dest);
+    extract_dnsproxy_archive(paths, &bytes)
 }

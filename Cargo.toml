@@ -1,5 +1,5 @@
 [workspace]
-members = ["src-tauri", "crates/manka-core"]
+members = ["src-tauri", "crates/manka-core", "crates/manka-hubd"]
 resolver = "2"
 
 [profile.release]

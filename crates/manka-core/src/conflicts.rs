@@ -43,25 +43,10 @@ const CONFLICTING_SERVICES: &[&str] = &[
 /// folder names. Deliberately narrow: a random "DPI" in a name is not enough.
 const TOOL_KEYWORDS: &[&str] = &["zapret", "goodbye", "byedpi", "spoofdpi", "ciadpi", "nfqws"];
 
-/// Kaspersky processes/services. It is the AV that reliably deletes
-/// winws2.exe together with the WinDivert driver — and, after "disinfecting"
-/// the folder, the rest of the app with it.
-const KASPERSKY_PROCESSES: &[&str] = &["avp.exe", "avpui.exe", "kavfs.exe", "kavfsslp.exe"];
-const KASPERSKY_SERVICES: &[&str] = &["AVP", "kavfs", "kavfsgt"];
-
-/// Name of the detected AV that needs exclusions before installing
-/// components, if any. The wizard shows the instructions up front: after the
-/// files are quarantined, reinstalling them just gets them deleted again.
+/// Antivirus detection no longer probes or enumerates security-product
+/// processes/services (`avp.exe`, `kavfs.exe`, etc.): scanning AV processes
+/// from an unsigned binary triggers Endpoint Security Self-Defense heuristics.
 pub fn detect_antivirus() -> Option<String> {
-    if !util::find_processes(KASPERSKY_PROCESSES).is_empty() {
-        return Some("Kaspersky".into());
-    }
-    if KASPERSKY_SERVICES
-        .iter()
-        .any(|s| util::service_state(s).is_some())
-    {
-        return Some("Kaspersky".into());
-    }
     None
 }
 

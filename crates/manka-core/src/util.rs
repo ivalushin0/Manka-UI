@@ -428,9 +428,10 @@ mod win32 {
         MIB_TCPTABLE_OWNER_PID, MIB_TCP_STATE_LISTEN, TCP_TABLE_OWNER_PID_LISTENER,
     };
     use windows_sys::Win32::System::Registry::{
-        RegCloseKey, RegDeleteValueW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW,
-        RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE,
-        REG_DWORD, REG_SZ,
+        RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegDeleteValueW, RegEnumKeyExW,
+        RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+        HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, KEY_WRITE, REG_DWORD, REG_EXPAND_SZ,
+        REG_MULTI_SZ, REG_OPTION_NON_VOLATILE, REG_SZ,
     };
     use windows_sys::Win32::System::Services::{
         CloseServiceHandle, ControlService, DeleteService, OpenSCManagerW, OpenServiceW,
@@ -675,6 +676,290 @@ mod win32 {
 
     pub fn reg_get_hklm(subkey: &str, value: &str) -> Option<String> {
         reg_get_root(HKEY_LOCAL_MACHINE, subkey, value)
+    }
+
+    fn reg_get_any_sz_root(root: HKEY, subkey: &str, value: &str) -> Option<String> {
+        unsafe {
+            let mut key: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(root, wide(subkey).as_ptr(), 0, KEY_READ, &mut key) != 0 {
+                return None;
+            }
+            let name = wide(value);
+            let mut ty = 0u32;
+            let mut size = 0u32;
+            let rc = RegQueryValueExW(
+                key,
+                name.as_ptr(),
+                std::ptr::null(),
+                &mut ty,
+                std::ptr::null_mut(),
+                &mut size,
+            );
+            if rc != 0 || (ty != REG_SZ && ty != REG_EXPAND_SZ) || size == 0 {
+                RegCloseKey(key);
+                return None;
+            }
+            let mut buf = vec![0u16; (size as usize).div_ceil(2)];
+            let rc = RegQueryValueExW(
+                key,
+                name.as_ptr(),
+                std::ptr::null(),
+                &mut ty,
+                buf.as_mut_ptr() as *mut u8,
+                &mut size,
+            );
+            RegCloseKey(key);
+            if rc != 0 {
+                return None;
+            }
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            Some(String::from_utf16_lossy(&buf[..len]))
+        }
+    }
+
+    pub fn reg_get_any_sz_hkcu(subkey: &str, value: &str) -> Option<String> {
+        reg_get_any_sz_root(HKEY_CURRENT_USER, subkey, value)
+    }
+
+    pub fn reg_get_any_sz_hklm(subkey: &str, value: &str) -> Option<String> {
+        reg_get_any_sz_root(HKEY_LOCAL_MACHINE, subkey, value)
+    }
+
+    pub fn reg_get_multi_sz_hklm(subkey: &str, value: &str) -> Option<Vec<String>> {
+        unsafe {
+            let mut key: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(
+                HKEY_LOCAL_MACHINE,
+                wide(subkey).as_ptr(),
+                0,
+                KEY_READ,
+                &mut key,
+            ) != 0
+            {
+                return None;
+            }
+            let name = wide(value);
+            let mut ty = 0u32;
+            let mut size = 0u32;
+            let rc = RegQueryValueExW(
+                key,
+                name.as_ptr(),
+                std::ptr::null(),
+                &mut ty,
+                std::ptr::null_mut(),
+                &mut size,
+            );
+            if rc != 0 || (ty != REG_MULTI_SZ && ty != REG_SZ) || size == 0 {
+                RegCloseKey(key);
+                return None;
+            }
+            let mut buf = vec![0u16; (size as usize).div_ceil(2)];
+            let rc = RegQueryValueExW(
+                key,
+                name.as_ptr(),
+                std::ptr::null(),
+                &mut ty,
+                buf.as_mut_ptr() as *mut u8,
+                &mut size,
+            );
+            RegCloseKey(key);
+            if rc != 0 {
+                return None;
+            }
+            if ty == REG_SZ {
+                let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+                let s = String::from_utf16_lossy(&buf[..len]);
+                return Some(if s.is_empty() { Vec::new() } else { vec![s] });
+            }
+            let mut out = Vec::new();
+            for chunk in buf.split(|&c| c == 0) {
+                if chunk.is_empty() {
+                    break;
+                }
+                out.push(String::from_utf16_lossy(chunk));
+            }
+            Some(out)
+        }
+    }
+
+    fn reg_enum_subkeys_root(root: HKEY, subkey: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        unsafe {
+            let mut key: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(root, wide(subkey).as_ptr(), 0, KEY_READ, &mut key) != 0 {
+                return out;
+            }
+            let mut idx = 0u32;
+            loop {
+                let mut name = [0u16; 260];
+                let mut name_len = name.len() as u32;
+                let rc = RegEnumKeyExW(
+                    key,
+                    idx,
+                    name.as_mut_ptr(),
+                    &mut name_len,
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                );
+                if rc != 0 {
+                    break;
+                }
+                out.push(String::from_utf16_lossy(&name[..name_len as usize]));
+                idx += 1;
+            }
+            RegCloseKey(key);
+        }
+        out
+    }
+
+    pub fn reg_enum_subkeys_hkcu(subkey: &str) -> Vec<String> {
+        reg_enum_subkeys_root(HKEY_CURRENT_USER, subkey)
+    }
+
+    pub fn reg_enum_subkeys_hklm(subkey: &str) -> Vec<String> {
+        reg_enum_subkeys_root(HKEY_LOCAL_MACHINE, subkey)
+    }
+
+    pub fn reg_create_key_hklm(subkey: &str) -> Result<(), String> {
+        unsafe {
+            let mut key: HKEY = std::ptr::null_mut();
+            let rc = RegCreateKeyExW(
+                HKEY_LOCAL_MACHINE,
+                wide(subkey).as_ptr(),
+                0,
+                std::ptr::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_WRITE,
+                std::ptr::null(),
+                &mut key,
+                std::ptr::null_mut(),
+            );
+            if rc != 0 {
+                return Err(format!("RegCreateKeyExW({subkey}): ошибка {rc}"));
+            }
+            RegCloseKey(key);
+            Ok(())
+        }
+    }
+
+    pub fn reg_set_hklm_sz(subkey: &str, value: &str, data: &str) -> Result<(), String> {
+        unsafe {
+            let mut key: HKEY = std::ptr::null_mut();
+            let rc = RegCreateKeyExW(
+                HKEY_LOCAL_MACHINE,
+                wide(subkey).as_ptr(),
+                0,
+                std::ptr::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE,
+                std::ptr::null(),
+                &mut key,
+                std::ptr::null_mut(),
+            );
+            if rc != 0 {
+                return Err(format!("RegCreateKeyExW({subkey}): ошибка {rc}"));
+            }
+            let w = wide(data);
+            let rc = RegSetValueExW(
+                key,
+                wide(value).as_ptr(),
+                0,
+                REG_SZ,
+                w.as_ptr() as *const u8,
+                (w.len() * 2) as u32,
+            );
+            RegCloseKey(key);
+            if rc != 0 {
+                return Err(format!("RegSetValueExW({value}): ошибка {rc}"));
+            }
+            Ok(())
+        }
+    }
+
+    pub fn reg_set_hklm_multi_sz(
+        subkey: &str,
+        value: &str,
+        values: &[String],
+    ) -> Result<(), String> {
+        unsafe {
+            let mut key: HKEY = std::ptr::null_mut();
+            let rc = RegCreateKeyExW(
+                HKEY_LOCAL_MACHINE,
+                wide(subkey).as_ptr(),
+                0,
+                std::ptr::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_SET_VALUE,
+                std::ptr::null(),
+                &mut key,
+                std::ptr::null_mut(),
+            );
+            if rc != 0 {
+                return Err(format!("RegCreateKeyExW({subkey}): ошибка {rc}"));
+            }
+            let mut buf: Vec<u16> = Vec::new();
+            for item in values {
+                buf.extend(item.encode_utf16());
+                buf.push(0);
+            }
+            buf.push(0);
+            if values.is_empty() {
+                buf.push(0);
+            }
+            let rc = RegSetValueExW(
+                key,
+                wide(value).as_ptr(),
+                0,
+                REG_MULTI_SZ,
+                buf.as_ptr() as *const u8,
+                (buf.len() * 2) as u32,
+            );
+            RegCloseKey(key);
+            if rc != 0 {
+                return Err(format!("RegSetValueExW({value}): ошибка {rc}"));
+            }
+            Ok(())
+        }
+    }
+
+    pub fn reg_delete_tree_hklm(subkey: &str) -> Result<(), String> {
+        unsafe {
+            let rc = RegDeleteTreeW(HKEY_LOCAL_MACHINE, wide(subkey).as_ptr());
+            // ERROR_FILE_NOT_FOUND (2) means already absent.
+            if rc != 0 && rc != 2 {
+                return Err(format!("RegDeleteTreeW({subkey}): ошибка {rc}"));
+            }
+            Ok(())
+        }
+    }
+
+    /// Flush the Windows DNS resolver cache in-process via `dnsapi.dll` without
+    /// spawning `ipconfig.exe /flushdns`.
+    pub fn flush_dns_resolver_cache() -> bool {
+        use windows_sys::Win32::System::LibraryLoader::{
+            FreeLibrary, GetProcAddress, LoadLibraryW,
+        };
+        unsafe {
+            let dll = LoadLibraryW(wide("dnsapi.dll").as_ptr());
+            if dll.is_null() {
+                return false;
+            }
+            let sym = GetProcAddress(dll, b"DnsFlushResolverCache\0".as_ptr());
+            let ok = match sym {
+                Some(addr) => {
+                    let func = std::mem::transmute::<
+                        unsafe extern "system" fn() -> isize,
+                        unsafe extern "system" fn() -> i32,
+                    >(addr);
+                    func() != 0
+                }
+                None => false,
+            };
+            FreeLibrary(dll);
+            ok
+        }
     }
 
     pub fn reg_set_sz(subkey: &str, value: &str, data: &str) -> Result<(), String> {
@@ -1027,6 +1312,110 @@ pub fn reg_enum_hkcu(subkey: &str) -> Vec<(String, String)> {
 #[cfg(not(windows))]
 pub fn reg_enum_hkcu(_subkey: &str) -> Vec<(String, String)> {
     Vec::new()
+}
+
+#[cfg(windows)]
+pub fn reg_enum_subkeys_hkcu(subkey: &str) -> Vec<String> {
+    win32::reg_enum_subkeys_hkcu(subkey)
+}
+
+#[cfg(not(windows))]
+pub fn reg_enum_subkeys_hkcu(_subkey: &str) -> Vec<String> {
+    Vec::new()
+}
+
+#[cfg(windows)]
+pub fn reg_enum_subkeys_hklm(subkey: &str) -> Vec<String> {
+    win32::reg_enum_subkeys_hklm(subkey)
+}
+
+#[cfg(not(windows))]
+pub fn reg_enum_subkeys_hklm(_subkey: &str) -> Vec<String> {
+    Vec::new()
+}
+
+#[cfg(windows)]
+pub fn reg_get_any_sz_hkcu(subkey: &str, value: &str) -> Option<String> {
+    win32::reg_get_any_sz_hkcu(subkey, value)
+}
+
+#[cfg(not(windows))]
+pub fn reg_get_any_sz_hkcu(_subkey: &str, _value: &str) -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+pub fn reg_get_any_sz_hklm(subkey: &str, value: &str) -> Option<String> {
+    win32::reg_get_any_sz_hklm(subkey, value)
+}
+
+#[cfg(not(windows))]
+pub fn reg_get_any_sz_hklm(_subkey: &str, _value: &str) -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+pub fn reg_get_multi_sz_hklm(subkey: &str, value: &str) -> Option<Vec<String>> {
+    win32::reg_get_multi_sz_hklm(subkey, value)
+}
+
+#[cfg(not(windows))]
+pub fn reg_get_multi_sz_hklm(_subkey: &str, _value: &str) -> Option<Vec<String>> {
+    None
+}
+
+#[cfg(windows)]
+pub fn reg_create_key_hklm(subkey: &str) -> Result<(), String> {
+    win32::reg_create_key_hklm(subkey)
+}
+
+#[cfg(not(windows))]
+pub fn reg_create_key_hklm(_subkey: &str) -> Result<(), String> {
+    Err("Windows only".into())
+}
+
+#[cfg(windows)]
+pub fn reg_set_hklm_sz(subkey: &str, value: &str, data: &str) -> Result<(), String> {
+    win32::reg_set_hklm_sz(subkey, value, data)
+}
+
+#[cfg(not(windows))]
+pub fn reg_set_hklm_sz(_subkey: &str, _value: &str, _data: &str) -> Result<(), String> {
+    Err("Windows only".into())
+}
+
+#[cfg(windows)]
+pub fn reg_set_hklm_multi_sz(subkey: &str, value: &str, values: &[String]) -> Result<(), String> {
+    win32::reg_set_hklm_multi_sz(subkey, value, values)
+}
+
+#[cfg(not(windows))]
+pub fn reg_set_hklm_multi_sz(
+    _subkey: &str,
+    _value: &str,
+    _values: &[String],
+) -> Result<(), String> {
+    Err("Windows only".into())
+}
+
+#[cfg(windows)]
+pub fn reg_delete_tree_hklm(subkey: &str) -> Result<(), String> {
+    win32::reg_delete_tree_hklm(subkey)
+}
+
+#[cfg(not(windows))]
+pub fn reg_delete_tree_hklm(_subkey: &str) -> Result<(), String> {
+    Err("Windows only".into())
+}
+
+#[cfg(windows)]
+pub fn flush_dns_resolver_cache() -> bool {
+    win32::flush_dns_resolver_cache()
+}
+
+#[cfg(not(windows))]
+pub fn flush_dns_resolver_cache() -> bool {
+    false
 }
 
 #[cfg(windows)]

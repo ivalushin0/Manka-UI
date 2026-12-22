@@ -751,8 +751,67 @@ pub fn tgws_args(settings: &Settings) -> Vec<String> {
     if !settings.debug_logs {
         args.push("-q".into());
     }
-    args.extend(split(&settings.tgws_extra));
+    args.extend(sanitize_tgws_extra(&settings.tgws_extra));
     args
+}
+
+/// Filter user-supplied extra `tg-ws-proxy` flags against an explicit allowlist.
+/// `settings.json` lives in `data/user` (user-writable), while the proxy can be
+/// spawned by the LocalSystem service, so arbitrary flags or `--host` overrides
+/// must never pass through unchecked.
+fn sanitize_tgws_extra(raw: &str) -> Vec<String> {
+    const BOOL_FLAGS: &[&str] = &[
+        "--no-h2",
+        "--default-domains",
+        "--no-ipv6",
+        "--ipv4",
+        "--ipv6",
+        "-v",
+        "--verbose",
+        "-q",
+        "--quiet",
+    ];
+    const VALUE_FLAGS: &[&str] = &[
+        "--fronting-domain",
+        "--dc-ip",
+        "--ws-connect-timeout",
+        "--ip-fail-cooldown",
+        "--pool-size",
+        "--buf-kb",
+        "--keepalive",
+        "--max-conns",
+        "--log-level",
+    ];
+    let tokens = split(raw);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < tokens.len() {
+        let tok = &tokens[i];
+        if BOOL_FLAGS.contains(&tok.as_str()) {
+            out.push(tok.clone());
+            i += 1;
+            continue;
+        }
+        if let Some((flag, val)) = tok.split_once('=') {
+            if VALUE_FLAGS.contains(&flag) && !val.is_empty() && !val.starts_with('-') {
+                out.push(tok.clone());
+            }
+            i += 1;
+            continue;
+        }
+        if VALUE_FLAGS.contains(&tok.as_str()) {
+            if let Some(val) = tokens.get(i + 1) {
+                if !val.is_empty() && !val.starts_with('-') {
+                    out.push(tok.clone());
+                    out.push(val.clone());
+                    i += 2;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    out
 }
 
 #[cfg(test)]

@@ -198,7 +198,7 @@ class Store {
   openAdvanced(screen: Screen) {
     this.setMode("advanced");
     if (screen === "components" || screen === "logs") {
-      this.settingsTab = screen;
+      this.settingsTab = screen === "logs" ? "system" : screen;
       this.screen = "settings";
       return;
     }
@@ -220,7 +220,7 @@ class Store {
   }
 
   openSettings(tab = "general") {
-    this.settingsTab = tab;
+    this.settingsTab = tab === "network" ? "bypass" : tab === "logs" ? "system" : tab;
     this.screen = "settings";
   }
 
@@ -310,7 +310,7 @@ class Store {
   /** First-run wizard: mark setup done and optionally start the bypass. */
   async finishSetup(startBypass: boolean) {
     await this.saveSettings({ setup_completed: true });
-    if (startBypass && this.elevated && !this.engineRunning) {
+    if (startBypass && this.canControl && !this.engineRunning) {
       await this.togglePower();
     }
   }
