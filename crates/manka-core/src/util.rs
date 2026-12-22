@@ -938,9 +938,8 @@ mod win32 {
     /// Flush the Windows DNS resolver cache in-process via `dnsapi.dll` without
     /// spawning `ipconfig.exe /flushdns`.
     pub fn flush_dns_resolver_cache() -> bool {
-        use windows_sys::Win32::System::LibraryLoader::{
-            FreeLibrary, GetProcAddress, LoadLibraryW,
-        };
+        use windows_sys::Win32::Foundation::FreeLibrary;
+        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
         unsafe {
             let dll = LoadLibraryW(wide("dnsapi.dll").as_ptr());
             if dll.is_null() {

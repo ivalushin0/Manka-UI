@@ -723,6 +723,7 @@ impl CandidateRunner for LocalRunner<'_> {
                     engine_log,
                 )
                 .await
+                .map(|_| ())
         })
     }
 
