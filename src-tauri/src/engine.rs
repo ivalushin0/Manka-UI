@@ -103,11 +103,6 @@ pub(crate) fn active_command_line(
 // a service restart could resurrect an engine the user switched off.
 // ---------------------------------------------------------------------------
 
-pub(crate) async fn start_engine_process(state: &CoreState) -> Result<ProcessStatus, String> {
-    let _guard = state.engine_lock.lock().await;
-    start_engine_process_locked(state).await
-}
-
 pub(crate) async fn start_engine_process_locked(
     state: &CoreState,
 ) -> Result<ProcessStatus, String> {
@@ -173,11 +168,6 @@ pub(crate) async fn start_engine_process_locked(
     Ok(status)
 }
 
-pub(crate) async fn stop_engine_process(state: &CoreState) -> Result<ProcessStatus, String> {
-    let _guard = state.engine_lock.lock().await;
-    stop_engine_process_locked(state).await
-}
-
 async fn stop_engine_process_locked(state: &CoreState) -> Result<ProcessStatus, String> {
     let log = state.paths.logs().join("engine.log");
     state.processes.stop_engine(&log).await;
@@ -185,11 +175,6 @@ async fn stop_engine_process_locked(state: &CoreState) -> Result<ProcessStatus, 
     manka_core::probe::set_socks_proxy(None);
     app_log(state, "engine stopped");
     Ok(ProcessStatus::default())
-}
-
-pub(crate) async fn start_proxy_process(state: &CoreState) -> Result<ProcessStatus, String> {
-    let _guard = state.engine_lock.lock().await;
-    start_proxy_process_locked(state).await
 }
 
 pub(crate) async fn start_proxy_process_locked(state: &CoreState) -> Result<ProcessStatus, String> {
@@ -232,22 +217,12 @@ pub(crate) async fn start_proxy_process_locked(state: &CoreState) -> Result<Proc
     Ok(status)
 }
 
-pub(crate) async fn stop_proxy_process(state: &CoreState) -> Result<ProcessStatus, String> {
-    let _guard = state.engine_lock.lock().await;
-    stop_proxy_process_locked(state).await
-}
-
 async fn stop_proxy_process_locked(state: &CoreState) -> Result<ProcessStatus, String> {
     let log = state.paths.logs().join("tgws.log");
     state.processes.stop_proxy(&log).await;
     let _ = manka_core::util::kill_orphan_proxies(&state.paths.components());
     app_log(state, "tgws stopped");
     Ok(ProcessStatus::default())
-}
-
-pub(crate) async fn stop_all_processes(state: &CoreState) {
-    let _guard = state.engine_lock.lock().await;
-    stop_all_processes_locked(state).await;
 }
 
 async fn stop_all_processes_locked(state: &CoreState) {
