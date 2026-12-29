@@ -453,23 +453,30 @@ pub async fn install_item(
 /// kit it references would break the running strategy.
 pub fn prune_removed(paths: &Paths, settings: &Settings) -> Vec<String> {
     let mut removed = Vec::new();
+    let user_presets = crate::repository::user_strategies(paths);
     for id in REMOVED_KITS {
         if !paths.kit(id).exists() {
             continue;
         }
-        let referenced = crate::repository::all(paths).into_iter().any(|s| {
+        let kit_prefix = format!("store-{}-", id.to_ascii_lowercase());
+        let active_refs = settings
+            .active
+            .values()
+            .any(|a| a.starts_with(&kit_prefix) || a.contains(id));
+        let user_refs = user_presets.iter().any(|s| {
             s.kit_id.as_deref() == Some(*id)
-                || settings.active.values().any(|a| a == &s.id)
                 || s.template.contains(id)
-        }) || settings
+                || s.id.starts_with(&kit_prefix)
+        });
+        let profile_refs = settings
             .service_profiles
             .values()
-            .any(|p| p.strategy_id.contains(id))
+            .any(|p| p.strategy_id.starts_with(&kit_prefix) || p.strategy_id.contains(id))
             || settings
                 .network_profiles
                 .values()
-                .any(|p| p.strategy_id.contains(id));
-        if referenced {
+                .any(|p| p.strategy_id.starts_with(&kit_prefix) || p.strategy_id.contains(id));
+        if active_refs || user_refs || profile_refs {
             continue;
         }
         if remove_kit(paths, id).is_ok() {

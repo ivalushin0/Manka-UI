@@ -133,9 +133,10 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                 _ = tokio::time::sleep(Duration::from_secs(60)) => {}
                 _ = state.network_changed.notified() => {
                     // Address change event: force the 5-minute network check
-                    // immediately and re-check the Meta edges.
+                    // immediately, re-check Meta edges, and verify Smart DNS.
                     last_net_check = 0;
                     crate::whatsapp_media::request_reprobe();
+                    state.ai_network_changed.notify_one();
                 }
             }
             // A normal sleep is 60 s. A larger gap means the machine was
@@ -143,6 +144,7 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
             if sleep_started.elapsed() > Duration::from_secs(90) {
                 last_net_check = 0;
                 crate::whatsapp_media::request_reprobe();
+                state.ai_network_changed.notify_one();
                 app_log(&state, "network watcher: resume from sleep detected");
             }
             let mut settings = settings_of(&state);
@@ -186,6 +188,11 @@ pub(crate) fn spawn_background_tasks(app: tauri::AppHandle) {
                     {
                         let _ = bring_engine_up(&state).await;
                     }
+                    // Drop stale Telegram proxy sockets bound to the previous interface.
+                    if settings.tgws_enabled {
+                        let _ = crate::engine::tgws_restart_impl(&state).await;
+                    }
+                    state.ai_network_changed.notify_one();
                 }
             }
 

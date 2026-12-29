@@ -163,10 +163,6 @@ pub(super) fn sanitize_services(file: &AiServicesFile) -> Vec<AiService> {
         }
         let mut domains: Vec<String> = Vec::new();
         for d in &raw.domains {
-            if raw.domains.iter().any(|x| x != d.trim()) {
-                // Catalog values are exact lower-case FQDNs. A modified upper/trailing-dot
-                // entry is ignored instead of silently broadening what gets redirected.
-            }
             if let Some(clean) = clean_domain(d) {
                 if !domains.contains(&clean) {
                     domains.push(clean);
@@ -411,7 +407,15 @@ pub fn result_for<'a>(
         .find(|r| r.provider_id == provider_id)
 }
 
-pub fn choose_provider(results: &[AiProviderResult], manual: Option<&str>) -> Option<String> {
+/// Select the active provider for a service with hysteresis: if `current` is
+/// still working, keep it unless the fastest challenger is both at least 35%
+/// and 350 ms faster. Eliminates 30-minute restart churn from normal latency
+/// jitter while failing over immediately when `current` stops working.
+pub fn choose_provider_sticky(
+    results: &[AiProviderResult],
+    manual: Option<&str>,
+    current: Option<&str>,
+) -> Option<String> {
     let mut working: Vec<&AiProviderResult> = results.iter().filter(|r| r.ok).collect();
     working.sort_by_key(|r| r.latency_ms);
     if let Some(pin) = manual {
@@ -420,7 +424,22 @@ pub fn choose_provider(results: &[AiProviderResult], manual: Option<&str>) -> Op
             .find(|r| r.provider_id == pin)
             .map(|r| r.provider_id.clone());
     }
-    working.first().map(|r| r.provider_id.clone())
+    let best = working.first()?;
+    if let Some(cur) = current {
+        if let Some(cur_res) = working.iter().find(|r| r.provider_id == cur) {
+            let much_faster = best.provider_id != cur
+                && best.latency_ms + 350 < cur_res.latency_ms
+                && best.latency_ms.saturating_mul(100) <= cur_res.latency_ms.saturating_mul(65);
+            if !much_faster {
+                return Some(cur.to_string());
+            }
+        }
+    }
+    Some(best.provider_id.clone())
+}
+
+pub fn choose_provider(results: &[AiProviderResult], manual: Option<&str>) -> Option<String> {
+    choose_provider_sticky(results, manual, None)
 }
 
 pub fn chosen_for(

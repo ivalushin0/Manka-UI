@@ -9,6 +9,8 @@ fn log_path(state: &CoreState, name: &str) -> std::path::PathBuf {
     match name {
         "engine" => state.paths.logs().join("engine.log"),
         "tgws" | "proxy" => state.paths.logs().join("tgws.log"),
+        "hubd" => state.paths.logs().join("hubd.log"),
+        "dns" | "aidns" => state.paths.logs().join("dns-host.log"),
         _ => state.paths.logs().join("app.log"),
     }
 }
@@ -543,10 +545,10 @@ pub async fn full_uninstall(
         );
     }
 
-    // 4. WinDivert driver: winws registers it on demand; stop and delete the
-    // service entries so no kernel driver remains after uninstall (native SCM)
+    // 4. MankaHubd service & WinDivert drivers: stop and delete them before
+    // removing `data/` so locked service logs do not survive uninstall.
     if manka_core::util::is_elevated() {
-        for svc in ["windivert", "windivert2"] {
+        for svc in [crate::hub_client::SERVICE_NAME, "windivert", "windivert2"] {
             manka_core::util::service_stop_delete(svc);
         }
     }
@@ -690,9 +692,12 @@ pub async fn doctor_run(
     // window does not freeze for a few seconds while the Doctor runs.
     let paths = state.paths.clone();
     let settings = settings_of(&state);
-    tauri::async_runtime::spawn_blocking(move || manka_core::doctor::run(&paths, &settings))
-        .await
-        .map_err(|e| e.to_string())
+    let service_active = crate::hub_client::is_active().await;
+    tauri::async_runtime::spawn_blocking(move || {
+        manka_core::doctor::run_with_service(&paths, &settings, service_active)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

@@ -520,6 +520,27 @@ mod tests {
         );
         assert_eq!(choose_provider(&list, Some("fast_fail")), None);
         assert_eq!(choose_provider(&list, Some("unknown")), None);
+
+        // Stickiness: keep current working provider on normal jitter, switch
+        // only when challenger is >=35% and >=350ms faster or current fails.
+        let jitter = vec![
+            r("cur", true, 900, 3, 3),
+            r("slightly_faster", true, 650, 3, 3),
+        ];
+        assert_eq!(
+            choose_provider_sticky(&jitter, None, Some("cur")).as_deref(),
+            Some("cur")
+        );
+        let much_faster = vec![r("cur", true, 1200, 3, 3), r("fast", true, 500, 3, 3)];
+        assert_eq!(
+            choose_provider_sticky(&much_faster, None, Some("cur")).as_deref(),
+            Some("fast")
+        );
+        let cur_failed = vec![r("cur", false, 0, 0, 3), r("backup", true, 900, 3, 3)];
+        assert_eq!(
+            choose_provider_sticky(&cur_failed, None, Some("cur")).as_deref(),
+            Some("backup")
+        );
     }
 
     #[test]

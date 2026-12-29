@@ -47,7 +47,6 @@ fn sanitize_ai_settings(settings: &mut Settings) {
     let catalog = ai::catalog_from_settings(settings);
     let known_services: std::collections::HashSet<String> =
         catalog.services.iter().map(|s| s.id.clone()).collect();
-    let custom_ok = ai::custom_provider(settings).is_some();
     let mut selected: Vec<String> = Vec::new();
     for raw in &settings.ai_services {
         let id = raw.trim().to_ascii_lowercase();
@@ -56,7 +55,6 @@ fn sanitize_ai_settings(settings: &mut Settings) {
         }
     }
     settings.ai_services = selected;
-    let _ = custom_ok;
     settings.ai_custom_name = settings
         .ai_custom_name
         .trim()
@@ -119,16 +117,10 @@ fn sanitize_ai_settings(settings: &mut Settings) {
                 r.exit_country.clear();
             }
         }
-        svc.chosen = ai::choose_provider(&svc.results, None);
+        let prev = svc.chosen.clone();
+        svc.chosen = ai::choose_provider_sticky(&svc.results, None, prev.as_deref());
         svc.manual = settings.ai_overrides.contains_key(&svc.service_id);
         true
-    });
-    settings.ai_state.services.retain(|svc| {
-        known_services.contains(&svc.service_id)
-            && svc
-                .results
-                .iter()
-                .all(|r| known_provider_ids.contains(&r.provider_id))
     });
 }
 
@@ -262,7 +254,9 @@ pub(crate) async fn run_ai_check(
     let progress = Arc::new(move |done: u32, total: u32| {
         let _ = app_progress.emit("ai-progress", AiProgressEvent { done, total });
     });
-    let new_state = ai::check(&settings, &catalog, Some(progress)).await;
+    let prev_state = ai::effective_state(&state.paths, &settings);
+    let new_state =
+        ai::check_with_previous(&settings, &catalog, Some(&prev_state), Some(progress)).await?;
     if let Err(e) = ai::write_state(&state.paths, &new_state) {
         app_log(state, &format!("{tag}: state write failed: {e}"));
         return Err(e);
@@ -292,6 +286,87 @@ pub(crate) async fn run_ai_check(
     }
     push_apply(state, note).await;
     build_dto(state, settings_of(state)).await
+}
+
+/// Fast active-provider health probe and automatic failover.
+///
+/// Checks only the currently active provider(s) for selected services (1-4
+/// probes). When a provider drops, tries cached working backups first for a
+/// 1-2 second switchover; if none pass, triggers a full re-check immediately.
+pub(crate) async fn run_ai_health_failover(
+    app: &tauri::AppHandle,
+    state: &CoreState,
+    reason: &str,
+) {
+    if AI_CHECK_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            AI_CHECK_RUNNING.store(false, Ordering::SeqCst);
+        }
+    }
+    let _reset = Reset;
+
+    let mut settings = settings_of(state);
+    if !settings.enabled || !settings.ai_enabled || settings.ai_services.is_empty() {
+        return;
+    }
+    if !crate::engine::engine_running(state).await || !crate::hub_client::is_active().await {
+        return;
+    }
+    let catalog = ai::catalog_from_settings(&settings);
+    let current_state = ai::effective_state(&state.paths, &settings);
+    if !ai::state_is_current(&current_state) {
+        drop(_reset);
+        let _ = run_ai_check(app, state, reason).await;
+        return;
+    }
+    let report = ai::probe_active_health(&settings, &current_state, &catalog).await;
+    if report.offline || report.failed_services.is_empty() {
+        return;
+    }
+    app_log(
+        state,
+        &format!(
+            "ai failover ({reason}): active provider down for [{}], searching replacement",
+            report.failed_services.join(", ")
+        ),
+    );
+    if let Some(updated) = ai::failover_failed_services(
+        &settings,
+        &current_state,
+        &catalog,
+        &report.failed_services,
+    )
+    .await
+    {
+        if let Err(e) = ai::write_state(&state.paths, &updated) {
+            app_log(state, &format!("ai failover: state write failed: {e}"));
+            return;
+        }
+        settings.ai_state = updated;
+        sanitize_ai_settings(&mut settings);
+        let _ = persist_settings(state, &settings);
+        app_log(
+            state,
+            &format!(
+                "ai failover ({reason}): switched to backup provider for [{}]",
+                report.failed_services.join(", ")
+            ),
+        );
+        push_apply(state, "failover").await;
+        let _ = app.emit("status-changed", ());
+        return;
+    }
+    // No cached backup passed — release lock and run a full provider sweep.
+    drop(_reset);
+    if let Err(e) = run_ai_check(app, state, "failover").await {
+        app_log(state, &format!("ai failover ({reason}) full check failed: {e}"));
+    } else {
+        let _ = app.emit("status-changed", ());
+    }
 }
 
 /// Run the full DNS + HTTPS probe for all selected services/providers. Emits

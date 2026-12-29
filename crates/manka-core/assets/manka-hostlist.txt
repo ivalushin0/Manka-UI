@@ -136,29 +136,9 @@ ytimg.com
 ytimg.l.google.com
 yt-video-upload.l.google.com
 
-# Telegram WS Proxy (tg-ws-proxy-rs) default Cloudflare domains.
-# They are updated by Manka from the proxy upstream; the list lives in
-# lists\tgws-cf-domains.txt, this copy is only a fallback for fresh installs.
-pclead.co.uk
-offshor.co.uk
-cakeisalie.co.uk
-noskomnadzor.co.uk
-lovetrue.co.uk
-sorokdva.co.uk
-pyatdesyatdva.co.uk
-kartoshka.co.uk
-sorokodin.co.uk
-pyatdesyatodin.co.uk
-notelega.co.uk
-ebally.co.uk
-nebally.co.uk
-havegreatday.co.uk
-pomogite.co.uk
-fixtelega.co.uk
-sadnews.co.uk
-onedaychamp.co.uk
-stopblocking.co.uk
-nothingthere.co.uk
+# Telegram WS Proxy CF domains live exclusively in lists\tgws-cf-domains.txt
+# (created by lists::ensure_defaults and refreshed wholesale from upstream so
+# retired upstream domains disappear instead of sticking forever).
 # Apps use these beyond their probe URLs. Without them `bypass_scope = list`
 # silently skips the host: the service block covers TLS/443 only, and the main
 # strategy only processes what is in this list. Meta/TikTok CDNs and the

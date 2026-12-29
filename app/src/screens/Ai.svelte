@@ -164,6 +164,11 @@
     void changeSelection(ids.length ? ids : catalog.services.slice(0, 3).map((s) => s.id));
   }
 
+  function clearSelection() {
+    if (store.aiBusy || store.aiChecking) return;
+    void changeSelection([], false);
+  }
+
   async function setPin(serviceId: string, providerId: string | null) {
     pickerService = null;
     await store.aiSetOverride(serviceId, providerId);
@@ -395,7 +400,7 @@
         <div class="row compact-actions">
           <button class="btn link small" disabled={store.aiBusy || store.aiChecking} onclick={selectAll}>{t("ai.all")}</button>
           <button class="btn link small" disabled={store.aiBusy || store.aiChecking} onclick={selectRecommended}>{t("ai.recommended")}</button>
-          <button class="btn link small" disabled={store.aiBusy || store.aiChecking} onclick={selectRecommended}>{t("ai.clear")}</button>
+          <button class="btn link small" disabled={store.aiBusy || store.aiChecking} onclick={clearSelection}>{t("ai.clear")}</button>
         </div>
       </div>
       <div class="service-list">

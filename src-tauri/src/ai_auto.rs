@@ -1,18 +1,11 @@
-//! Automatic re-check of AI Smart DNS providers, run by the GUI process.
+//! Automatic health monitoring, fast failover and periodic refresh for AI Smart
+//! DNS, run by the GUI process.
 //!
-//! The periodic probe used to live in the MankaHubd service. Kaspersky
-//! Endpoint Security's behavior detection (PDM) saw a LocalSystem process
-//! sending a burst of raw DNS/DoH queries to a dozen public resolvers and
-//! flagged `manka.exe --hubd` as PDM:Trojan.Win32.Generic — killing it and
-//! rolling back the service, the logon task and the shortcut. The very same
-//! probe from the user-session GUI process is ordinary application traffic
-//! (the manual "Проверить снова" button always worked that way and was never
-//! flagged). So the auto-check lives here now: the service only applies the
-//! provider chosen by the GUI (`ai_apply` over the pipe).
-//!
-//! Trade-off: while the GUI is closed (tray-only service) no re-check runs;
-//! the already-applied provider keeps working and the check resumes as soon
-//! as the GUI starts again.
+//! Between 30-minute full sweeps, a lightweight liveness check probes only the
+//! currently active provider(s) every 2 minutes (and immediately on network
+//! change / wake from sleep). If a provider drops, Manka switches to a verified
+//! backup within seconds instead of waiting 30 minutes. Stickiness in
+//! `choose_provider_sticky` prevents healthy providers from churning on jitter.
 
 use std::time::Duration;
 
@@ -20,45 +13,59 @@ use tauri::Manager;
 
 use crate::state::{app_log, settings_of, CoreState};
 
-/// How often the selected AI services are re-probed while everything is on.
-/// Matches the interval the service used before the move.
+/// Full catalog sweep interval while active providers remain healthy.
 const AUTO_INTERVAL_MS: i64 = 30 * 60 * 1000;
-/// Tick of the background loop; the real gate is `checked_at` in settings, so
-/// a check happens within a minute of becoming due.
+/// Base tick of the background loop.
 const TICK: Duration = Duration::from_secs(60);
+/// Run the lightweight active-provider liveness probe every 2 minutes.
+const HEALTH_EVERY_TICKS: u32 = 2;
 
 pub(crate) fn spawn(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
+        let mut ticks: u32 = 0;
         loop {
-            tokio::time::sleep(TICK).await;
             let state = app.state::<CoreState>();
+            let network_event = tokio::select! {
+                _ = tokio::time::sleep(TICK) => false,
+                _ = state.ai_network_changed.notified() => true,
+            };
+            if network_event {
+                // Give the new interface and DPI engine a moment to settle.
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            }
             let settings = settings_of(&state);
             if !settings.enabled || !settings.ai_enabled || !settings.ai_auto_check {
                 continue;
             }
-            // Nothing to check (and nothing to log-spam) without a selection.
             if settings.ai_services.is_empty() {
                 continue;
             }
-            // The probe needs a working bypass and the result is applied
-            // through the service; without either, the next tick retries.
             if !crate::engine::engine_running(&state).await {
                 continue;
             }
             if !crate::hub_client::is_active().await {
                 continue;
             }
+            if network_event {
+                ticks = 0;
+                crate::commands::ai::run_ai_health_failover(&app, &state, "network").await;
+                continue;
+            }
             let effective = manka_core::ai::effective_state(&state.paths, &settings);
             let due = manka_core::util::now_ms().saturating_sub(effective.checked_at)
                 >= AUTO_INTERVAL_MS
-                // Stored choices from an older probe version are discarded on
-                // purpose; run a fresh auth-aware check right away.
                 || !manka_core::ai::state_is_current(&effective);
-            if !due {
+            if due {
+                ticks = 0;
+                if let Err(e) = crate::commands::ai::run_ai_check(&app, &state, "auto").await {
+                    app_log(&state, &format!("ai_auto_check: skipped: {e}"));
+                }
                 continue;
             }
-            if let Err(e) = crate::commands::ai::run_ai_check(&app, &state, "auto").await {
-                app_log(&state, &format!("ai_auto_check: skipped: {e}"));
+            ticks = ticks.wrapping_add(1);
+            if ticks >= HEALTH_EVERY_TICKS {
+                ticks = 0;
+                crate::commands::ai::run_ai_health_failover(&app, &state, "watchdog").await;
             }
         }
     });

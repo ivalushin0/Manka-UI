@@ -67,12 +67,15 @@ pub fn dnsproxy_args(bind: &str, port: u16, rules: &[AiRule]) -> Vec<String> {
     let mut args = vec![
         format!("--listen={bind}"),
         format!("--port={port}"),
+        "--hosts-file-enabled=false".to_string(),
         "--cache".to_string(),
         "--cache-optimistic".to_string(),
-        "--timeout=2s".to_string(),
+        "--timeout=4s".to_string(),
         "--upstream-mode=parallel".to_string(),
-        "--bootstrap=8.8.8.8".to_string(),
-        "--bootstrap=1.1.1.1".to_string(),
+        "--bootstrap=https://8.8.8.8/dns-query".to_string(),
+        "--bootstrap=https://1.1.1.1/dns-query".to_string(),
+        "--fallback=https://8.8.8.8/dns-query".to_string(),
+        "--fallback=https://1.1.1.1/dns-query".to_string(),
     ];
     for upstream in AI_DEFAULT_UPSTREAMS {
         args.push(format!("--upstream={upstream}"));

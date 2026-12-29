@@ -214,11 +214,13 @@ pub async fn save_settings(
     let proxy_changed = old.tgws_port != settings.tgws_port
         || old.tgws_secret != settings.tgws_secret
         || old.tgws_pool_size != settings.tgws_pool_size
+        || old.tgws_buf_kb != settings.tgws_buf_kb
         || old.tgws_cloudflare != settings.tgws_cloudflare
         || old.tgws_dc_ips != settings.tgws_dc_ips
         || old.tgws_extra != settings.tgws_extra
         || old.debug_logs != settings.debug_logs;
     let pac_changed = old.meta_pac_enabled != settings.meta_pac_enabled;
+    let meta_dns_changed = old.meta_horizon_dns != settings.meta_horizon_dns;
     let meta_services_changed = old.meta_pac_whatsapp != settings.meta_pac_whatsapp
         || old.meta_pac_instagram != settings.meta_pac_instagram;
     persist_settings(&state, &settings)?;
@@ -245,6 +247,9 @@ pub async fn save_settings(
                 settings.meta_pac_whatsapp, settings.meta_pac_instagram
             ),
         );
+    }
+    if meta_dns_changed {
+        let _ = crate::hub_client::meta_dns_apply().await;
     }
     if engine_changed && settings.enabled {
         bring_engine_up(&state).await?;

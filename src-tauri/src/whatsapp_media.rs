@@ -44,10 +44,17 @@ const EDGE_HOSTS: &[&str] = &[
     "static.whatsapp.net",
 ];
 
-/// Static fallbacks in case DNS itself is broken or filtered. The WhatsApp
-/// graph edge is first: a Facebook frontend serves WhatsApp HTML but breaks
-/// its static CDN and WebSocket (see `probe_whatsapp`).
+/// Static fallbacks aligned with Android's `net/manka-net.json` Meta edge pool
+/// in case DNS itself is filtered. Healthy `57.144.*` edges come first because
+/// `57.144.245.32` can return 404 for Instagram on some ISPs.
 const STATIC_EDGES: &[Ipv4Addr] = &[
+    Ipv4Addr::new(57, 144, 248, 34),
+    Ipv4Addr::new(57, 144, 244, 34),
+    Ipv4Addr::new(57, 144, 172, 34),
+    Ipv4Addr::new(57, 144, 249, 32),
+    Ipv4Addr::new(57, 144, 249, 33),
+    Ipv4Addr::new(57, 144, 173, 32),
+    Ipv4Addr::new(57, 144, 245, 33),
     Ipv4Addr::new(57, 144, 245, 32),
     Ipv4Addr::new(31, 13, 72, 36),
 ];

@@ -10,7 +10,7 @@
 
   let { embedded = false }: { embedded?: boolean } = $props();
 
-  type LogName = "engine" | "tgws" | "app";
+  type LogName = "engine" | "tgws" | "app" | "hubd" | "dns";
   type Level = "error" | "warn" | "info" | "other";
 
   type Entry = {
@@ -26,6 +26,8 @@
     { id: "app", title: t("logs.tabApp"), hint: t("logs.hintApp") },
     { id: "engine", title: t("logs.tabEngine"), hint: "winws / winws2" },
     { id: "tgws", title: "Telegram", hint: "tg-ws-proxy" },
+    { id: "dns", title: "Smart DNS", hint: "dnsproxy" },
+    { id: "hubd", title: "MankaHubd", hint: "service" },
   ]);
 
   let name = $state<LogName>("app");

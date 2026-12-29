@@ -568,7 +568,10 @@ fn ready_candidates(
             out.extend(
                 strategies
                     .iter()
-                    .filter(|s| s.engine == *engine && s.source == Source::Store)
+                    .filter(|s| {
+                        s.engine == *engine
+                            && matches!(s.source, Source::Store | Source::Zapretgui)
+                    })
                     .take(store_limit)
                     .cloned(),
             );

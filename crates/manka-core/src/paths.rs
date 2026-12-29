@@ -115,7 +115,7 @@ impl Paths {
     /// `zapretgui/` next to their resolved `bin/`, `lists/`, `lua/` assets.
     pub fn strategy_kit_dir(&self, strategy: &crate::model::Strategy) -> Option<PathBuf> {
         if strategy.source == crate::model::Source::Zapretgui {
-            Some(self.zapretgui_dir())
+            Some(self.zapretgui_assets())
         } else {
             strategy.kit_id.as_ref().map(|id| self.kit(id))
         }

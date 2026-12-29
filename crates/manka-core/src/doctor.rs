@@ -242,13 +242,24 @@ fn doh_templates() -> Option<usize> {
 }
 
 pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
+    run_with_service(paths, settings, false)
+}
+
+pub fn run_with_service(paths: &Paths, settings: &Settings, service_active: bool) -> DoctorReport {
     let mut r = DoctorReport {
         generated_at: util::now_ms(),
         ..Default::default()
     };
 
-    // 1. права администратора
-    if util::is_elevated() {
+    // 1. права доступа / служба MankaHubd
+    if service_active {
+        r.push(
+            "elevated",
+            "Права доступа",
+            "ok",
+            "активна системная служба MankaHubd — права администратора для GUI не требуются",
+        );
+    } else if util::is_elevated() {
         r.push(
             "elevated",
             "Права администратора",
@@ -260,7 +271,7 @@ pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
             "elevated",
             "Права администратора",
             "fail",
-            "Manka запущена без прав администратора — WinDivert не сможет перехватывать трафик. Перезапустите от имени администратора.",
+            "Manka запущена без службы MankaHubd и без прав администратора — WinDivert не сможет перехватывать трафик.",
         );
     }
 
@@ -329,25 +340,6 @@ pub fn run(paths: &Paths, settings: &Settings) -> DoctorReport {
                 foreign.join(", ")
             ),
         );
-    }
-
-    // 4c. антивирус, который удаляет winws2.exe и драйвер WinDivert
-    match crate::conflicts::detect_antivirus() {
-        Some(av) => r.push(
-            "antivirus",
-            "Антивирус",
-            "warn",
-            format!(
-                "обнаружен {av}: он может удалить winws2.exe и драйвер WinDivert (и вместе с ними папку приложения). Добавьте в доверенную зону {} и папку установки, затем восстановите удалённые файлы из карантина.",
-                paths.root().display()
-            ),
-        ),
-        None => r.push(
-            "antivirus",
-            "Антивирус",
-            "ok",
-            "конфликтующий антивирус не обнаружен",
-        ),
     }
 
     // 4b. Browser proxy/VPN extensions override Manka's system PAC.
@@ -675,6 +667,13 @@ pub fn export(paths: &Paths, settings: &Settings) -> Result<PathBuf, String> {
         ("logs/app.log", paths.logs().join("app.log")),
         ("logs/engine.log", paths.logs().join("engine.log")),
         ("logs/tgws.log", paths.logs().join("tgws.log")),
+        ("logs/hubd.log", paths.logs().join("hubd.log")),
+        ("logs/dns-host.log", paths.logs().join("dns-host.log")),
+        (
+            "logs/dns-host-process.log",
+            paths.logs().join("dns-host-process.log"),
+        ),
+        ("ai-state.json", crate::ai::state_file(paths)),
     ] {
         if let Ok(data) = std::fs::read(&file) {
             // logs are capped so the archive stays small
@@ -686,7 +685,7 @@ pub fn export(paths: &Paths, settings: &Settings) -> Result<PathBuf, String> {
             add(&mut zip, name, tail)?;
         }
     }
-    for id in ["zapret", "tgws"] {
+    for id in ["zapret", "tgws", "byedpi"] {
         let current = paths.current_file(id);
         if let Ok(data) = std::fs::read(&current) {
             add(&mut zip, &format!("components/{id}-current.json"), &data)?;

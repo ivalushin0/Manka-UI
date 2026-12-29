@@ -555,13 +555,24 @@ pub async fn probe_pair_safe(
     }
 }
 
-/// Probe every selected service against every allowed provider, select the
-/// fastest fully working provider and return a report. Never touches OS DNS.
-pub async fn check(
+/// Lightweight active-provider liveness report used for fast failover between
+/// full 30-minute sweeps.
+#[derive(Clone, Debug, Default)]
+pub struct ActiveHealthReport {
+    pub offline: bool,
+    pub checked: usize,
+    pub failed_services: Vec<String>,
+}
+
+/// Probe every selected service against every allowed provider, keeping already
+/// working providers sticky to avoid jitter churn. Fails without wiping state
+/// if ordinary DNS (baseline) is completely unreachable.
+pub async fn check_with_previous(
     settings: &Settings,
     catalog: &AiCatalog,
+    previous: Option<&AiState>,
     on_progress: Option<Arc<dyn Fn(u32, u32) + Send + Sync>>,
-) -> AiState {
+) -> Result<AiState, String> {
     let providers = providers_with_custom(catalog, settings);
     let selected = selected_services(settings, catalog);
     let services: Vec<AiService> = catalog
@@ -571,11 +582,11 @@ pub async fn check(
         .cloned()
         .collect();
     if services.is_empty() || providers.is_empty() {
-        return AiState {
+        return Ok(AiState {
             check_version: AI_CHECK_VERSION,
             checked_at: crate::util::now_ms(),
             services: Vec::new(),
-        };
+        });
     }
     // Baseline is resolved once per unique domain over the ordinary system path.
     let mut unique_domains = BTreeSet::new();
@@ -593,6 +604,9 @@ pub async fn check(
         if let Some(addrs) = answer {
             baselines_map.insert(domain, addrs);
         }
+    }
+    if baselines_map.is_empty() {
+        return Err("обычный DNS не отвечает — текущие правила Smart DNS сохранены".into());
     }
     let baselines = Arc::new(baselines_map);
     let total_pairs = (services.len() * providers.len()) as u32;
@@ -622,6 +636,7 @@ pub async fn check(
     for (sid, result) in results {
         by_service.entry(sid).or_default().push(result);
     }
+    let prev_valid = previous.filter(|s| state_is_current(s));
     let service_results = services
         .iter()
         .map(|service| {
@@ -641,7 +656,13 @@ pub async fn check(
                         })
                 })
                 .collect();
-            let chosen = choose_provider(&list, None);
+            let prev_chosen = prev_valid.and_then(|st| {
+                st.services
+                    .iter()
+                    .find(|s| s.service_id == service.id)
+                    .and_then(|s| s.chosen.as_deref())
+            });
+            let chosen = choose_provider_sticky(&list, None, prev_chosen);
             AiServiceResult {
                 service_id: service.id.clone(),
                 results: list,
@@ -650,10 +671,196 @@ pub async fn check(
             }
         })
         .collect();
-    AiState {
+    Ok(AiState {
         check_version: AI_CHECK_VERSION,
         checked_at: crate::util::now_ms(),
         services: service_results,
+    })
+}
+
+/// Probe every selected service against every allowed provider, select the
+/// fastest fully working provider and return a report. Never touches OS DNS.
+pub async fn check(
+    settings: &Settings,
+    catalog: &AiCatalog,
+    on_progress: Option<Arc<dyn Fn(u32, u32) + Send + Sync>>,
+) -> AiState {
+    check_with_previous(settings, catalog, None, on_progress)
+        .await
+        .unwrap_or_else(|_| AiState {
+            check_version: AI_CHECK_VERSION,
+            checked_at: crate::util::now_ms(),
+            services: Vec::new(),
+        })
+}
+
+/// Probe ONLY the currently active provider for each selected AI service (1-4
+/// fast checks). Used every 2 minutes and on network changes to detect a dead
+/// provider quickly without spamming all 16 providers.
+pub async fn probe_active_health(
+    settings: &Settings,
+    state: &AiState,
+    catalog: &AiCatalog,
+) -> ActiveHealthReport {
+    if !state_is_current(state) {
+        return ActiveHealthReport::default();
+    }
+    if baseline_query("example.com", 2500).await.is_none() {
+        return ActiveHealthReport {
+            offline: true,
+            ..Default::default()
+        };
+    }
+    let providers = providers_with_custom(catalog, settings);
+    let selected = selected_services(settings, catalog);
+    let mut active_pairs: Vec<(AiService, AiProvider)> = Vec::new();
+    let mut unique_domains = BTreeSet::new();
+    for service in &catalog.services {
+        if !selected.contains(&service.id) {
+            continue;
+        }
+        let Some(pid) = chosen_for(settings, state, catalog, &service.id) else {
+            continue;
+        };
+        let Some(provider) = providers.iter().find(|p| p.id == pid) else {
+            continue;
+        };
+        for d in probe_domains(service) {
+            unique_domains.insert(d);
+        }
+        active_pairs.push((service.clone(), provider.clone()));
+    }
+    if active_pairs.is_empty() {
+        return ActiveHealthReport::default();
+    }
+    let baseline_futs = unique_domains.into_iter().map(|domain| async move {
+        let result = baseline_query(&domain, 2500).await;
+        (domain, result)
+    });
+    let mut baselines_map: HashMap<String, Vec<String>> = HashMap::new();
+    for (domain, answer) in futures_util::future::join_all(baseline_futs).await {
+        if let Some(addrs) = answer {
+            baselines_map.insert(domain, addrs);
+        }
+    }
+    if baselines_map.is_empty() {
+        return ActiveHealthReport {
+            offline: true,
+            ..Default::default()
+        };
+    }
+    let baselines = Arc::new(baselines_map);
+    let checked = active_pairs.len();
+    let results: Vec<(String, AiProviderResult)> = futures_util::stream::iter(active_pairs)
+        .map(|(service, provider)| {
+            let baselines = baselines.clone();
+            async move {
+                let res = probe_pair_safe(&service, &provider, baselines).await;
+                (service.id, res)
+            }
+        })
+        .buffer_unordered(4)
+        .collect()
+        .await;
+    let failed_services = results
+        .into_iter()
+        .filter(|(_, r)| !r.ok)
+        .map(|(sid, _)| sid)
+        .collect();
+    ActiveHealthReport {
+        offline: false,
+        checked,
+        failed_services,
+    }
+}
+
+/// Fast failover for services whose active provider just failed: tests cached
+/// previously-working backup providers in latency order and switches as soon
+/// as a verified replacement passes. Returns `None` if any failed service needs
+/// a full catalog re-probe.
+pub async fn failover_failed_services(
+    settings: &Settings,
+    state: &AiState,
+    catalog: &AiCatalog,
+    failed_services: &[String],
+) -> Option<AiState> {
+    let providers = providers_with_custom(catalog, settings);
+    let mut next = state.clone();
+    let mut all_recovered = true;
+    let mut any_changed = false;
+
+    for sid in failed_services {
+        // Respect explicit manual pins: do not silently override user choice.
+        if settings.ai_overrides.contains_key(sid) {
+            all_recovered = false;
+            continue;
+        }
+        let Some(service) = catalog.services.iter().find(|s| &s.id == sid) else {
+            continue;
+        };
+        let Some(svc_state) = next.services.iter_mut().find(|s| &s.service_id == sid) else {
+            all_recovered = false;
+            continue;
+        };
+        let dead_pid = svc_state.chosen.clone();
+        if let Some(dead) = &dead_pid {
+            if let Some(r) = svc_state.results.iter_mut().find(|r| &r.provider_id == dead) {
+                r.ok = false;
+                r.latency_ms = 0;
+                r.error = "провайдер перестал отвечать (failover)".into();
+            }
+        }
+        let mut candidates: Vec<(String, u64)> = svc_state
+            .results
+            .iter()
+            .filter(|r| r.ok && Some(&r.provider_id) != dead_pid.as_ref())
+            .map(|r| (r.provider_id.clone(), r.latency_ms))
+            .collect();
+        candidates.sort_by_key(|(_, lat)| *lat);
+
+        let domains = probe_domains(service);
+        let mut baselines_map = HashMap::new();
+        for d in &domains {
+            if let Some(addrs) = baseline_query(d, 2500).await {
+                baselines_map.insert(d.clone(), addrs);
+            }
+        }
+        if baselines_map.is_empty() {
+            return None;
+        }
+        let baselines = Arc::new(baselines_map);
+
+        let mut replacement: Option<String> = None;
+        for (pid, _) in candidates {
+            let Some(provider) = providers.iter().find(|p| p.id == pid) else {
+                continue;
+            };
+            if !supports(provider, sid) {
+                continue;
+            }
+            let res = probe_pair_safe(service, provider, baselines.clone()).await;
+            let ok = res.ok;
+            if let Some(slot) = svc_state.results.iter_mut().find(|r| r.provider_id == pid) {
+                *slot = res;
+            }
+            if ok {
+                replacement = Some(pid);
+                break;
+            }
+        }
+        if let Some(pid) = replacement {
+            svc_state.chosen = Some(pid);
+            any_changed = true;
+        } else {
+            all_recovered = false;
+        }
+    }
+
+    if all_recovered && any_changed {
+        next.check_version = AI_CHECK_VERSION;
+        Some(next)
+    } else {
+        None
     }
 }
 

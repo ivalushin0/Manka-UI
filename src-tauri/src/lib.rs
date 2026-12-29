@@ -107,6 +107,7 @@ pub fn run() {
         auto_lock: tokio::sync::Mutex::new(()),
         engine_lock: tokio::sync::Mutex::new(()),
         network_changed: tokio::sync::Notify::new(),
+        ai_network_changed: tokio::sync::Notify::new(),
         list_check_cancel: AtomicBool::new(false),
         list_check_lock: tokio::sync::Mutex::new(()),
         monitor: Mutex::new(manka_core::monitor::MonitorState::default()),

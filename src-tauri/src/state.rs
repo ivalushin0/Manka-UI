@@ -18,6 +18,9 @@ pub struct CoreState {
     /// Woken by the Windows address-change watcher and by resume detection.
     /// The background loop reacts immediately instead of waiting a full minute.
     pub network_changed: tokio::sync::Notify,
+    /// Woken when network changes or resumes so AI Smart DNS runs an immediate
+    /// liveness check / failover instead of waiting for the 30-minute sweep.
+    pub ai_network_changed: tokio::sync::Notify,
     /// Full hostlist health check: separate from autoselect so it can run
     /// while the engine is up and be cancelled independently.
     pub list_check_cancel: AtomicBool,
@@ -81,6 +84,7 @@ mod tests {
             auto_lock: tokio::sync::Mutex::new(()),
             engine_lock: tokio::sync::Mutex::new(()),
             network_changed: tokio::sync::Notify::new(),
+            ai_network_changed: tokio::sync::Notify::new(),
             list_check_cancel: AtomicBool::new(false),
             list_check_lock: tokio::sync::Mutex::new(()),
             monitor: Mutex::new(MonitorState::default()),
