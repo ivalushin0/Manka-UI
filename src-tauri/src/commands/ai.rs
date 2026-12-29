@@ -334,13 +334,9 @@ pub(crate) async fn run_ai_health_failover(
             report.failed_services.join(", ")
         ),
     );
-    if let Some(updated) = ai::failover_failed_services(
-        &settings,
-        &current_state,
-        &catalog,
-        &report.failed_services,
-    )
-    .await
+    if let Some(updated) =
+        ai::failover_failed_services(&settings, &current_state, &catalog, &report.failed_services)
+            .await
     {
         if let Err(e) = ai::write_state(&state.paths, &updated) {
             app_log(state, &format!("ai failover: state write failed: {e}"));
@@ -363,7 +359,10 @@ pub(crate) async fn run_ai_health_failover(
     // No cached backup passed — release lock and run a full provider sweep.
     drop(_reset);
     if let Err(e) = run_ai_check(app, state, "failover").await {
-        app_log(state, &format!("ai failover ({reason}) full check failed: {e}"));
+        app_log(
+            state,
+            &format!("ai failover ({reason}) full check failed: {e}"),
+        );
     } else {
         let _ = app.emit("status-changed", ());
     }

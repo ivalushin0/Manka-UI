@@ -804,7 +804,11 @@ pub async fn failover_failed_services(
         };
         let dead_pid = svc_state.chosen.clone();
         if let Some(dead) = &dead_pid {
-            if let Some(r) = svc_state.results.iter_mut().find(|r| &r.provider_id == dead) {
+            if let Some(r) = svc_state
+                .results
+                .iter_mut()
+                .find(|r| &r.provider_id == dead)
+            {
                 r.ok = false;
                 r.latency_ms = 0;
                 r.error = "провайдер перестал отвечать (failover)".into();
