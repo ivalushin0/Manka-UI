@@ -69,6 +69,18 @@ fn byedpi_builtins() -> Vec<Strategy> {
             &["discord"],
         ),
         byedpi_strategy(
+            "builtin-byedpi-oob-auto",
+            "ByeDPI · split + OOB + fake (auto)",
+            "-s1 -d1 -r1+s -a1 -Ar -o1 -a1 -At -f-1 -r1+s -a1",
+            &["youtube", "discord", "general"],
+        ),
+        byedpi_strategy(
+            "builtin-byedpi-oob2",
+            "ByeDPI · TCP OOB 2 (GGC / Play / Photos)",
+            "-o2",
+            &["general"],
+        ),
+        byedpi_strategy(
             "builtin-byedpi-combo",
             "ByeDPI · split + disorder + fake",
             "--split 1 --disorder 3+s --fake -1 --ttl 8 --auto=torst --tlsrec 1+s",

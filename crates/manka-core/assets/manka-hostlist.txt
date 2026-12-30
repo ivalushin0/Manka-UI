@@ -160,3 +160,13 @@ ipstatp.com
 www.cloudflare.com
 cdnjs.cloudflare.com
 speed.cloudflare.com
+# Google Play / Google Photos CDN (GGC/FIFE hosts throttled by ISP DPI on IPv4)
+gvt1.com
+lh3.googleusercontent.com
+video-downloads.googleusercontent.com
+photos.fife.usercontent.google.com
+# Pornhub redirects www.pornhub.com -> rt.pornhub.org and serves media from phncdn/phprcdn
+pornhub.com
+pornhub.org
+phncdn.com
+phprcdn.com
