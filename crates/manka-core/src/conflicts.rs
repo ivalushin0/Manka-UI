@@ -39,6 +39,23 @@ const CONFLICTING_SERVICES: &[&str] = &[
     "nfqws",
 ];
 
+/// OEM traffic-shaping / QoS drivers that intercept packets above WinDivert and
+/// silently break DPI desync (well-known cause of 0% scores across all presets).
+const CONFLICTING_QOS_SERVICES: &[(&str, &str)] = &[
+    ("KillerNetworkService", "Killer Network"),
+    ("KNDBWM", "Killer Bandwidth Management"),
+    (
+        "Killer Provider Data Helper Service",
+        "Killer Network Helper",
+    ),
+    (
+        "IntelConnectivityNetworkService",
+        "Intel Connectivity Network Service",
+    ),
+    ("cFosSpeedS", "cFosSpeed / GameFirst"),
+    ("SmartByte Network Service", "Dell SmartByte"),
+];
+
 /// Keywords that identify another bypass tool in autostart entries and in
 /// folder names. Deliberately narrow: a random "DPI" in a name is not enough.
 const TOOL_KEYWORDS: &[&str] = &["zapret", "goodbye", "byedpi", "spoofdpi", "ciadpi", "nfqws"];
@@ -131,6 +148,24 @@ pub fn scan(paths: &Paths, settings: &Settings, engine_running: bool) -> ScanRes
                 severity: "fail".into(),
                 pid: None,
             });
+        }
+    }
+
+    // 3b. OEM QoS/traffic-shaper services that break WinDivert packet ordering
+    for (svc, label) in CONFLICTING_QOS_SERVICES {
+        if let Some(state) = util::service_state(svc) {
+            if state == "RUNNING" {
+                out.push(ConflictItem {
+                    id: format!("qos-{}", svc.to_lowercase().replace(' ', "-")),
+                    kind: "service".into(),
+                    title: format!("Сетевой шейпер «{label}»"),
+                    detail: format!(
+                        "служба {svc} запущена — конфликтует с WinDivert и часто ломает YouTube/Discord на всех стратегиях. Отключите её в службах Windows."
+                    ),
+                    severity: "warn".into(),
+                    pid: None,
+                });
+            }
         }
     }
 

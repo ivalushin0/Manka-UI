@@ -464,6 +464,43 @@ pub fn run_with_service(paths: &Paths, settings: &Settings, service_active: bool
         ),
     }
 
+    // 5b. Base Filtering Engine (BFE) — required for WinDivert packet capture
+    match util::service_state("BFE") {
+        Some(ref state) if state == "RUNNING" => {
+            r.push("bfe", "Служба BFE (WinDivert)", "ok", "запущена");
+        }
+        Some(state) => {
+            r.push(
+                "bfe",
+                "Служба BFE (WinDivert)",
+                "fail",
+                format!(
+                    "состояние: {state} — без Base Filtering Engine драйвер WinDivert не сможет перехватывать трафик"
+                ),
+            );
+        }
+        None => {
+            r.push(
+                "bfe",
+                "Служба BFE (WinDivert)",
+                "warn",
+                "не удалось проверить службу Base Filtering Engine",
+            );
+        }
+    }
+
+    // 5c. RFC 1323 TCP Timestamps — required for tcp_ts desync fooling (hostfakesplit, etc.)
+    match check_tcp_timestamps() {
+        Some(true) => r.push("timestamps", "TCP Timestamps (RFC 1323)", "ok", "включены"),
+        Some(false) => r.push(
+            "timestamps",
+            "TCP Timestamps (RFC 1323)",
+            "warn",
+            "отключены — стратегии с tcp_ts (hostfakesplit и др.) не будут работать. Включите командой администратора: netsh interface tcp set global timestamps=enabled",
+        ),
+        None => {}
+    }
+
     // 6. порт Telegram-прокси
     if settings.tgws_enabled {
         match util::port_owner(settings.tgws_port) {
@@ -695,9 +732,56 @@ pub fn export(paths: &Paths, settings: &Settings) -> Result<PathBuf, String> {
     Ok(zip_path)
 }
 
+/// Parse the RFC 1323 Timestamps state from `netsh interface tcp show global`
+/// output across English and Russian Windows locales.
+fn parse_tcp_timestamps(output: &str) -> Option<bool> {
+    for line in output.lines() {
+        if !line.contains("1323") {
+            continue;
+        }
+        let val = line.split(':').nth(1)?.trim().to_ascii_lowercase();
+        if val.starts_with("enabled") || val.starts_with("allowed") || val.contains("вкл") {
+            return Some(true);
+        }
+        if val.starts_with("disabled") || val.contains("откл") || val.contains("выкл") {
+            return Some(false);
+        }
+    }
+    None
+}
+
+fn check_tcp_timestamps() -> Option<bool> {
+    let out = crate::util::hidden_command("netsh")
+        .args(["interface", "tcp", "show", "global"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    parse_tcp_timestamps(&text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_tcp_timestamps_en_and_ru() {
+        assert_eq!(
+            parse_tcp_timestamps("RFC 1323 Timestamps                 : enabled \n"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_tcp_timestamps("RFC 1323 Timestamps                 : disabled\n"),
+            Some(false)
+        );
+        assert_eq!(
+            parse_tcp_timestamps("Метки времени RFC 1323              : включено\n"),
+            Some(true)
+        );
+        assert_eq!(
+            parse_tcp_timestamps("Метки времени RFC 1323              : отключено\n"),
+            Some(false)
+        );
+    }
 
     #[test]
     fn cloud_paths_are_detected() {

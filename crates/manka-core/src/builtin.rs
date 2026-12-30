@@ -76,8 +76,8 @@ fn byedpi_builtins() -> Vec<Strategy> {
         ),
         byedpi_strategy(
             "builtin-byedpi-oob2",
-            "ByeDPI · TCP OOB 2 (GGC / Play / Photos)",
-            "-o2",
+            "ByeDPI · TCP OOB 2 (auto / GGC)",
+            "-o2 -a1 -At,r -f-1 -r1+s -a1",
             &["general"],
         ),
         byedpi_strategy(
@@ -113,6 +113,13 @@ pub fn builtin() -> Vec<Strategy> {
         "Zapret2 · FAKE TLS AUTO (универсальная)",
         z2("--lua-desync=fake:blob=fake_default_tls:tcp_md5:tls_mod=rnd,dupsid,sni=www.google.com:repeats=6 --lua-desync=multisplit:pos=1,midsld"),
         &["youtube", "discord", "general"],
+    ));
+    out.push(strategy(
+        "builtin-z2-wssize-fixer",
+        Engine::Zapret2,
+        "Zapret2 · wssize_fixer (16–20 КБ / Cloudflare)",
+        z2("--payload=empty,tls_client_hello --lua-desync=wssize_fixer:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multisplit:pos=1,midsld"),
+        &["cdn", "general"],
     ));
     out.push(strategy(
         "builtin-z2-padencap",

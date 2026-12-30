@@ -46,13 +46,13 @@ pub const AI_PROVIDERS_URL: &str =
 pub const AI_PROVIDERS_URL_MIRROR: &str =
     "https://github.com/ivalushin0/manka/raw/main/net/ai-providers.json";
 
-pub const DNSPROXY_VERSION: &str = "0.87.1";
-pub const DNSPROXY_ARCHIVE_NAME: &str = "dnsproxy-windows-amd64-v0.87.1.zip";
-pub const DNSPROXY_DOWNLOAD_URL: &str = "https://github.com/AdguardTeam/dnsproxy/releases/download/v0.87.1/dnsproxy-windows-amd64-v0.87.1.zip";
+pub const DNSPROXY_VERSION: &str = "0.87.2";
+pub const DNSPROXY_ARCHIVE_NAME: &str = "dnsproxy-windows-amd64-v0.87.2.zip";
+pub const DNSPROXY_DOWNLOAD_URL: &str = "https://github.com/AdguardTeam/dnsproxy/releases/download/v0.87.2/dnsproxy-windows-amd64-v0.87.2.zip";
 pub const DNSPROXY_ARCHIVE_SHA256: &str =
-    "6d4e1b18be48e5b7799d73c4f9fab024c2821987b3a56f2663e0dd3a496d8478";
+    "adf3f278e33d80247008f686d25a1d886c02bd830f8b292334aecdb32e4e3c5a";
 pub const DNSPROXY_EXE_SHA256: &str =
-    "87ef5a96e99784a7e05feaf67e4509808aa70a020ee224571596b4f65a0f9f9b";
+    "842d53d0312800635f773fd709cbc38d1a1c53ddfba248ea90447a7753b54d74";
 
 pub const NRPT_DISPLAY_NAME: &str = "Manka AI Smart DNS";
 pub const NRPT_COMMENT_PREFIX: &str = "Manka AI Smart DNS";
