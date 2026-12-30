@@ -16,6 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{stream, StreamExt};
@@ -77,12 +78,99 @@ fn normalize(raw: &str) -> Result<Url, String> {
 }
 
 fn discovery_client(timeout_sec: u32) -> Result<Client, String> {
+    discovery_client_with_hops(timeout_sec, None)
+}
+
+fn discovery_client_with_hops(
+    timeout_sec: u32,
+    redirect_hosts: Option<Arc<Mutex<BTreeSet<String>>>>,
+) -> Result<Client, String> {
     let secs = timeout_sec.clamp(2, 20) as u64;
+    let policy = match redirect_hosts {
+        Some(hops) => Policy::custom(move |attempt| {
+            if attempt.previous().len() >= 8 {
+                attempt.stop()
+            } else {
+                if let Some(h) = attempt.url().host_str() {
+                    let clean = h.to_ascii_lowercase();
+                    if !ignored_host(&clean) {
+                        if let Ok(mut set) = hops.lock() {
+                            set.insert(clean);
+                        }
+                    }
+                }
+                attempt.follow()
+            }
+        }),
+        None => Policy::limited(8),
+    };
     crate::probe::client_builder(Duration::from_secs(secs))
         .timeout(Duration::from_secs(secs))
-        .redirect(Policy::limited(8))
+        .redirect(policy)
         .build()
         .map_err(|e| e.to_string())
+}
+
+struct CompanionBundle {
+    hosts: &'static [&'static str],
+    targets: &'static [&'static str],
+}
+
+/// Known cross-TLD mirrors and CDN hosts for sites that redirect across TLDs
+/// (e.g. `.com` -> `.org`) or serve media from sibling domains that cannot be
+/// observed while blocked. Only applied when the user explicitly adds that site.
+fn companion_bundle(seed_host: &str, apex: &str) -> Option<CompanionBundle> {
+    if matches!(
+        apex,
+        "pornhub.com" | "pornhub.org" | "phncdn.com" | "phprcdn.com"
+    ) {
+        return Some(CompanionBundle {
+            hosts: &[
+                "pornhub.com",
+                "www.pornhub.com",
+                "pornhub.org",
+                "rt.pornhub.org",
+                "di.phncdn.com",
+                "phncdn.com",
+                "phprcdn.com",
+            ],
+            targets: &[
+                "https://www.pornhub.com/",
+                "https://rt.pornhub.org/",
+                "https://di.phncdn.com/",
+            ],
+        });
+    }
+    if seed_host == "play.google.com" || apex == "gvt1.com" {
+        return Some(CompanionBundle {
+            hosts: &[
+                "gvt1.com",
+                "redirector.gvt1.com",
+                "play.googleapis.com",
+                "android.clients.google.com",
+            ],
+            targets: &[
+                "https://redirector.gvt1.com/",
+                "https://play.googleapis.com/",
+            ],
+        });
+    }
+    if seed_host == "photos.google.com" {
+        return Some(CompanionBundle {
+            hosts: &[
+                "photos.google.com",
+                "photos.fife.usercontent.google.com",
+                "lh3.googleusercontent.com",
+                "video-downloads.googleusercontent.com",
+            ],
+            targets: &[
+                "https://photos.fife.usercontent.google.com/",
+                "https://lh3.googleusercontent.com/",
+                "https://video-downloads.googleusercontent.com/",
+            ],
+        });
+    }
+    None
 }
 
 async fn read_limited(resp: reqwest::Response, limit: usize) -> Result<Vec<u8>, String> {
@@ -1093,8 +1181,9 @@ pub async fn discover(raw: &str, timeout_sec: u32) -> Result<DiscoveredSite, Str
     let apex = registrable_domain(&seed_host);
     let timeout = timeout_sec.max(DISCOVERY_MIN_TIMEOUT);
 
-    let direct = discovery_client(timeout)?;
-    let quick = discovery_client(4)?;
+    let redirect_hosts: Arc<Mutex<BTreeSet<String>>> = Arc::new(Mutex::new(BTreeSet::new()));
+    let direct = discovery_client_with_hops(timeout, Some(redirect_hosts.clone()))?;
+    let quick = discovery_client_with_hops(4, Some(redirect_hosts.clone()))?;
     let archive = discovery_client(18)?;
     let candidates = candidate_urls(&start);
 
@@ -1137,6 +1226,14 @@ pub async fn discover(raw: &str, timeout_sec: u32) -> Result<DiscoveredSite, Str
             start.clone()
         } else {
             result_url = final_url.to_string();
+            // Cross-TLD landing host (e.g. www.pornhub.com -> rt.pornhub.org) must
+            // enter the discovered domains even if all links inside the HTML are relative.
+            if let Some(h) = final_url.host_str().map(|s| s.to_ascii_lowercase()) {
+                if !same_site(&h, &apex) && !ignored_host(&h) {
+                    *scan.host_hits.entry(h.clone()).or_insert(0) += 1;
+                    scan.high_hosts.insert(h);
+                }
+            }
             final_url.clone()
         };
         title = title_of(&html);
@@ -1262,6 +1359,36 @@ pub async fn discover(raw: &str, timeout_sec: u32) -> Result<DiscoveredSite, Str
         hosts_extra.insert(seed_host.clone());
     }
 
+    // Include hosts seen in 3xx Location headers even when the redirected host
+    // itself timed out (common when only the landing domain is bypassed).
+    if let Ok(hops) = redirect_hosts.lock() {
+        for h in hops.iter() {
+            if let Some(clean) = normalize_host(h) {
+                if !ignored_host(&clean) {
+                    hosts_extra.insert(clean.clone());
+                    if !same_site(&clean, &apex) {
+                        *scan.host_hits.entry(clean.clone()).or_insert(0) += 1;
+                        scan.high_hosts.insert(clean);
+                    }
+                }
+            }
+        }
+    }
+
+    // Enrich sites with known cross-TLD mirrors/CDNs when the user explicitly adds them.
+    let companion = companion_bundle(&seed_host, &apex);
+    if let Some(ref bundle) = companion {
+        for h in bundle.hosts {
+            if let Some(clean) = normalize_host(h) {
+                hosts_extra.insert(clean.clone());
+                if !same_site(&clean, &apex) {
+                    *scan.host_hits.entry(clean.clone()).or_insert(0) += 1;
+                    scan.high_hosts.insert(clean);
+                }
+            }
+        }
+    }
+
     let mut hosts: Vec<String> = Vec::new();
     let mut push_host = |host: String| {
         if hosts.len() < MAX_HOSTS
@@ -1381,6 +1508,11 @@ pub async fn discover(raw: &str, timeout_sec: u32) -> Result<DiscoveredSite, Str
             targets.push(clean);
         }
     };
+    if let Some(ref bundle) = companion {
+        for url in bundle.targets {
+            push_target((*url).to_string());
+        }
+    }
     push_target(result_url.clone());
     push_target(start.to_string());
     for login in &all_login_urls {

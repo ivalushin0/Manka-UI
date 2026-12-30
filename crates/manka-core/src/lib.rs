@@ -141,6 +141,16 @@ pub const TARGET_GROUPS: &[(&str, &str, &[&str])] = &[
             "https://t.me/",
         ],
     ),
+    (
+        "gphotos",
+        "Google Photos",
+        &[
+            "https://photos.google.com/",
+            "https://photos.fife.usercontent.google.com/",
+            "https://lh3.googleusercontent.com/",
+            "https://video-downloads.googleusercontent.com/",
+        ],
+    ),
 ];
 
 pub fn group_urls(ids: &[String]) -> Vec<String> {
@@ -218,6 +228,13 @@ pub fn group_domains(id: &str) -> Vec<String> {
             "tiktokcdn-us.com",
         ],
         "telegram" => &["telegram.org", "t.me", "telegram.me", "tdesktop.com"],
+        "gphotos" => &[
+            "photos.google.com",
+            "photos.fife.usercontent.google.com",
+            "lh3.googleusercontent.com",
+            "video-downloads.googleusercontent.com",
+            "googleusercontent.com",
+        ],
         "cdn" => &["cloudflare.com", "cdnjs.cloudflare.com"],
         _ => &[],
     };
@@ -301,6 +318,7 @@ mod tests {
             "tiktok",
             "cdn",
             "telegram",
+            "gphotos",
             "general",
         ];
         let mut seen = std::collections::BTreeMap::new();
